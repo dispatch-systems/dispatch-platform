@@ -766,6 +766,30 @@ async fn known_inserts_placement_moves_and_retry_preserve_readiness_but_unknown_
 }
 
 #[tokio::test]
+async fn each_slack_origin_keeps_its_own_writer_even_on_an_incoming_predecessor() {
+    let (_root, db, state, dsp, slack, _) = fixture(151);
+    // The selected window starts at 1 and the latest slice at 101. Row 0 has
+    // attribution but is incoming, so the outgoing context has no sender.
+    db.dsp(&dsp)
+        .unwrap()
+        .exec(
+            "UPDATE communications_messages SET sent_by='user_1', \
+             direction=CASE text WHEN '0' THEN 'in' ELSE 'out' END, \
+             sender_name=CASE text WHEN '0' THEN 'Earlier' ELSE 'Later' END \
+             WHERE conversation_id=? AND text IN ('0','1','100')",
+            [slack.id()],
+        )
+        .unwrap();
+    build_origins(&db, &dsp, &slack, 151);
+    let page = read_origins(&db, &state, &dsp, None, &slack, Request::Latest).unwrap();
+    assert!(page.context.sent_before.is_none());
+    let origins = page.origins.unwrap();
+    for (slice, name) in [(origins.selected, "Earlier"), (origins.latest, "Later")] {
+        assert_eq!(slice.unwrap().sent_before_origin.unwrap().name, name);
+    }
+}
+
+#[tokio::test]
 async fn exact_pause_threshold_and_recurring_slack_date_segments_keep_true_origins() {
     for gap in [599_999_i64, 600_000] {
         let (_root, db, state, dsp, slack, text) = fixture(701);

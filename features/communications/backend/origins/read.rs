@@ -350,11 +350,6 @@ fn selection(
         )?;
         (Some(day), sender)
     };
-    let sent_before_origin = sender
-        .map(|(key, _)| project(db, transport, conversation, &key, people, numbers))
-        .transpose()?
-        .and_then(|row| row.sender)
-        .map(|sender| identity(&sender));
     let at_run_start =
         run.id == key.id && run.ts == key.ts && run.at == key.at && run.direction == key.direction;
     let hydrated_start = at_run_start && !db.0.is_autocommit();
@@ -363,6 +358,23 @@ fn selection(
     let previous = selected
         .previous
         .filter(|row| hydrated_start && row.group_id.is_none());
+    // The sparse sender can start a long run. Only its exact verified row
+    // can supply the stored name, even when the predecessor has the same writer.
+    let sent_before_origin = match (sender, previous) {
+        (Some((key, _)), Some(row))
+            if row.id == key.id
+                && row.ts == key.ts
+                && row.at == key.at
+                && row.direction == key.direction =>
+        {
+            row.sender.clone()
+        }
+        (Some((key, _)), _) => project(db, transport, conversation, &key, people, numbers)?
+            .sender
+            .as_ref()
+            .map(identity),
+        (None, _) => None,
+    };
     // Only the verified first message of the conversation rules out a predecessor.
     let before_origin = if starts_day && at_run_start && selected.starts_conversation {
         None
