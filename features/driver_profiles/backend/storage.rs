@@ -91,11 +91,14 @@ impl DriverProfilesStore for Store {
     }
     fn kept_photos(&self, dsp: &str, company: &str) -> Result<KeptPhotos> {
         let db = self.driver_profiles_db(dsp)?;
+        // Read each set of addresses once. A shared photo stands if anyone at its
+        // address in this company was offboarded, even if no longer listed.
         let rows = db.query_as::<KeptPhoto>(
-            "SELECT p.address,p.sha256,p.format,p.etag,EXISTS (SELECT 1 FROM associates a \
-             WHERE a.photo_address=p.address AND a.company_id=?1 \
-             AND (p.stored_at>=?2 OR a.status='OFFBOARDED')) stands FROM photos p WHERE EXISTS \
-             (SELECT 1 FROM associates a WHERE a.photo_address=p.address AND a.company_id=?1) \
+            "SELECT p.address,p.sha256,p.format,p.etag,p.stored_at>=?2 OR p.address IN \
+             (SELECT photo_address FROM associates WHERE company_id=?1 \
+              AND status='OFFBOARDED' AND photo_address IS NOT NULL) stands \
+             FROM photos p WHERE p.address IN (SELECT photo_address FROM associates \
+             WHERE company_id=?1 AND photo_address IS NOT NULL) \
              AND (p.bytes<=?3 OR p.format NOT IN (?4,?5)) ORDER BY p.address",
             params![
                 company,

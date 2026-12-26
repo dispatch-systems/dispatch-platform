@@ -103,6 +103,28 @@ fn a_photo_stays_while_amazon_lists_whoever_it_shows() {
     let kept = store.kept_photos(&dsp, "company-fixture").unwrap();
     assert!(kept.standing.contains(&address("driver-1")));
     assert_eq!(kept.versions.len(), 4);
+    // An active associate shares an offboarded associate's address. The photo stands
+    // even after the roster stops listing the latter, but only for their company.
+    // Another offboarded associate has no address at all.
+    let mut shared = next();
+    shared
+        .associates
+        .retain(|a| matches!(a.transporter_id.as_str(), "driver-2" | "driver-9"));
+    for a in &mut shared.associates {
+        a.photo = (a.status == "ACTIVE").then(|| address("driver-11"));
+    }
+    publish(&store, &dsp, "job-4", shared.clone());
+    let kept = store.kept_photos(&dsp, "company-fixture").unwrap();
+    assert_eq!(kept.standing, [address("driver-11")].into());
+    assert!(kept.versions.is_empty());
+    shared.company_id = "another-company".into();
+    publish(&store, &dsp, "job-5", shared);
+    let other = store.kept_photos(&dsp, "another-company").unwrap();
+    assert!(other.standing.is_empty());
+    assert_eq!(
+        other.versions,
+        [(address("driver-11"), "\"fixture-driver-11\"".into())].into()
+    );
 }
 
 // Where Amazon served no photo, an offboarded associate's address isn't asked for again for a
