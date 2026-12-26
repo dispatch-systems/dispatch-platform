@@ -10,8 +10,14 @@ use dispatch_core::{Result, db::Store, foundation::clock};
 
 /// A copied text tail has its own predecessor, even in a complete window.
 pub(super) enum Probes<'a> {
-    Edges { before: bool, after: bool },
-    TextTail(&'a Message),
+    Edges {
+        before: bool,
+        after: bool,
+    },
+    TextTail {
+        prefix: &'a [Message],
+        has_before: bool,
+    },
 }
 pub(super) const ALL: Probes<'static> = Probes::Edges {
     before: true,
@@ -50,17 +56,25 @@ pub(super) fn read(
             match probes {
                 Probes::Edges { before: false, .. } if !after => return Ok(None),
                 Probes::Edges { after: false, .. } if after => return Ok(None),
-                Probes::TextTail(_) if after => return Ok(None),
-                Probes::TextTail(row) if !outgoing => {
-                    return Ok(Some(MessageNeighbor {
-                        id: row.id.clone(),
-                        ts: row.ts.clone(),
-                        at: row.at,
-                        direction: row.direction,
-                        sender: row.sender.as_ref().map(origins::identity),
-                        group_id: None,
-                        number: row.number.clone(),
-                    }));
+                Probes::TextTail { .. } if after => return Ok(None),
+                Probes::TextTail { prefix, has_before } => {
+                    let row = if outgoing {
+                        prefix.iter().rfind(|row| row.direction == Direction::Out)
+                    } else {
+                        prefix.last()
+                    };
+                    // A clipped prefix cannot rule out an older outgoing text.
+                    if row.is_some() || !has_before {
+                        return Ok(row.map(|row| MessageNeighbor {
+                            id: row.id.clone(),
+                            ts: row.ts.clone(),
+                            at: row.at,
+                            direction: row.direction,
+                            sender: row.sender.as_ref().map(origins::identity),
+                            group_id: None,
+                            number: row.number.clone(),
+                        }));
+                    }
                 }
                 _ => {}
             }

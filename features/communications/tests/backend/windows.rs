@@ -315,6 +315,42 @@ async fn the_latest_fifty_keep_the_previous_texts_writer_without_parsing_it_as_a
 }
 
 #[tokio::test]
+async fn the_latest_fifty_need_the_nearest_outgoing_text_even_beyond_the_selected_window() {
+    let (_root, db, state, dsp, _slack, text) = fixture(151);
+    let connection = db.dsp(&dsp).unwrap();
+    // The selected window starts at AT. Its outgoing seek misses a NULL id tied
+    // there, but the latest fifty start at AT+1 and must see the damaged row.
+    connection
+        .exec(
+            "UPDATE phones_texts SET at=at+1 WHERE id>='text-000101'",
+            [],
+        )
+        .unwrap();
+    connection
+        .exec(
+            "INSERT INTO phones_texts(id,device_id,direction,origin,number,body,at,change,conversation_id) \
+             SELECT NULL,device_id,'out',origin,number,'bad',at,change,conversation_id \
+             FROM phones_texts WHERE body='0'",
+            [],
+        )
+        .unwrap();
+    let latest = || read(&db, &state, &dsp, None, &text, Request::Latest);
+    assert_eq!(latest().unwrap_err().code, "invalid_stored_record");
+
+    // Two outgoing texts now precede the incoming text at the cut.
+    connection
+        .exec(
+            "UPDATE phones_texts SET direction='out',sent_by='member',sender_name=body \
+             WHERE id IN ('text-000002','text-000099')",
+            [],
+        )
+        .unwrap();
+    let page = latest().unwrap();
+    assert!(page.context.sent_before.is_none());
+    assert_eq!(page.latest_context.sent_before.unwrap().name, "99");
+}
+
+#[tokio::test]
 async fn a_complete_window_still_rejects_a_malformed_text_position_at_either_end() {
     let (_root, db, state, dsp, _slack, text) = fixture(2);
     let connection = db.dsp(&dsp).unwrap();

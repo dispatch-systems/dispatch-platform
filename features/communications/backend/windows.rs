@@ -217,7 +217,10 @@ fn read_inner(
                 && latest.len() == PAGE
                 && page.messages.len() > PAGE
             {
-                context::Probes::TextTail(&page.messages[page.messages.len() - PAGE - 1])
+                context::Probes::TextTail {
+                    prefix: &page.messages[..page.messages.len() - PAGE],
+                    has_before,
+                }
             } else {
                 context::ALL
             };
