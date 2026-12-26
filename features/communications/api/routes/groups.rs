@@ -27,14 +27,11 @@ pub(super) fn group_choices(db: &Store, c: &Member, input: &Input) -> Result<Rep
 pub(super) fn group(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     v::fields(&input.query, &["before"])?;
     let group = id(input.param("id"), "grp")?;
-    let before = before(&input.query)?;
-    Reply::of(&groups::opened(
-        db,
-        c.state,
-        c.dsp_id(),
-        &group,
-        before.as_ref().map(|(at, id)| (*at, id.as_str())),
-    )?)
+    let page = match before(&input.query)? {
+        Some((at, id)) => groups::opened(db, c.state, c.dsp_id(), &group, Some((at, &id)))?,
+        None => groups::latest(db, c.state, c.dsp_id(), &group)?,
+    };
+    Reply::of(&page)
 }
 /// Who a group went to, and where it stands with each.
 pub(super) fn group_people(db: &Store, c: &Member, input: &Input) -> Result<Reply> {

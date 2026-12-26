@@ -93,6 +93,16 @@ pub fn listed(
     dsp: &str,
     kept: Vec<storage::groups::Group>,
 ) -> Result<Vec<Group>> {
+    summaries(db, people, dsp, kept, &[])
+}
+
+fn summaries(
+    db: &Store,
+    people: &People,
+    dsp: &str,
+    kept: Vec<storage::groups::Group>,
+    history: &[Entry],
+) -> Result<Vec<Group>> {
     if kept.is_empty() {
         return Ok(Vec::new());
     }
@@ -110,13 +120,19 @@ pub fn listed(
         since.insert(&message.group, message.at);
     }
     let answers = db.latest_communications_answers(dsp, &since)?;
-    let mut last: HashMap<String, (String, String, GroupEntry)> = HashMap::new();
-    for entry in entries(db, people, dsp, sent, answers)? {
-        let later = last
-            .get(&entry.0)
-            .is_none_or(|kept| order(&entry) > order(kept));
-        if later {
-            last.insert(entry.0.clone(), entry);
+    let reused = match kept.as_slice() {
+        [group] => last_in_history(&group.id, history, &sent, &answers),
+        _ => None,
+    };
+    let mut last: HashMap<String, Entry> = HashMap::new();
+    if reused.is_none() {
+        for entry in entries(db, people, dsp, sent, answers)? {
+            let later = last
+                .get(&entry.0)
+                .is_none_or(|kept| order(&entry) > order(kept));
+            if later {
+                last.insert(entry.0.clone(), entry);
+            }
         }
     }
     Ok(kept
@@ -134,7 +150,9 @@ pub fn listed(
                 state: group.state,
                 waiting_since: group.waiting_since,
                 last_at: group.last_at,
-                last: last.remove(&group.id).map(|(_, _, entry)| entry),
+                last: reused
+                    .cloned()
+                    .or_else(|| last.remove(&group.id).map(|(_, _, entry)| entry)),
                 name: group.name,
                 id: group.id,
             }
@@ -142,9 +160,59 @@ pub fn listed(
         .collect())
 }
 
+type Entry = (String, String, GroupEntry);
+
+/// Only the first page of one group can supply these details. Both latest queries still
+/// select and validate their rows. If even the losing row fell off the page, read both
+/// from storage as usual so its files and progress are checked too.
+fn last_in_history<'a>(
+    id: &str,
+    history: &'a [Entry],
+    sent: &[GroupMessage],
+    answers: &[Message],
+) -> Option<&'a GroupEntry> {
+    let newest = history.last()?;
+    if newest.0 != id || sent.len() > 1 || answers.len() > 1 {
+        return None;
+    }
+    let mut last = None;
+    if let [message] = sent {
+        last = Some(history.iter().rfind(|row| {
+            let (group, _, entry) = row;
+            *group == message.group
+                && group == id
+                && order(row) == (message.at, "", &message.id)
+                && entry.text == message.text
+                && entry.sender.as_ref().is_some_and(|sender| {
+                    sender.user_id.as_ref() == Some(&message.sent_by)
+                        && sender.name == message.sender_name
+                })
+        })?);
+    }
+    if let [message] = answers {
+        // A missing writer leaves a conversation ID but no correspondent. Let the
+        // independent read handle that damaged history.
+        let answer = history.iter().rfind(|row| {
+            let (group, _, entry) = row;
+            Some(group) == message.group.as_ref()
+                && group == id
+                && order(row) == (message.at, &message.ts, &message.id)
+                && entry.text == message.text
+                && entry.edited_at == message.edited_at
+                && entry.conversation_id.as_ref() == Some(&message.conversation)
+                && entry.from.is_some()
+        })?;
+        if last.is_none_or(|sent| order(answer) > order(sent)) {
+            last = Some(answer);
+        }
+    }
+    let last = last?;
+    (order(last) == order(newest)).then_some(&last.2)
+}
+
 /// Where an entry of `entries` comes in its group: when it was written, its place in that
 /// millisecond, then its ID.
-fn order((_, place, entry): &(String, String, GroupEntry)) -> (i64, &str, &str) {
+fn order((_, place, entry): &Entry) -> (i64, &str, &str) {
     (entry.at, place, &entry.id)
 }
 
@@ -158,7 +226,7 @@ fn entries(
     dsp: &str,
     sent: Vec<GroupMessage>,
     answers: Vec<Message>,
-) -> Result<Vec<(String, String, GroupEntry)>> {
+) -> Result<Vec<Entry>> {
     let (mut photos, progress) = if sent.is_empty() {
         (HashMap::new(), HashMap::new())
     } else {
@@ -190,7 +258,7 @@ fn entries(
             .collect();
         (files, writers)
     };
-    let mut entries: Vec<(String, String, GroupEntry)> = sent
+    let mut entries: Vec<Entry> = sent
         .into_iter()
         .map(|message| {
             let gone = progress.get(&message.id).copied().unwrap_or_default();
@@ -257,22 +325,38 @@ pub fn opened(
     id: &str,
     before: Option<(i64, &str)>,
 ) -> Result<GroupMessages> {
+    page(db, state, dsp, id, before, false)
+}
+
+/// The unanchored GET holds the shared transition throughout. Its history and summary
+/// see the same files, writers and progress. Resending keeps its independent reads.
+pub fn latest(db: &Store, state: &State, dsp: &str, id: &str) -> Result<GroupMessages> {
+    page(db, state, dsp, id, None, true)
+}
+
+fn page(
+    db: &Store,
+    state: &State,
+    dsp: &str,
+    id: &str,
+    before: Option<(i64, &str)>,
+    reuse: bool,
+) -> Result<GroupMessages> {
     let kept = db
         .communications_group(dsp, id)?
         .ok_or_else(|| Error::new("communications_group_not_found", 404))?;
     let people = People::read(db, state, dsp)?;
     let (sent, answers) = db.communications_group_entries(dsp, id, before, PAGE + 1)?;
-    let mut entries: Vec<GroupEntry> = entries(db, &people, dsp, sent, answers)?
-        .into_iter()
-        .map(|(_, _, entry)| entry)
-        .collect();
-    let more = entries.len() > PAGE;
+    let mut history = entries(db, &people, dsp, sent, answers)?;
+    let more = history.len() > PAGE;
     if more {
-        entries.remove(0);
+        history.remove(0);
     }
+    let details = if reuse { history.as_slice() } else { &[] };
+    let group = summaries(db, &people, dsp, vec![kept], details)?.remove(0);
     Ok(GroupMessages {
-        group: listed(db, &people, dsp, vec![kept])?.remove(0),
-        entries,
+        group,
+        entries: history.into_iter().map(|(_, _, entry)| entry).collect(),
         more,
         limits: SLACK.into(),
     })
