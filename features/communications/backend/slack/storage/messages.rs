@@ -211,10 +211,12 @@ impl MessageStore for Store {
                 [&conversation, &written.ts],
             )?;
             let answers = answers.and_then(|(group,)| group);
-            db.exec(
-                "UPDATE communications_messages SET group_id=? WHERE id=?",
-                params![answers, id],
-            )?;
+            if let Some(group) = &answers {
+                db.exec(
+                    "UPDATE communications_messages SET group_id=? WHERE id=?",
+                    [group, &id],
+                )?;
+            }
             settle_with(&db, &conversation, answers.into_iter().collect())?;
             Ok(Some(Kept {
                 conversation,
