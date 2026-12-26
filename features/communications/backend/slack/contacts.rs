@@ -2,7 +2,7 @@
 //! Communications works, or of one of them, as Driver Match knows them, with their photo and
 //! role, and their conversation if they have one: whether it waits and when it was last written
 //! in. By name, or found by a name typed, misspelt or not, the closest first.
-use super::storage::conversations::{Conversation, ConversationStore};
+use super::storage::conversations::ConversationStore;
 use crate::{
     api::types::{Contact, Contacts},
     backend::{people::People, search},
@@ -28,12 +28,12 @@ pub fn contacts(
     let people = People::read(db, state, dsp)?;
     let mut on = kit::workspaces_on(db, dsp, ID)?;
     on.retain(|each| team.is_none_or(|team| each == team));
-    let mut conversations: HashMap<(String, String), Conversation> = HashMap::new();
+    let mut conversations = HashMap::new();
     for team in &on {
-        for conversation in db.communications_in(dsp, team)? {
+        for each in db.communications_in(dsp, team)? {
             conversations.insert(
-                (conversation.team.clone(), conversation.user.clone()),
-                conversation,
+                (each.team, each.user),
+                (each.id, each.waiting_since, each.last_at),
             );
         }
     }
@@ -50,9 +50,9 @@ pub fn contacts(
             Some((
                 score,
                 Contact {
-                    conversation_id: conversation.map(|conversation| conversation.id.clone()),
-                    waiting_since: conversation.and_then(|conversation| conversation.waiting_since),
-                    last_at: conversation.and_then(|conversation| conversation.last_at),
+                    conversation_id: conversation.map(|(id, _, _)| id.clone()),
+                    waiting_since: conversation.and_then(|(_, since, _)| *since),
+                    last_at: conversation.and_then(|(_, _, last)| *last),
                     team_id: team,
                     person,
                     matched,
