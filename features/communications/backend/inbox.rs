@@ -53,7 +53,7 @@ pub fn overview(
         team,
     };
     let revision = db.communications_revision(dsp, line)?;
-    let listed = sections::listed(&reading)?;
+    let mut listed = sections::listed(&reading)?;
     // Where the page reads each section: whether it has it, and whether older are left to read.
     let has = |of: &Section| listed.iter().any(|(section, _)| section.id == of.id);
     let more = |of: &Section| {
@@ -64,17 +64,35 @@ pub fn overview(
     let (more_slack, more_texts, more_work) =
         (more(&SLACK), more(&MESSAGING), more(&TODAYS_ROUTES));
     let (texting, routes) = (has(&MESSAGING), has(&TODAYS_ROUTES));
-    let mut waiting = Vec::new();
-    let (mut answered, mut listed_groups) = (Vec::new(), Vec::new());
-    for (_, listed) in listed {
-        waiting.extend(listed.waiting);
-        answered.extend(listed.answered);
-        listed_groups.extend(listed.groups);
+    // All sections' waiting conversations come before any section's answered ones.
+    let total = listed
+        .iter()
+        .map(|(_, list)| list.waiting.len() + list.answered.len())
+        .sum();
+    let mut conversations = Vec::with_capacity(total);
+    for (_, list) in &mut listed {
+        conversations.append(&mut list.waiting);
+    }
+    let waiting = conversations.len();
+    let mut listed_groups = Vec::new();
+    for (_, list) in listed {
+        conversations.extend(list.answered);
+        listed_groups.extend(list.groups);
+    }
+    // The reply holds these lists alongside the encoded page. Release their spare capacity.
+    for message in conversations
+        .iter_mut()
+        .filter_map(|each| each.last.as_mut())
+    {
+        message.files.shrink_to_fit();
+        if let Some(gif) = &mut message.gif {
+            gif.versions.shrink_to_fit();
+        }
     }
     Ok(Communications {
         revision,
-        waiting: waiting.len(),
-        conversations: [waiting, answered].concat(),
+        waiting,
+        conversations,
         groups: listed_groups,
         more: more_slack,
         more_texts,

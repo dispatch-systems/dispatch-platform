@@ -12,6 +12,45 @@ use std::sync::Arc;
 const TEAM: &str = "T0FIXTURE2";
 
 #[tokio::test]
+async fn overview_lists_waiting_across_sections_before_answered_in_the_same_section_order() {
+    support::install();
+    let (_root, db, dsp) = dispatch_core::testing::bootstrapped();
+    support::pair_own(&db, &dsp, "+12065550100");
+    let state = State::new(db.config.clone()).unwrap();
+    let at = 1_700_000_000_000;
+    let dm = support::written("1700000000.000000", at, "Back at the station");
+    let done = db.keep_communications_message(&dsp, &dm).unwrap().unwrap();
+    db.mark_communications_done(&dsp, &done.conversation, "me", None)
+        .unwrap();
+    let mut other = support::written("1700000001.000000", at + 1000, "Which bay?");
+    other.user = "U0CASEY".into();
+    other.channel = "D0CASEY".into();
+    let waiting = db
+        .keep_communications_message(&dsp, &other)
+        .unwrap()
+        .unwrap();
+    let text = support::texted(&state, &dsp, "+14255550198", "On my way", at + 2000).await;
+    let answered = support::filed(&state, &dsp, &text).await;
+    db.mark_communications_text_done(&dsp, &answered.id, "me", None)
+        .unwrap();
+    let text = support::texted(&state, &dsp, "+14255550199", "Need a van", at).await;
+    let number = support::filed(&state, &dsp, &text).await;
+
+    let page = overview(&db, &state, &dsp, None, "me", None).unwrap();
+    let ids: Vec<_> = page.conversations.into_iter().map(|each| each.id).collect();
+    assert_eq!(page.waiting, 2);
+    assert_eq!(
+        ids,
+        [
+            waiting.conversation,
+            number.id,
+            done.conversation,
+            answered.id
+        ]
+    );
+}
+
+#[tokio::test]
 async fn a_slack_update_counts_a_waiting_text_even_when_its_contact_cannot_be_read() {
     support::install();
     let (_root, db, dsp) = dispatch_core::testing::bootstrapped();
