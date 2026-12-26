@@ -114,13 +114,15 @@ pub fn updates(
                 let kept = db.communications_groups(dsp, ids)?;
                 changed_groups = groups::listed(db, &people, dsp, kept)?;
             }
-            let texted = db
+            let texted: Vec<_> = db
                 .communications_text_conversations(dsp, ids)?
                 .into_iter()
                 .filter(|each| each.line.as_deref() == line)
                 .collect();
-            let numbers = Numbers::read(db, dsp, line)?;
-            conversations.extend(reading::conversations(db, &people, &numbers, dsp, texted)?);
+            if !texted.is_empty() {
+                let numbers = Numbers::read(db, dsp, line)?;
+                conversations.extend(reading::conversations(db, &people, &numbers, dsp, texted)?);
+            }
         }
     }
     Ok((
