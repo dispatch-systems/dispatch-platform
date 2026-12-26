@@ -10,7 +10,7 @@ export const paces = {
 export type Pace = keyof typeof paces;
 export const driverSorts = {
   pace: 'Pace',
-  route: 'Route',
+  route: 'CX',
   name: 'Name',
   finish: 'Finish',
   left: 'Stops left',
