@@ -45,8 +45,9 @@ pub const TODAYS_ROUTES: Section = Section {
         let (waiting, count) = live_day::waiting_for_page(r.db, r.dsp)?;
         let (answered, more) =
             reading::answered_work(r.db, r.people, r.numbers, r.dsp, None, count)?;
+        let waiting = waiting.current(r.db, r.dsp)?;
         Ok(Listed {
-            waiting: reading::conversations(r.db, r.people, r.numbers, r.dsp, waiting)?,
+            waiting: reading::headers(r.db, r.people, r.numbers, r.dsp, waiting)?,
             answered,
             groups: Vec::new(),
             more,
