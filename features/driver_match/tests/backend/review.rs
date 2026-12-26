@@ -189,13 +189,22 @@ fn a_returning_driver_needs_a_decision_before_their_old_id_joins_them() {
         record
     };
     let mut records = vec![
-        roster("OLD", "Sam Lee", false),
+        roster("OLD", "Sam Carter", false),
         roster("NEW", "Sam J Lee", true),
     ];
+    // Only the second spelling on the old record agrees with the new one.
+    records[0].names.push("Sam Lee");
     let found = suggest(&records, &BTreeSet::new());
     assert_eq!(found.len(), 1);
     assert_eq!((&*found[0].first, &*found[0].second), ("OLD", "NEW"));
-    assert!(kinds(&found[0].evidence).contains(&EvidenceKind::SamePhone));
+    assert_eq!(
+        kinds(&found[0].evidence),
+        [
+            EvidenceKind::SamePhone,
+            EvidenceKind::SameLastName,
+            EvidenceKind::SameFirstName,
+        ]
+    );
     let apart = BTreeSet::from([("NEW".into(), "OLD".into())]);
     assert!(suggest(&records, &apart).is_empty());
     // The old code can also sort before the current one.
