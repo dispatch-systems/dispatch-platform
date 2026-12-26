@@ -126,38 +126,41 @@ fn comparisons(
         publication.as_object_mut().unwrap().remove("date");
         publications.entry(date).or_default().push(publication);
     }
-    let ids = serde_json::to_string(&ids)?;
     let mut meals: HashMap<(String, String), Vec<Value>> = HashMap::new();
-    for mut meal in cortex.all(
-        "SELECT m.publication_id,m.itinerary_id,m.meal_id mealId,m.last_delivery_at lastDelivery,\
-         m.started_at start,m.ended_at end,m.first_delivery_at firstDelivery,\
-         m.before_status beforeStatus,m.after_status afterStatus,t.last_delivery_stop lastDeliveryStop,\
-         t.first_delivery_stop firstDeliveryStop FROM meal_records m \
-         LEFT JOIN meal_stops t USING(publication_id,itinerary_id,meal_id) \
-         WHERE m.publication_id IN (SELECT value FROM json_each(?)) \
-         ORDER BY m.publication_id,m.itinerary_id,m.started_at,m.meal_id",
-        [&ids],
-    )? {
-        let key = (s(&meal, "publication_id").to_owned(), s(&meal, "itinerary_id").to_owned());
-        for field in ["publication_id", "itinerary_id"] {
-            meal.as_object_mut().unwrap().remove(field);
-        }
-        meals.entry(key).or_default().push(meal);
-    }
     let mut itineraries: HashMap<String, Vec<Value>> = HashMap::new();
-    for mut itinerary in cortex.all(
-        "SELECT i.publication_id,i.itinerary_id,i.transporter_id,i.driver_name,u.url sourceUrl,\
-         n.rule unreadable FROM meal_itineraries i LEFT JOIN meal_sources u \
-         ON u.publication_id=i.publication_id AND u.itinerary_id=i.itinerary_id \
-         LEFT JOIN meal_unreadable n \
-         ON n.publication_id=i.publication_id AND n.itinerary_id=i.itinerary_id \
-         WHERE i.publication_id IN (SELECT value FROM json_each(?)) \
-         ORDER BY i.publication_id,i.itinerary_id",
-        [&ids],
-    )? {
-        let publication = s(&itinerary, "publication_id").to_owned();
-        itinerary.as_object_mut().unwrap().remove("publication_id");
-        itineraries.entry(publication).or_default().push(itinerary);
+    // Live captures can supply meals even before the first publication.
+    if !ids.is_empty() {
+        let ids = serde_json::to_string(&ids)?;
+        for mut meal in cortex.all(
+            "SELECT m.publication_id,m.itinerary_id,m.meal_id mealId,m.last_delivery_at lastDelivery,\
+             m.started_at start,m.ended_at end,m.first_delivery_at firstDelivery,\
+             m.before_status beforeStatus,m.after_status afterStatus,t.last_delivery_stop lastDeliveryStop,\
+             t.first_delivery_stop firstDeliveryStop FROM meal_records m \
+             LEFT JOIN meal_stops t USING(publication_id,itinerary_id,meal_id) \
+             WHERE m.publication_id IN (SELECT value FROM json_each(?)) \
+             ORDER BY m.publication_id,m.itinerary_id,m.started_at,m.meal_id",
+            [&ids],
+        )? {
+            let key = (s(&meal, "publication_id").to_owned(), s(&meal, "itinerary_id").to_owned());
+            for field in ["publication_id", "itinerary_id"] {
+                meal.as_object_mut().unwrap().remove(field);
+            }
+            meals.entry(key).or_default().push(meal);
+        }
+        for mut itinerary in cortex.all(
+            "SELECT i.publication_id,i.itinerary_id,i.transporter_id,i.driver_name,u.url sourceUrl,\
+             n.rule unreadable FROM meal_itineraries i LEFT JOIN meal_sources u \
+             ON u.publication_id=i.publication_id AND u.itinerary_id=i.itinerary_id \
+             LEFT JOIN meal_unreadable n \
+             ON n.publication_id=i.publication_id AND n.itinerary_id=i.itinerary_id \
+             WHERE i.publication_id IN (SELECT value FROM json_each(?)) \
+             ORDER BY i.publication_id,i.itinerary_id",
+            [&ids],
+        )? {
+            let publication = s(&itinerary, "publication_id").to_owned();
+            itinerary.as_object_mut().unwrap().remove("publication_id");
+            itineraries.entry(publication).or_default().push(itinerary);
+        }
     }
     let late: LateRule =
         dispatch_core::settings::read(store, id, &crate::backend::settings::LATE_DAS)?;
