@@ -62,6 +62,12 @@ pub(crate) struct Window {
     pub has_after: bool,
 }
 
+fn same_position(selected: Option<&Message>, latest: Option<&Message>) -> bool {
+    selected
+        .zip(latest)
+        .is_some_and(|(a, b)| a.ts == b.ts && a.id == b.id && a.at == b.at)
+}
+
 /// Reads revision, selection, latest observation, bodies and attachments in one DSP
 /// transaction, of a conversation of the line `line`. Directory/route context retains its
 /// existing independent owner semantics.
@@ -174,8 +180,14 @@ fn read_inner(
             numbers.as_ref(),
             zone.as_ref(),
         )?;
-        let latest_context =
-            context::read(db, dsp, reference, &latest, numbers.as_ref(), zone.as_ref())?;
+        // The first position determines previous and sent_before. The last determines next.
+        let latest_context = if same_position(page.messages.first(), latest.first())
+            && same_position(page.messages.last(), latest.last())
+        {
+            context.clone()
+        } else {
+            context::read(db, dsp, reference, &latest, numbers.as_ref(), zone.as_ref())?
+        };
         let origins = zone
             .map(|zone| {
                 super::origins::read(

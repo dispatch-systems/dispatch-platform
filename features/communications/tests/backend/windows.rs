@@ -91,7 +91,7 @@ async fn both_transports_traverse_ties_in_both_directions_without_a_missing_or_d
 
 #[tokio::test]
 async fn empty_exact_and_short_sides_keep_authoritative_flags_and_the_legacy_fifty() {
-    for count in [0, 1, 150, 151] {
+    for count in [0, 1, 50, 51, 150, 151] {
         let (_root, db, state, dsp, slack, text) = fixture(count);
         for reference in [&slack, &text] {
             let page = read(&db, &state, &dsp, None, reference, Request::Latest).unwrap();
@@ -115,6 +115,15 @@ async fn empty_exact_and_short_sides_keep_authoritative_flags_and_the_legacy_fif
             let legacy = dispatcher::opened(&db, &state, &dsp, None, reference, None).unwrap();
             assert_eq!(legacy.messages.len(), count.min(50));
             assert_eq!(legacy.more, count > 50);
+            // With 51 messages tied to the millisecond, only the latest slice has a predecessor.
+            let previous = count.checked_sub(51).map(|n| match reference {
+                Reference::Slack(_) => format!("1700000000.{n:06}"),
+                Reference::Text(_) => format!("{AT}:text-{n:06}"),
+            });
+            assert_eq!(
+                page.latest_context.previous.as_ref().map(|m| &m.ts),
+                previous.as_ref()
+            );
             assert_eq!(
                 page.latest
                     .iter()
