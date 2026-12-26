@@ -3,6 +3,7 @@
 //! columns' names. A query naming a column none of these reads is refused, so a misspelt one
 //! fails the app's people test rather than going unread.
 use crate::{Error, Result, db::Db};
+use rusqlite::types::ValueRef;
 use serde_json::Value;
 
 /// An ID as one kind of data names it. `named` reads one from each row of a query by its
@@ -146,16 +147,29 @@ const WORKED: &[&str] = &["id", "day"];
 /// Each ID a query names with a day it worked, from its columns `id` and `day`.
 pub fn worked(db: &Db, sql: &str) -> Result<Vec<(String, String)>> {
     columns(db, sql, WORKED, WORKED.len())?;
-    Ok(db
-        .all(sql, [])?
-        .iter()
-        .map(|row| {
-            (
-                crate::db::s(row, "id").trim().to_owned(),
-                crate::db::s(row, "day").to_owned(),
-            )
-        })
-        .collect())
+    // Read the whole history without a JSON object per day. As in Db::all, the last
+    // column of each name wins, even when it holds no text.
+    let mut stmt = db.0.prepare_cached(sql)?;
+    let rows = stmt.query_map([], |row| {
+        let (mut id, mut day): (&[u8], &[u8]) = (&[], &[]);
+        for i in 0..row.as_ref().column_count() {
+            let name = row.as_ref().column_name(i)?;
+            let text = match row.get_ref(i)? {
+                ValueRef::Text(bytes) => bytes,
+                _ => &[],
+            };
+            match name {
+                "id" => id = text,
+                "day" => day = text,
+                _ => {}
+            }
+        }
+        Ok((
+            String::from_utf8_lossy(id).trim().to_owned(),
+            String::from_utf8_lossy(day).as_ref().to_owned(),
+        ))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// When one kind of data saw people at work.
@@ -174,3 +188,7 @@ impl Workdays {
         Self { worked, collected }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/rows.rs"]
+mod tests;
