@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, Minus, Plus, Scan } from 'lucide-react';
+import { ArrowLeft, Minus, Plus, Scan, Package } from 'lucide-react';
 import Map from 'ol/Map.js';
 import View from 'ol/View.js';
+import { zoomByDelta } from 'ol/interaction/Interaction.js';
 import { defaults } from 'ol/interaction/defaults.js';
 import { easeOut } from 'ol/easing.js';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
@@ -10,9 +11,16 @@ import { initials, pace, paceLabel, stopState, valid } from '../model.js';
 import { duration, focus, project } from './camera.js';
 import { streets, sampleExtent } from './tiles.js';
 
-type Marker = { key: string; position: LivePoint; content: ReactNode; priority: number };
+type Marker = {
+  key: string;
+  position: LivePoint;
+  content: ReactNode;
+  priority: number;
+  tip: boolean;
+};
 type Props = {
   fixture: boolean;
+  loading: boolean;
   drivers: LiveDriver[];
   driver?: LiveDriver;
   stops: LiveStop[];
@@ -45,6 +53,7 @@ function markers({
     );
     dots.push({
       key: 'd' + d.id,
+      tip: !driver && hovered === d.id,
       position: d.position,
       priority: driver ? 5 : hovered === d.id ? 8 : 1,
       content: driver ? (
@@ -73,6 +82,7 @@ function markers({
     const title = [s.number, s.address].filter(Boolean).join(' · ');
     dots.push({
       key: 's' + s.id,
+      tip: active || hover,
       position: s.position,
       priority: hover ? 8 : active ? 7 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
       content: (
@@ -87,7 +97,13 @@ function markers({
           <span className="lr-dot lr-number" data-state={state}>
             {s.number}
           </span>
-          {(hover || active) && <span className="lr-tip">{title}</span>}
+          {(hover || active) && (
+            <span className="lr-tip">
+              <span>{title}</span>
+              <Package size={13} />
+              {s.packages.length}
+            </span>
+          )}
         </button>
       ),
     });
@@ -103,13 +119,16 @@ function centerPoints({ driver, drivers, stops }: Props) {
 
 // The layer, interaction handlers and camera survive selection, polls and list changes.
 export function RouteMap(props: Props) {
-  const { fixture, driver, stop, chooseDriver, legend, stops } = props;
+  const { fixture, driver, stop, chooseDriver, legend, loading, stops } = props;
   const target = useRef<HTMLDivElement>(null);
   const map = useRef<Map | null>(null);
   const [overlay] = useState(() => document.createElement('div'));
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const last = useRef<string>(undefined);
+  const fleetCamera = useRef<{ center: number[]; zoom: number; size: number[] } | undefined>(
+    undefined,
+  );
   const dots = markers(props);
   const fitted = centerPoints(props);
   useLayoutEffect(() => {
@@ -132,11 +151,27 @@ export function RouteMap(props: Props) {
     });
     map.current = scene;
     scene.getOverlayContainer()!.append(overlay);
-    const cancel = () => scene.getView().cancelAnimations();
-    scene.getViewport().addEventListener('pointerdown', cancel);
+    // A native click can follow a drag when the same dot stays under the pointer.
+    let dragged = false;
+    const start = () => {
+      dragged = false;
+    };
+    const guard = (e: MouseEvent) => {
+      if (dragged && e.detail > 0) e.stopPropagation();
+    };
+    overlay.addEventListener('pointerdown', start);
+    overlay.addEventListener('click', guard, true);
+    scene.on('pointerdrag', () => {
+      dragged = true;
+    });
+    scene.on('dblclick', (e) => {
+      if (e.originalEvent.target instanceof Node && overlay.contains(e.originalEvent.target))
+        e.stopPropagation();
+    });
     scene.renderSync();
     return () => {
-      scene.getViewport().removeEventListener('pointerdown', cancel);
+      overlay.removeEventListener('pointerdown', start);
+      overlay.removeEventListener('click', guard, true);
       overlay.remove();
       scene.dispose();
       map.current = null;
@@ -180,7 +215,9 @@ export function RouteMap(props: Props) {
         const x = pixel[0]!,
           y = pixel[1]!;
         node.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+        if (!dots[i]?.tip) return;
         node.dataset.below = String(y < 94);
+        node.dataset.side = x > 268 ? 'left' : x < size[0]! - 268 ? 'right' : '';
         node.style.setProperty(
           '--tip-offset',
           Math.max(118 - x, Math.min(size[0]! - 118 - x, 0)) + 'px',
@@ -195,17 +232,37 @@ export function RouteMap(props: Props) {
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh.
     const key = JSON.stringify([driver?.id, stop?.id, !!stops.length]);
-    if (last.current === key || !fitted.some(valid)) return;
+    const scene = map.current!;
+    const view = scene.getView();
+    const size = scene.getSize();
+    if (!size || loading || last.current === key) return;
+    const saved = fleetCamera.current;
+    if (!driver && saved) {
+      fleetCamera.current = undefined;
+      if (saved.size[0] === size[0] && saved.size[1] === size[1]) {
+        view.cancelAnimations();
+        view.animate({
+          center: saved.center,
+          zoom: saved.zoom,
+          duration: duration(490),
+          easing: easeOut,
+        });
+        last.current = key;
+        return;
+      }
+    }
+    if (!fitted.some(valid)) return;
+    if (driver && !saved && last.current !== undefined) {
+      fleetCamera.current = { center: view.getCenter()!, zoom: view.getZoom()!, size };
+    }
     const selected = stop?.position;
     const single = !!selected && valid(selected);
     focus(map.current!, single ? [selected] : fitted, single, last.current !== undefined);
     last.current = key;
-  }, [driver, stop, stops, fitted]);
+  }, [driver, stop, stops, fitted, loading]);
 
   function zoom(by: number) {
-    const view = map.current!.getView();
-    view.cancelAnimations();
-    view.animate({ zoom: (view.getZoom() ?? 0) + by, duration: duration(260), easing: easeOut });
+    zoomByDelta(map.current!.getView(), by, undefined, duration(260));
   }
   return (
     <section className="lr-map" aria-label="Route map">

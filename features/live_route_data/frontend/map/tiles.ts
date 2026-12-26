@@ -43,7 +43,7 @@ async function read(url: string, signal: AbortSignal) {
 }
 async function liveTiles(signal: AbortSignal) {
   const data: unknown = await (await read('https://tiles.openfreemap.org/planet', signal)).json();
-  const template =
+  const template: unknown =
     data &&
     typeof data === 'object' &&
     'tiles' in data &&
@@ -76,6 +76,7 @@ export async function streets(
         tileUrlFunction: ([, x, y]: number[]) => files['./tiles/' + x + '_' + y + '.pbf'],
       }
     : { url: await liveTiles(signal), maxZoom: 14 };
+  signal.throwIfAborted();
   const source = new VectorTileSource({
     ...coverage,
     format,
@@ -95,9 +96,7 @@ export async function streets(
   source.on('tileloaderror', () => {
     if (!signal.aborted) failed(true);
   });
-  source.on('tileloadend', () => {
-    if (!signal.aborted) failed(false);
-  });
+
   const dark = () => document.documentElement.dataset.theme === 'dark';
   const layer = new VectorTileLayer({
     source,

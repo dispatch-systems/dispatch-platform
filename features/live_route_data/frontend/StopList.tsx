@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
@@ -74,23 +74,24 @@ type Props = {
   time: Clock;
 };
 
-function StopRow({
+const StopRow = memo(function StopRow({
   row: s,
   active,
   next,
   time,
-  hovered,
+  hot,
   highlight,
   select,
   previous,
   following,
 }: {
   row: LiveStop;
+  hot: boolean;
   active: boolean;
   next: boolean;
   previous?: LiveStop;
   following?: LiveStop;
-} & Pick<Props, 'time' | 'hovered' | 'highlight' | 'select'>) {
+} & Pick<Props, 'time' | 'highlight' | 'select'>) {
   const state = stopState(s);
   const at =
     state === 'left'
@@ -102,10 +103,18 @@ function StopRow({
     const list = node?.parentElement;
     if (!active || !node || !list) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    list.scrollTo({ top: node.offsetTop - 6, behavior: reduce ? 'instant' : 'smooth' });
+    // A previous row can still be collapsing above the new one. Scroll to where
+    // this row will settle, independent of the previous parcel count.
+    const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    let top = node.offsetTop + (list === scroller ? 0 : list.offsetTop);
+    for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
+      if (panel.parentElement === node || panel.offsetTop >= node.offsetTop) break;
+      top -= panel.offsetHeight;
+    }
+    scroller.scrollTo({ top: top - 6, behavior: reduce ? 'instant' : 'smooth' });
   }, [active]);
   return (
-    <div ref={ref} className="lr-stop" data-active={active} data-highlight={hovered === s.id}>
+    <div ref={ref} className="lr-stop" data-active={active} data-highlight={hot}>
       <button
         className="lr-stop-row"
         aria-expanded={active}
@@ -166,9 +175,9 @@ function StopRow({
       </div>
     </div>
   );
-}
+});
 
-export function StopList({ stops, selected, tab, search, filter, ...other }: Props) {
+export function StopList({ stops, selected, tab, search, filter, hovered, ...other }: Props) {
   const query = search.trim().toLowerCase();
   const rows = visibleStops(stops, tab, query);
   const next = stops.find((s) => stopState(s) === 'left');
@@ -201,6 +210,7 @@ export function StopList({ stops, selected, tab, search, filter, ...other }: Pro
             {...other}
             key={s.id}
             row={s}
+            hot={hovered === s.id}
             next={s === next}
             active={selected === s}
             previous={rows[i - 1]}

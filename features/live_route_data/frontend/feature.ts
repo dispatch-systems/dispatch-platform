@@ -31,6 +31,7 @@ export const feature: FrontendFeature = {
     },
   ],
   errors: {
+    live_routes_unavailable: 'Route unavailable.',
     live_route_data_days_required: 'Choose at least one day.',
     live_route_data_window_invalid: 'Stop must be after start.',
   },

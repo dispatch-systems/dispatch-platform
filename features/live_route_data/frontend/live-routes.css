@@ -75,6 +75,7 @@
   background: transparent;
   color: inherit;
   border: 0;
+  min-height: 0;
   cursor: pointer;
   font: inherit;
   padding: 0;
@@ -221,6 +222,9 @@
   background: var(--muted);
   font-size: 12px;
 }
+.lr-group-label[disabled] {
+  opacity: 1;
+}
 .lr-group-label[disabled] svg {
   visibility: hidden;
 }
@@ -312,6 +316,7 @@
   background: var(--muted);
 }
 .lr-progress span {
+  display: block;
   height: 100%;
   border-radius: inherit;
   background: var(--lr-color);
@@ -541,6 +546,10 @@
   .lr-board {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(135px, 43%) minmax(0, 1fr);
+    transition: grid-template-rows 0.36s var(--lr-ease);
+  }
+  .lr-board[data-stop='true'] {
+    grid-template-rows: minmax(140px, 32%) minmax(0, 1fr);
   }
   .lr-list {
     grid-row: 2;

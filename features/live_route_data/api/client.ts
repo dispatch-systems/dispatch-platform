@@ -8,7 +8,12 @@ const fleet = '/api/dsp/live-routes';
 export function useFleet() {
   return useData<LiveRoutes>(fleet, 30_000);
 }
-export function useRoute(id: string | undefined, intervalSeconds: number) {
+export function useRoute(id: string | undefined, intervalSeconds: number, opening: number) {
   const path = id ? fleet + '/' + encodeURIComponent(id) : '';
-  return useData<LiveRouteDetail>(path, id ? Math.max(30, intervalSeconds) * 1000 : -1);
+  return useData<LiveRouteDetail>(
+    path,
+    id ? Math.max(30, intervalSeconds) * 1000 : -1,
+    undefined,
+    path + '@' + opening,
+  );
 }

@@ -89,6 +89,9 @@
   left: 50%;
   transform: translateX(calc(-50% + var(--tip-offset)));
   width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   max-width: 224px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -103,9 +106,29 @@
   box-shadow: var(--lr-shadow);
   animation: lr-appear 0.17s var(--lr-ease);
 }
+.lr-tip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lr-tip svg {
+  border-left: 1px solid #fff6;
+  margin-left: 2px;
+  padding-left: 7px;
+  box-sizing: content-box;
+}
 .lr-marker[data-below='true'] .lr-tip {
   top: calc(100% + 10px);
   bottom: auto;
+}
+.lr-marker:is([data-side='left'], [data-side='right']) .lr-tip {
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  left: calc(100% + 10px);
+}
+.lr-marker[data-side='left'] .lr-tip {
+  left: auto;
+  right: calc(100% + 10px);
 }
 @keyframes lr-appear {
   from {

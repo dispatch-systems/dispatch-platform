@@ -27,7 +27,7 @@ export function streetStyle(dark: boolean): StyleFunction {
   });
   const number = new Style({ text: house, zIndex: 11 });
   return (feature, resolution) => {
-    const layer = feature.get('layer'),
+    const layer = String(feature.get('layer')),
       kind = String(feature.get('class'));
     if (layer === 'landcover' || layer === 'landuse')
       return [

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { ErrorBox, Header, Loading } from '../../../core/shell/frontend/ui/index.js';
 import { useFleet, useRoute } from '../api/client.js';
@@ -14,13 +14,13 @@ function Board({ data }: { data: LiveRoutes }) {
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
-  const [driverId, setDriver] = useState<string>();
+  const [selection, setDriver] = useState<{ id?: string; opening: number }>({ opening: 0 });
   const [stopId, setStop] = useState<string>();
   const [tab, setTab] = useState<StopState>();
   const [search, setSearch] = useState('');
   const [hovered, highlight] = useState<string>();
-  const driver = drivers.find((d) => d.id === driverId);
-  const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds);
+  const driver = drivers.find((d) => d.id === selection.id);
+  const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
     [sample, driver],
@@ -38,16 +38,16 @@ function Board({ data }: { data: LiveRoutes }) {
     setTab(value);
     setSearch(text);
     setStop(undefined);
-    highlight();
+    highlight(undefined);
   }
   function chooseDriver(id?: string) {
-    setDriver(id);
+    setDriver((previous) => ({ id, opening: previous.opening + 1 }));
     filter(undefined, '');
   }
-  function chooseStop(s?: LiveStop) {
+  const chooseStop = useCallback((s?: LiveStop) => {
     setStop(s?.id);
-    highlight();
-  }
+    highlight(undefined);
+  }, []);
   function fromMap(s: LiveStop) {
     setSearch('');
     setTab(stopState(s));
@@ -55,7 +55,7 @@ function Board({ data }: { data: LiveRoutes }) {
   }
   if (!drivers.length) return <div className="lr-empty">No live routes</div>;
   return (
-    <div className="lr-board" data-open={!!driver}>
+    <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
         <section className="lr-fleet" aria-label="Drivers" inert={!!driver}>
           <Fleet
@@ -93,6 +93,7 @@ function Board({ data }: { data: LiveRoutes }) {
       </div>
       <RouteMap
         fixture={!!sample}
+        loading={detail.loading}
         drivers={visible}
         driver={driver}
         stops={stops}

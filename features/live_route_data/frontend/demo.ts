@@ -53,8 +53,10 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
   return Array.from({ length: driver.total }, (_, j) => {
     const number = j + 1;
     const rank = number - driver.completed - 1;
-    const street = nearby[Math.floor(Math.abs(rank) / 4)]!;
-    const onRoad = Math.abs(rank) % 4;
+    // Two units at the same entrance, one with a delivery issue.
+    const distance = Math.abs(number === 41 ? rank - 1 : rank);
+    const street = nearby[Math.floor(distance / 4)]!;
+    const onRoad = distance % 4;
     const issue = [40, 46, 69].includes(number);
     const when = now + (rank * 3 + 1) * minute;
     const packages: LiveParcel[] = Array.from({ length: counts(number) }, (_, k) => {
@@ -85,8 +87,8 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
 }
 export function demo(now: number) {
   const drivers = Array.from({ length: 74 }, (_, i): LiveDriver => {
-    const total = i === 0 ? 168 : 133 + (i % 43),
-      completed = i >= 69 ? total : 102 + (i % 27);
+    const total = i === 0 ? 168 : 138 + ((i * 7) % 42),
+      completed = i >= 69 ? total : 102 + ((i * 3) % 27);
     const delta =
       completed === total ? null : i < 16 ? -10 - (i % 11) : i < 35 ? -1 - (i % 9) : 1 + (i % 14);
     const count = (n: number) =>
