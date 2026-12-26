@@ -2,7 +2,7 @@
 use super::{
     changes::ChangeStore,
     dispatcher,
-    model::{Reference, WINDOW},
+    model::{PAGE, Reference, WINDOW},
     people::People,
     slack::conversations,
     texts::{self, numbers::Numbers},
@@ -198,7 +198,7 @@ fn read_inner(
             &page.messages,
             numbers.as_ref(),
             zone.as_ref(),
-            context::Probes {
+            context::Probes::Edges {
                 before: has_before,
                 after: has_after,
             },
@@ -209,6 +209,18 @@ fn read_inner(
         {
             context.clone()
         } else {
+            // Without an anchor, texts::reading::window copies the last page
+            // from one uninterrupted selection ordered by (at, id).
+            let probes = if matches!(reference, Reference::Text(_))
+                && anchor.is_none()
+                && !has_after
+                && latest.len() == PAGE
+                && page.messages.len() > PAGE
+            {
+                context::Probes::TextTail(&page.messages[page.messages.len() - PAGE - 1])
+            } else {
+                context::ALL
+            };
             context::read(
                 db,
                 dsp,
@@ -216,7 +228,7 @@ fn read_inner(
                 &latest,
                 numbers.as_ref(),
                 zone.as_ref(),
-                context::ALL,
+                probes,
             )?
         };
         let origins = zone

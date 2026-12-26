@@ -16,7 +16,7 @@ mod read;
 mod repair;
 mod source;
 
-pub(crate) use read::{beside, read};
+pub(crate) use read::{beside, identity, read};
 pub(crate) use repair::{change, place};
 pub(crate) use source::{Place, Transport};
 
