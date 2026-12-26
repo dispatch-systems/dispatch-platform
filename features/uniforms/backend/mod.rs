@@ -121,6 +121,14 @@ impl UniformsStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let current = revision(&db)?;
+            // Each event commits with its revision, so a current reader has seen them all.
+            if after >= 0 && after == current {
+                return Ok(UniformUpdates {
+                    revision: current,
+                    inventory: None,
+                    adjustments: vec![],
+                });
+            }
             // A catalog edit or a long absence uses one authoritative snapshot.
             let reset = after < 0 || after > current || current - after > 200 || db.count(
                 "SELECT EXISTS(SELECT 1 FROM uniform_events WHERE revision>? AND kind!='adjusted')", [after],

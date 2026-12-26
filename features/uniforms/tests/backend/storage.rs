@@ -172,7 +172,19 @@ fn updates_bring_adjustments_until_the_catalog_changes() {
         .save_uniform(&c, None, &polo(None, &[(None, UniformFit::Unisex, "L")]))
         .unwrap();
     let size = created.uniforms[0].variants[0].id.clone();
-    store.adjust_uniform(&c, &size, 1, &request(1)).unwrap();
+    let added = store.adjust_uniform(&c, &size, 1, &request(1)).unwrap();
+
+    let current = store.uniform_updates(&dsp, added.revision).unwrap();
+    assert_eq!(current.revision, added.revision);
+    assert!(current.inventory.is_none());
+    assert!(current.adjustments.is_empty());
+
+    let future = store.uniform_updates(&dsp, added.revision + 1).unwrap();
+    assert_eq!(future.revision, added.revision);
+    assert!(future.adjustments.is_empty());
+    let snapshot = future.inventory.expect("a future cursor needs a snapshot");
+    assert_eq!(snapshot.revision, added.revision);
+    assert_eq!(snapshot.uniforms[0].variants[0].quantity, 1);
 
     let since_created = store.uniform_updates(&dsp, created.revision).unwrap();
     assert!(since_created.inventory.is_none());
