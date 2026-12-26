@@ -338,6 +338,19 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
     assert_eq!(dispatch.waiting, 1);
     assert!(!one(&state, &dsp, None, &ours.id).await.unwrap().blocked);
 
+    // A page already caught up still counts the number only on the line that didn't block it.
+    for (line, after, expected) in [
+        (None, dispatch.revision, 1),
+        (Some(DESK.id), front.revision, 0),
+    ] {
+        let (shared, at) = (state.clone(), dsp.clone());
+        let (update, _) = state
+            .read(move |db| inbox::updates(db, &shared, &at, line, after, "me"))
+            .await
+            .unwrap();
+        assert_eq!(update.waiting, expected);
+    }
+
     // Each logged under the line's own actions, never Dispatch Phone's.
     let at = dsp.clone();
     let logged = state

@@ -12,6 +12,7 @@ use crate::backend::{
     compose::SLACK,
     inbox,
     model::ConversationState,
+    sections,
     slack::{
         delivery, reply,
         storage::{
@@ -455,16 +456,24 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
         let (state, dsp) = (state.clone(), dsp.clone());
         async move { with(&state, &dsp, DRIVERS_TEAM, user).await.state }
     };
+    // Inbox updates count each waiting member once, even under the same group.
+    let waiting = || {
+        let at = dsp.clone();
+        state.read(move |db| Ok(sections::waiting(db, &at, None)?.count))
+    };
 
     // Shown in Slack's order; Done as far as Casey's leaves Jordan's waiting, and as far as
     // Jordan's covers both.
     let texts: Vec<_> = answers.iter().map(|entry| entry.text.as_str()).collect();
     assert_eq!(texts, ["Copy", "On it"]);
+    assert_eq!(waiting().await.unwrap(), 2);
     marked(&answers[0]).await.unwrap();
     assert_eq!(waits("U0FIXCASEY").await, ConversationState::Done);
     assert_eq!(waits("U0FIXJORDAN").await, ConversationState::Waiting);
+    assert_eq!(waiting().await.unwrap(), 1);
     marked(&answers[1]).await.unwrap();
     assert_eq!(waits("U0FIXJORDAN").await, ConversationState::Done);
+    assert_eq!(waiting().await.unwrap(), 0);
 }
 
 #[cfg_attr(target_os = "macos", ignore = "paused clock races I/O; CI runs it")]

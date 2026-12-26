@@ -67,7 +67,7 @@ pub const MESSAGING: Section = Section {
     id: "messaging",
     kind: ConversationKind::Number,
     offered: |_, _| Ok(true),
-    waiting: |db, dsp, line| Ok(db.waiting_communications_texts(dsp, line)?.len()),
+    waiting: Store::count_waiting_communications_texts,
     listed: |r| {
         let waiting = r.db.waiting_communications_texts(r.dsp, r.line)?;
         let (answered, more) = reading::answered(r.db, r.people, r.numbers, r.dsp, r.line, None)?;
@@ -94,7 +94,7 @@ pub const SLACK: Section = Section {
     id: "slack",
     kind: ConversationKind::Slack,
     offered: |_, _| Ok(true),
-    waiting: |db, dsp, _| Ok(db.waiting_communications(dsp)?.len()),
+    waiting: |db, dsp, _| db.count_waiting_communications(dsp),
     listed: |r| {
         let waiting = r.db.waiting_communications(r.dsp)?;
         let waiting_groups = r.db.waiting_communications_groups(r.dsp)?;
