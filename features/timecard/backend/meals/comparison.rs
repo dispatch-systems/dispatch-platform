@@ -403,7 +403,7 @@ impl ComparisonContext<'_> {
             rows,
             paycom_collected_at: publication.map(|p| s(&p, "collected_at").into()),
             cortex_publications: serde_json::from_value(json!(publications))?,
-            drivers: serde_json::from_value(json!(drivers.into_values().collect::<Vec<_>>()))?,
+            drivers: serde_json::from_value(Value::Array(drivers.into_values().collect()))?,
         })
     }
 }
