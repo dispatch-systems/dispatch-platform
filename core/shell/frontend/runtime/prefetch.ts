@@ -18,6 +18,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 function drain() {
   timer = undefined;
   if (document.hidden || !navigator.onLine) return;
+  if (!canPrefetch()) return queue.clear();
   while (running < cacheLimits.preloadConcurrent && queue.size) {
     const [url, warmup] =
       [...queue].find(([, item]) => item.priority) ?? queue.entries().next().value!;
