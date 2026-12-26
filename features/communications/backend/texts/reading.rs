@@ -370,9 +370,15 @@ pub(crate) fn window(
         .as_ref()
         .map(|(at, id, leading)| (*at, id.as_str(), *leading));
     let rows = db.communications_text_window(dsp, id, anchor)?;
-    let latest = db.communications_texts(dsp, id, None, PAGE)?;
+    let separate = rows
+        .has_after
+        .then(|| db.communications_texts(dsp, id, None, PAGE))
+        .transpose()?;
+    // At the end, use the same last page for workdays before assembly and messages after.
+    let start = rows.messages.len().saturating_sub(PAGE);
+    let latest = separate.as_deref().unwrap_or(&rows.messages[start..]);
     let latest_workdays = match &kept.driver {
-        Some((source, driver)) => workdays::of(db, dsp, source, driver, &latest)?,
+        Some((source, driver)) => workdays::of(db, dsp, source, driver, latest)?,
         None => Vec::new(),
     };
     let page = assembled(
@@ -384,9 +390,13 @@ pub(crate) fn window(
         rows.messages,
         rows.has_before,
     )?;
+    let latest = match separate {
+        Some(texts) => messages(people, numbers, texts),
+        None => page.messages[start..].to_vec(),
+    };
     Ok(Window {
         page,
-        latest: messages(people, numbers, latest),
+        latest,
         latest_workdays,
         has_before: rows.has_before,
         has_after: rows.has_after,
