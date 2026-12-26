@@ -60,6 +60,8 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),
   ).toBeVisible();
   await expect(list.getByRole('button', { name: /TBA.*Delivered/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Exit full screen' }).click();
+  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let seed = 6721;
   for (let i = 0; i < 5; i++) {
