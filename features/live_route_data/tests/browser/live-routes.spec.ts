@@ -128,15 +128,25 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     }),
   );
   await refresh([{ ...alex, position: null }]);
-  await page
+  const openAlex = page
     .getByRole('region', { name: 'Drivers' })
-    .getByRole('button', { name: /Alex Gray/ })
-    .click();
+    .getByRole('button', { name: /Alex Gray/ });
+  await openAlex.click();
   const stop = map.getByRole('button', { name: /^Stop 2 ·/ });
+  const back = map.getByRole('button', { name: 'All drivers' });
   await expect(stop).toBeInViewport();
-  await map.getByRole('button', { name: 'All drivers' }).click();
+  await back.click();
   await expect(stop).toHaveCount(0);
+  // Freeze the first animated fit, then interrupt it by opening the driver.
+  // Returning should restore the destination, not the frame we interrupted.
+  await page.clock.setFixedTime(new Date());
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await refresh(drivers);
+  await expect(west).toBeAttached();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await openAlex.click();
+  await expect(stop).toBeInViewport();
+  await back.click();
   await expect(west).toBeInViewport();
   await expect(east).toBeInViewport();
   await expect.poll(separation).toBeGreaterThan((await map.boundingBox())!.width / 2);
