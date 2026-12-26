@@ -5,7 +5,7 @@ use dispatch_core::{
     Error, Result,
     db::{Store, boolean, millis, s},
     ensure,
-    foundation::{clock, names::display, validate as v},
+    foundation::{clock, names::display, validate as v, wire::invalid_record},
 };
 use dispatch_paycom::{
     self as paycom,
@@ -85,19 +85,29 @@ pub(crate) fn timecard_period(
     Ok(period)
 }
 
-pub(crate) fn paycom_employee(store: &Store, id: &str, code: &str) -> Result<Value> {
+fn latest_employee(store: &Store, id: &str, code: &str) -> Result<Value> {
     v::code(code)?;
     let mut employee = store
         .collector(id, paycom::PROVIDER)?
         .one(
-            "SELECT e.code,e.name,e.department,e.position,e.station,e.active \
-         FROM employees e JOIN publications p ON p.id=e.publication_id \
-         WHERE e.code=? ORDER BY p.period_to DESC,p.period_from DESC,\
-         p.collected_at DESC,p.rowid DESC LIMIT 1",
+            "SELECT e.code,e.name,e.department,e.position,e.station,e.active,\
+             p.period_from,p.period_to,p.id,p.collected_at \
+             FROM employees e JOIN publications p ON p.id=e.publication_id \
+             WHERE e.code=? ORDER BY p.period_to DESC,p.period_from DESC,\
+             p.collected_at DESC,p.rowid DESC LIMIT 1",
             [code],
         )?
         .ok_or_else(|| Error::new("employee_not_found", 404))?;
     boolean(&mut employee, &["active"]);
+    Ok(employee)
+}
+
+pub(crate) fn paycom_employee(store: &Store, id: &str, code: &str) -> Result<Value> {
+    let mut employee = latest_employee(store, id, code)?;
+    let fields = employee.as_object_mut().unwrap();
+    for key in ["period_from", "period_to", "id", "collected_at"] {
+        fields.remove(key);
+    }
     Ok(employee)
 }
 
@@ -144,23 +154,35 @@ pub(crate) fn employee_timecard(
     code: &str,
     requested: Option<&EmployeeTimecardPeriod>,
 ) -> Result<EmployeeTimecardResponse> {
-    let mut employee = paycom_employee(store, id, code)?;
+    let mut employee = latest_employee(store, id, code)?;
     let db = store.collector(id, paycom::PROVIDER)?;
-    let latest = db
-        .one_as::<EmployeeTimecardPeriod>(LATEST, [code])?
-        .ok_or_else(|| Error::new("employee_not_found", 404))?;
+    let date = |key: &str| {
+        employee[key]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(invalid_record)
+    };
+    let latest = EmployeeTimecardPeriod {
+        from: date("period_from")?,
+        to: date("period_to")?,
+    };
     let period = requested.unwrap_or(&latest);
     check_period(&latest, period)?;
-    let publication = db.one(
-        "SELECT p.id,p.collected_at FROM publications p JOIN employees e ON e.publication_id=p.id \
-         WHERE e.code=? AND p.period_from=? AND p.period_to=? \
-         ORDER BY p.collected_at DESC,p.rowid DESC LIMIT 1",
-        params![code, period.from, period.to],
-    )?;
-    let mut collected_at = publication
-        .as_ref()
-        .map(|p| s(p, "collected_at").to_owned());
-    let mut timecards = if let Some(p) = &publication {
+    // Historical cards use their own publication but still show the latest employee.
+    let historical;
+    let publication = if period == &latest {
+        Some(&employee)
+    } else {
+        historical = db.one(
+            "SELECT p.id,p.collected_at FROM publications p JOIN employees e ON e.publication_id=p.id \
+             WHERE e.code=? AND p.period_from=? AND p.period_to=? \
+             ORDER BY p.collected_at DESC,p.rowid DESC LIMIT 1",
+            params![code, period.from, period.to],
+        )?;
+        historical.as_ref()
+    };
+    let mut collected_at = publication.map(|p| s(p, "collected_at").to_owned());
+    let mut timecards = if let Some(p) = publication {
         cards(
             &db,
             "SELECT t.employee_code employeeCode,t.date,t.hours,t.status,t.punches,u.url \

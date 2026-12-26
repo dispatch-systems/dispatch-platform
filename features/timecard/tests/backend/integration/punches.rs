@@ -46,8 +46,11 @@ fn employee_timecards_use_period_order_and_the_latest_revision_within_each_perio
     };
     let old = period_data("2026-08-22", "2026-08-23T00:00:00Z", 5.0);
     let middle = period_data("2026-09-05", "2026-09-06T00:00:00Z", 6.0);
+    // With equal collection times the last publication supplies both employee and cards.
+    let mut tied = period_data("2026-09-19", "2026-09-20T00:00:00Z", 4.0);
+    tied["employees"][0]["name"] = json!("Earlier name");
     let current = period_data("2026-09-19", "2026-09-20T00:00:00Z", 7.0);
-    for data in [&old, &middle, &current] {
+    for data in [&old, &middle, &tied, &current] {
         db.publish_timecards(&id, data).unwrap();
     }
     // A later sync of an older period must update that period, not replace Latest.
@@ -58,6 +61,7 @@ fn employee_timecards_use_period_order_and_the_latest_revision_within_each_perio
     assert_eq!(latest.period.from, "2026-09-06");
     assert_eq!(latest.period.to, "2026-09-19");
     assert_eq!(latest.employee.name, "Avery Morgan");
+    assert_eq!(latest.timecards.last().unwrap().card.hours, 7.0);
     assert!(latest.next_period.is_none());
     let previous = db
         .employee_timecard(&id, "E001", latest.previous_period.as_ref())
@@ -65,6 +69,7 @@ fn employee_timecards_use_period_order_and_the_latest_revision_within_each_perio
     assert_eq!(previous.period.from, "2026-08-23");
     assert_eq!(previous.period.to, "2026-09-05");
     assert_eq!(previous.next_period, Some(latest.period.clone()));
+    assert_eq!(previous.employee, latest.employee);
     assert_eq!(previous.timecards.last().unwrap().card.hours, 9.0);
     let first = db
         .employee_timecard(&id, "E001", previous.previous_period.as_ref())
