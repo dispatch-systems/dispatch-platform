@@ -11,6 +11,7 @@ import {
   moment,
   readFolder,
   type DocumentsFolder,
+  type DocumentsFolderRead,
   type DocumentsItem,
   type FolderReading,
 } from '../../api/client.js';
@@ -42,8 +43,14 @@ const top: DocumentsFolder = {
   items: [item('sheets', 2)],
 };
 const revision = 'a'.repeat(64);
-const reply = (folder: DocumentsFolder | null, rev = revision) =>
-  new Response(JSON.stringify({ revision: rev, folder }));
+const reply = (
+  folder: DocumentsFolder | null,
+  rev = revision,
+  grantGeneration = top.grantGeneration,
+) =>
+  new Response(
+    JSON.stringify({ grantGeneration, revision: rev, folder } satisfies DocumentsFolderRead),
+  );
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -132,6 +139,53 @@ test('unchanged uses the captured complete baseline and rejects unsolicited or m
   await assert.rejects(readFolder(url)(new AbortController().signal), {
     code: 'invalid_api_response',
   });
+});
+
+test('only the open reader can revalidate an oversized folder until invalidation or a session change', async (t) => {
+  dataCache.clear();
+  const url = documentsFolderUrl();
+  t.after(() => dataCache.clear());
+  const items = Array.from({ length: 4000 }, (_, i) => item(`document-${i}`, null));
+  let folder = { ...top, items };
+  let current = revision;
+  let since: string | null | undefined;
+  t.mock.method(globalThis, 'fetch', async (input: string) => {
+    since = new URL(input, 'http://dispatch.test').searchParams.get('since');
+    return reply(since === current ? null : folder, current, folder.grantGeneration);
+  });
+  const reader = readFolder(url, 'auto', 'mounted');
+  const read = async (expected: string | null, load = reader) => {
+    since = undefined;
+    const result = await dataCache.read(url, load, true);
+    assert.equal(since, expected);
+    return result;
+  };
+
+  const warming = readFolder(url);
+  await read(null, warming);
+  await read(null, warming);
+
+  const unsubscribe = dataCache.subscribe(url, () => {});
+  t.after(unsubscribe);
+  const first = await read(null);
+  assert.equal(dataCache.peek(url).data, undefined);
+  dataCache.invalidate((key) => key !== url);
+  const unchanged = await read(revision);
+  assert.equal(unchanged.items, first.items);
+  assert.ok(unchanged.asked! > first.asked!);
+
+  current = 'c'.repeat(64);
+  folder = { ...top, grantGeneration: 'd'.repeat(64), items: [item('new', null), ...items] };
+  const changed = await read(revision);
+  assert.equal(changed.items[0]?.id, 'new');
+  assert.equal(changed.grantGeneration, folder.grantGeneration);
+  assert.equal((await read(current)).items, changed.items);
+
+  await read(null, readFolder(url, 'auto', 'mounted'));
+  dataCache.invalidate((key) => key === url);
+  await read(null);
+  dataCache.clear();
+  await read(null);
 });
 
 test('full and unchanged answers cannot cross a session clear or scoped invalidation', async (t) => {

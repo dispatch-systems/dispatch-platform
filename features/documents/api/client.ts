@@ -127,13 +127,23 @@ const folderReadUrl = (url: string, since?: string) => {
   return `${path}/read${search ? `?${search}` : ''}`;
 };
 /** Reads the folder or search `url` names, against this request's captured complete baseline. */
-export const readFolder =
-  (url: string, priority: 'auto' | 'high' | 'low' = 'auto') =>
-  async (signal: AbortSignal): Promise<FolderReading> => {
+export function readFolder(
+  url: string,
+  priority: 'auto' | 'high' | 'low' = 'auto',
+  mode: 'once' | 'mounted' = 'once',
+) {
+  // A large listing can exceed the shared cache budget. Borrow only what this view
+  // still holds, without keeping its files alive after it moves on.
+  let last: { session: number; generation: number; reading: WeakRef<FolderReading> } | undefined;
+  return async (signal: AbortSignal): Promise<FolderReading> => {
     signal.throwIfAborted();
     const session = dataCache.session;
-    const snapshot = dataCache.peek(url);
-    const baseline = snapshot.data as FolderReading | undefined;
+    const { data, generation } = dataCache.peek(url);
+    const baseline =
+      (data as FolderReading | undefined) ??
+      (last?.session === session && last.generation === generation
+        ? last.reading.deref()
+        : undefined);
     const since = baseline?.revision;
     const asked = moment();
     const answer = await call<DocumentsFolderRead>(
@@ -143,7 +153,7 @@ export const readFolder =
       priority,
     );
     signal.throwIfAborted();
-    if (dataCache.session !== session || dataCache.peek(url).generation !== snapshot.generation)
+    if (dataCache.session !== session || dataCache.peek(url).generation !== generation)
       throw new DOMException('Aborted', 'AbortError');
     const folder =
       answer.folder === null ? (since === answer.revision ? baseline : undefined) : answer.folder;
@@ -154,12 +164,20 @@ export const readFolder =
         502,
       );
     // A new reading must reach usePending even when all content is unchanged.
-    return { ...folder, grantGeneration: answer.grantGeneration, revision: answer.revision, asked };
+    const reading = {
+      ...folder,
+      grantGeneration: answer.grantGeneration,
+      revision: answer.revision,
+      asked,
+    };
+    if (mode === 'mounted') last = { session, generation, reading: new WeakRef(reading) };
+    return reading;
   };
+}
 /** A folder, kept once read: it shows at once when it opens again, and is asked for anew. */
 export function useDocumentsFolder(folder?: string, query?: string) {
   const url = documentsFolderUrl(folder, query);
-  const read = useMemo(() => readFolder(url), [url]);
+  const read = useMemo(() => readFolder(url, 'auto', 'mounted'), [url]);
   return useData<FolderReading>(url, FOLLOW_MS, undefined, undefined, true, read);
 }
 /** Reads a folder ahead of its opening, as the pointer rests on it. */
