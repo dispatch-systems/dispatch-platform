@@ -5,7 +5,10 @@ use super::contacts::Contact;
 use super::names::{Name, capitalized, short_form};
 use crate::api::types::{Evidence, EvidenceKind, Strength};
 use dispatch_core::manifest::people::Source;
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
 /// How many days two people must have worked together, every one, for their names alone to
 /// make them a strong pair.
@@ -76,15 +79,19 @@ fn reasons(a: &Name, b: &Name) -> Vec<Evidence> {
     out
 }
 
-fn ordered(a: &str, b: &str) -> (String, String) {
-    (a.min(b).to_owned(), a.max(b).to_owned())
+/// The set owns the codes read from storage. Lookups borrow the two people's codes.
+pub(crate) type ApartKey<'a> = (Cow<'a, str>, Cow<'a, str>);
+
+fn ordered<'a>(a: &'a str, b: &'a str) -> ApartKey<'a> {
+    let (first, second) = if a < b { (a, b) } else { (b, a) };
+    (Cow::Borrowed(first), Cow::Borrowed(second))
 }
 
 /// Every pair worth a look, with the contacts only the two of them share and the strongest
 /// reasons their names give. Two people one source knows both of are a pair only by a
 /// shared contact, as a rehire under a second ID is. `apart` holds the pairs someone already
 /// decided are different people, as (first, second) codes.
-pub(crate) fn suggest(sides: &[Side<'_>], apart: &BTreeSet<(String, String)>) -> Vec<Suggestion> {
+pub(crate) fn suggest(sides: &[Side<'_>], apart: &BTreeSet<ApartKey<'_>>) -> Vec<Suggestion> {
     // How many people carry each contact: one that more than two carry says nothing.
     let mut carried: BTreeMap<(Contact, &str), usize> = BTreeMap::new();
     for side in sides {

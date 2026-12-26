@@ -101,10 +101,11 @@ fn questions(
     held: &BTreeMap<&str, Vec<(&IdRow, Source)>>,
     people: &BTreeMap<String, Person>,
 ) -> Result<Vec<Question>> {
-    let apart: BTreeSet<(String, String)> = store
+    let apart = store
         .dsp(dsp)?
         .query_as::<(String, String)>("SELECT first,second FROM people_apart", [])?
         .into_iter()
+        .map(|(first, second)| (first.into(), second.into()))
         .collect();
     let pairs = pairs::pairs(held, people, &known.gathered.found, &known.days, &apart);
     let mut asked: Vec<&Person> = people.values().filter(|p| !p.role.left()).collect();

@@ -29,7 +29,7 @@ pub(super) fn pairs(
     people: &BTreeMap<String, Person>,
     found: &Found,
     days: &Days,
-    apart: &BTreeSet<(String, String)>,
+    apart: &BTreeSet<review::ApartKey<'_>>,
 ) -> Vec<Pair> {
     let sides: Vec<Side> = held
         .iter()
