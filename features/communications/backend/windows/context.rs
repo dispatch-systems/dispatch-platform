@@ -1,7 +1,7 @@
 //! Compact render facts: up to three indexed one-row probes per nonempty selection. No full run,
 //! local day, attachments, GIF or message body is read to answer boundary context.
 use super::super::{
-    model::Reference,
+    model::{Direction, Reference},
     origins::{self, Place},
     texts::{self, numbers::Numbers},
 };
@@ -61,11 +61,21 @@ pub(super) fn read(
         };
     let previous = probe(first, false, false)?;
     let next = probe(last, true, false)?;
-    // Nearest outgoing seek first, local-day comparison second. No derived local-date SQL
-    // filter, UTC truncation, 24-hour subtraction, incoming-suffix scan or day/run walk.
-    let sent_before = probe(first, false, true)?
-        .filter(|row| clock::day(&zone, row.at) == clock::day(&zone, first.at))
-        .and_then(|row| row.sender);
+    // An outgoing predecessor is the nearest outgoing row even when it has no sender.
+    // Compare local days only after finding that row in the conversation's order.
+    let same_day = |row: &MessageNeighbor| clock::day(&zone, row.at) == clock::day(&zone, first.at);
+    let sent_before = match &previous {
+        Some(row) if row.direction == Direction::Out => {
+            if same_day(row) {
+                row.sender.clone()
+            } else {
+                None
+            }
+        }
+        _ => probe(first, false, true)?
+            .filter(same_day)
+            .and_then(|row| row.sender),
+    };
     Ok(MessageRenderContext {
         previous,
         next,

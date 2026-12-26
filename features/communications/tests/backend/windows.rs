@@ -713,9 +713,14 @@ async fn compact_boundaries_keep_writer_group_phone_name_and_failed_run_context_
             [],
         )
         .unwrap();
-    // Stored incoming group attribution is not a visible Message.group / writer component.
-    connection.exec("UPDATE communications_messages SET group_id='window-group' WHERE conversation_id=? AND \
-        ts='1700000000.000049'", [slack.id()]).unwrap();
+    // Stored attribution on an incoming row neither shows a group nor makes it outgoing.
+    connection
+        .exec(
+            "UPDATE communications_messages SET group_id='window-group',sent_by='user_2', \
+            sender_name='Incoming' WHERE conversation_id=? AND ts='1700000000.000049'",
+            [slack.id()],
+        )
+        .unwrap();
     for n in [10, 50, 199, 200, 600, 650, 651] {
         connection
             .exec(
@@ -894,7 +899,16 @@ async fn compact_boundaries_keep_writer_group_phone_name_and_failed_run_context_
         Some("+12065550102")
     );
     assert_eq!(moved.context.next.as_ref().unwrap().at, AT + 600_000);
+    // The nearest outgoing row still counts when it has no sender. Do not use row 600's.
+    connection
+        .exec(
+            "UPDATE communications_messages SET sent_by=NULL,sender_name=NULL WHERE \
+            conversation_id=? AND ts='1700000000.000650'",
+            [slack.id()],
+        )
+        .unwrap();
     let changed = selected(&slack);
+    assert!(changed.latest_context.sent_before.is_none());
     assert_eq!(
         changed.context.sent_before.as_ref().unwrap().name,
         "Renamed"
