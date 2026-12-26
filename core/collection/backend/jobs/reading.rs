@@ -1,6 +1,7 @@
 //! Job history, active-job lookups and batched public projections.
 use crate::{
     Error, Result,
+    accounts::api::types::Dsp,
     collection::api::jobs::{JobKind, JobRow, PublicJob},
     db::Store,
     job_statuses,
@@ -206,13 +207,32 @@ impl Store {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
-        let ids = serde_json::to_string(&rows.iter().map(|r| &r.id).collect::<Vec<_>>())?;
         let dsps = serde_json::to_string(&rows.iter().map(|r| &r.dsp_id).collect::<Vec<_>>())?;
         let names: HashMap<String, String> = self
             .platform
             .query_as::<(String, String)>(DSP_NAMES, [dsps])?
             .into_iter()
             .collect();
+        self.project_jobs(rows, |id| {
+            names
+                .get(id)
+                .cloned()
+                .ok_or_else(|| Error::new("dsp_not_found", 404))
+        })
+    }
+    /// Reuse a DSP read under the same transition lock when every job belongs to it.
+    pub fn public_jobs_for_dsp(&self, dsp: &Dsp, rows: Vec<JobRow>) -> Result<Vec<PublicJob>> {
+        if rows.is_empty() || rows.iter().any(|row| row.dsp_id != dsp.id) {
+            return self.public_jobs(rows);
+        }
+        self.project_jobs(rows, |_| Ok(dsp.name.clone()))
+    }
+    fn project_jobs(
+        &self,
+        rows: Vec<JobRow>,
+        name: impl Fn(&str) -> Result<String>,
+    ) -> Result<Vec<PublicJob>> {
+        let ids = serde_json::to_string(&rows.iter().map(|r| &r.id).collect::<Vec<_>>())?;
         let mut metrics: HashMap<String, Vec<crate::collection::api::metrics::JobMetrics>> =
             HashMap::new();
         for (job, stored) in self.jobs.query_as::<(String, String)>(METRICS, [ids])? {
@@ -223,11 +243,9 @@ impl Store {
         }
         rows.into_iter()
             .map(|row| {
-                let name = names
-                    .get(&row.dsp_id)
-                    .ok_or_else(|| Error::new("dsp_not_found", 404))?;
+                let name = name(&row.dsp_id)?;
                 let metrics = metrics.remove(&row.id).unwrap_or_default();
-                PublicJob::new(row, name.clone(), metrics)
+                PublicJob::new(row, name, metrics)
             })
             .collect()
     }
