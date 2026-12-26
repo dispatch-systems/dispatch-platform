@@ -144,6 +144,7 @@ impl From<Refusal> for Failure {
 }
 
 /// The key Cortex signs a session's requests with, and the session it names.
+#[derive(Clone)]
 struct Key {
     secret: String,
     session: String,
@@ -344,7 +345,7 @@ impl Throttle {
 
 /// A DSP's routes read over plain HTTP with its session, keeping the key between reads.
 pub struct Native {
-    http: Http,
+    http: Arc<Http>,
     origin: String,
     key: Option<Key>,
     /// The gate of the account it last read, and what that read met of its throttling.
@@ -363,7 +364,7 @@ impl Native {
     }
     fn reading(http: Http, origin: &str) -> Self {
         Self {
-            http,
+            http: Arc::new(http),
             origin: origin.to_owned(),
             key: None,
             throttle: None,
@@ -420,6 +421,52 @@ impl Native {
         lists.validate(request).map_err(|_| Failure::Invalid)?;
         Ok(lists)
     }
+    /// A second reader for an opened route. Shares the live reader's HTTP session and
+    /// starts with its key, but never takes that key away from a scheduled read.
+    pub fn following(&self) -> Self {
+        Self {
+            http: self.http.clone(),
+            origin: self.origin.clone(),
+            key: self.key.clone(),
+            throttle: None,
+        }
+    }
+
+    /// Only the itinerary a current, checked list already named. The caller rechecks
+    /// that list and the member's authority at admission. No list request, browser or
+    /// batch retry. A throttle leaves the account gate cooling for the scheduled reader.
+    pub async fn read_one(
+        &mut self,
+        scope: &Scope,
+        check: &Authority,
+        id: &str,
+        transporter: &str,
+    ) -> std::result::Result<ItineraryCapture, Failure> {
+        use super::capture::token;
+        if !token(id, 128) || !token(transporter, 64) || matches!(id, "." | "..") {
+            return Err(Failure::Invalid);
+        }
+        let pair = (id.to_owned(), transporter.to_owned());
+        self.keyed(scope, check, None, move |reading| {
+            let pair = pair.clone();
+            Box::pin(async move {
+                let wire = reading.itinerary_wire(&pair.0, MAX_BODY).await?;
+                let scope = reading.scope.clone();
+                let (id, transporter) = pair.clone();
+                let detail = detail(wire, MAX_BODY, move |text| {
+                    super::capture::Outline::check(text, &id, &transporter, Some(&scope))
+                })
+                .await?;
+                Ok(ItineraryCapture {
+                    id: pair.0,
+                    transporter_id: pair.1,
+                    detail,
+                })
+            })
+        })
+        .await
+    }
+
     /// The day's list for `scope`, and of its itineraries those `wanted` picks from it, each
     /// its driver's: for a reader that needs only some routes of a day, as the meal collection
     /// does.
@@ -656,19 +703,23 @@ impl Reading<'_> {
             }
         }
     }
+    async fn itinerary_wire(&self, id: &str, limit: usize) -> std::result::Result<Wire, Failure> {
+        let params = [
+            ("documentType", "Itinerary"),
+            ("historicalDay", self.historical),
+            ("itineraryId", id),
+            ("serviceAreaId", self.scope.service_area_id.as_str()),
+        ];
+        self.get(&itinerary_path(id), &params, limit).await
+    }
+
     /// One itinerary's detail, when it is the one asked for, of the driver listed.
     async fn itinerary(
         &self,
         (id, transporter): &(String, String),
         limit: usize,
     ) -> std::result::Result<Compressed, Failure> {
-        let params = [
-            ("documentType", "Itinerary"),
-            ("historicalDay", self.historical),
-            ("itineraryId", id.as_str()),
-            ("serviceAreaId", self.scope.service_area_id.as_str()),
-        ];
-        let wire = self.get(&itinerary_path(id), &params, limit).await?;
+        let wire = self.itinerary_wire(id, limit).await?;
         let (id, transporter) = (id.clone(), transporter.clone());
         detail(wire, limit, move |text| {
             ensure(

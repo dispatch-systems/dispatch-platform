@@ -245,6 +245,16 @@
       "requires": [],
       "default": false,
       "mandatory": false
+    },
+    {
+      "id": "live_route_data.map",
+      "label": "Live Routes",
+      "page": "live_route_data",
+      "tab": false,
+      "permissions": ["live_route_data.view"],
+      "requires": [],
+      "default": false,
+      "mandatory": false
     }
   ],
   "catalog": [
@@ -276,6 +286,7 @@
     "dvic.day",
     "dvic.week",
     "communications.gifs",
+    "live_route_data.map",
     "paycom",
     "cortex"
   ]

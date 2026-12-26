@@ -1057,7 +1057,10 @@
       "maintenance": [],
       "on": [],
       "people": [],
-      "routes": [],
+      "routes": [
+        "GET /api/dsp/live-routes",
+        "GET /api/dsp/live-routes/{id}"
+      ],
       "exposes": [],
       "env": [],
       "settings": [
@@ -1067,7 +1070,9 @@
     "switch": "live_route_data",
     "mandatory": false,
     "tables": {},
-    "subfeatures": []
+    "subfeatures": [
+      "live_route_data.map"
+    ]
   },
   "routes": {
     "directory": "features/routes",

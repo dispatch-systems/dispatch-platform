@@ -114,6 +114,7 @@ fn a_new_dsp_starts_with_only_what_every_dsp_has_and_a_demo_dsp_with_all_but_liv
         .iter()
         .filter(|f| {
             !reads_live(f.id)
+                && !matches!(f.kind, Kind::Sub(page) if reads_live(page))
                 && f.owner
                     .is_none_or(|owner| dsp.custom_id.as_deref() == Some(owner))
         })

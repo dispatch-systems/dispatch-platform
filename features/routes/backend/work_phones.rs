@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const PHONES_SINCE: i64 = 3;
 
 /// A phone number as its last ten digits, which is how two records are compared.
-pub(super) fn digits(text: &str) -> Option<String> {
+pub fn digits(text: &str) -> Option<String> {
     let digits: String = text.chars().filter(char::is_ascii_digit).collect();
     (digits.len() >= 10).then(|| digits[digits.len() - 10..].to_owned())
 }

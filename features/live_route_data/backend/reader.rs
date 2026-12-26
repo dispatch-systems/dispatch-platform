@@ -15,7 +15,7 @@
 //! disabling the connection, ends it, and a read taken under another revision is never kept. While
 //! the connection waits on its owner, as once Cortex asks for a person, nothing is read. A read is
 //! kept only with both lists.
-use super::settings;
+use super::{map, settings};
 use dispatch_core::{
     Code, Error, Result,
     collection::{browser::Pending, readers::Reading},
@@ -28,7 +28,11 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{self, Browser, Failure, Lists, Native, Request},
 };
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 use tokio::time::Instant;
 
 /// How long native reads in a row may find Cortex unavailable, each failing without a browser,
@@ -95,6 +99,7 @@ impl Routes {
 pub struct Held {
     native: Option<Handed>,
     ladder: Ladder,
+    map: Arc<map::Day>,
 }
 /// A native reader a browser handed back, or made from the session a sign-in saved: the scope it
 /// reads, and the revision of the DSP's Cortex connection it was taken under.
@@ -166,6 +171,7 @@ impl Ladder {
 /// One read of today, and how it was read.
 pub struct Read {
     lists: Lists,
+    publication: Option<map::Publication>,
     /// The revision of the DSP's Cortex connection it was read under.
     revision: i64,
     /// Whether it opened the DSP's browser.
@@ -226,6 +232,7 @@ impl Held {
                     self.ladder.read_natively();
                     let revision = handed.revision;
                     return Ok(Ok(Read {
+                        publication: None,
                         lists,
                         revision,
                         browser: false,
@@ -287,6 +294,7 @@ impl Held {
             Ok(lists) => {
                 self.ladder.browsed();
                 return Ok(Ok(Read {
+                    publication: None,
                     lists,
                     revision,
                     browser: true,
@@ -334,7 +342,7 @@ impl LiveReader for Routes {
     fn read<'a>(&'a self, reading: &'a Reading, held: &'a mut Held) -> Pending<'a, Read> {
         Box::pin(async move {
             let dsp = reading.dsp.clone();
-            let (request, revision) = reading
+            let (request, revision, show_map) = reading
                 .state
                 .read(move |db| {
                     let request = dispatch_routes::live_request(db, &dsp)?;
@@ -343,12 +351,26 @@ impl LiveReader for Routes {
                     let revision = db
                         .readable_revision(&dsp, cortex::PROVIDER)?
                         .ok_or_else(|| Error::new("connection_required", 409))?;
-                    Ok((request, revision))
+                    Ok((request, revision, db.feature_enabled(&dsp, map::SWITCH)?))
                 })
                 .await?;
+            if !show_map {
+                held.map = Arc::default();
+            }
             let read = held.read(reading, &request, revision).await;
             self.note(reading, held);
             match read {
+                Ok(mut read) if show_map => {
+                    read.publication = Some(map::Publication::prepare(
+                        reading,
+                        &held.map,
+                        &read.lists,
+                        revision,
+                        request,
+                        held.native.as_ref().map(|handed| &handed.native),
+                    ));
+                    Ok(read)
+                }
                 Err(error) if error.is(Code::CaptchaRequired) => Err(reading
                     .state
                     .left_to_owner(&reading.dsp, cortex::PROVIDER, revision)
@@ -368,6 +390,9 @@ impl LiveReader for Routes {
         Box::pin(async move {
             let (state, dsp) = (&reading.state, &reading.dsp);
             let kept = dispatch_routes::keep_live(state, dsp, read.lists, read.revision).await?;
+            if let Some(publication) = read.publication {
+                publication.publish(dsp);
+            }
             let mut counts = kept.counts();
             if read.browser {
                 counts.push(("browser", 1));
@@ -466,6 +491,7 @@ async fn browse(
         labels.dedup();
         labels.extend(method);
         Ok(Read {
+            publication: None,
             lists,
             revision,
             browser: true,

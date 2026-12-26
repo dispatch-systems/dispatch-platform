@@ -1,0 +1,229 @@
+import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, Package } from 'lucide-react';
+import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
+import type { LiveParcel, LiveStop } from '../api/index.js';
+import { states, stopState, visibleStops, type Clock, type StopState } from './model.js';
+
+const packageLabels: Record<string, string> = {
+  picked_up: 'Picked up',
+  delivered: 'Delivered',
+  issue: 'Issue',
+  left: 'On van',
+};
+
+const count = (s: LiveStop) =>
+  s.packages.length + (s.packages.length === 1 ? ' package' : ' packages');
+
+function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="lr-parcel">
+      <button aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="lr-box">
+          <Package size={17} />
+        </span>
+        <span className="lr-grow">
+          <b>{p.tracking ?? p.task ?? 'Package'}</b>
+          {(p.startAt != null || p.endAt != null) && (
+            <small>
+              {time(p.startAt)} – {time(p.endAt)}
+            </small>
+          )}
+        </span>
+        <span data-state={p.status}>{packageLabels[p.status] ?? p.status}</span>
+        <ChevronDown size={14} />
+      </button>
+      <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
+        <div>
+          <dl>
+            {p.order && (
+              <>
+                <dt>Order</dt>
+                <dd>{p.order}</dd>
+              </>
+            )}
+            {p.task && (
+              <>
+                <dt>Task</dt>
+                <dd>{p.task}</dd>
+              </>
+            )}
+            {p.executedAt != null && (
+              <>
+                <dt>Scanned</dt>
+                <dd>{time(p.executedAt)}</dd>
+              </>
+            )}
+            {p.reason && (
+              <>
+                <dt>Reason</dt>
+                <dd>{p.reason}</dd>
+              </>
+            )}
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Props = {
+  stops: LiveStop[];
+  selected?: LiveStop;
+  tab: StopState;
+  search: string;
+  filter: (tab: StopState, query: string) => void;
+  select: (s?: LiveStop) => void;
+  hovered?: string;
+  highlight: (id?: string) => void;
+  time: Clock;
+};
+
+const StopRow = memo(function StopRow({
+  row: s,
+  active,
+  next,
+  time,
+  hot,
+  highlight,
+  select,
+  previous,
+  following,
+}: {
+  row: LiveStop;
+  hot: boolean;
+  active: boolean;
+  next: boolean;
+  previous?: LiveStop;
+  following?: LiveStop;
+} & Pick<Props, 'time' | 'highlight' | 'select'>) {
+  const state = stopState(s);
+  const at =
+    state === 'left'
+      ? (s.expectedAt ?? s.plannedAt)
+      : s.packages.find((p) => p.executedAt != null)?.executedAt;
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    const list = node?.parentElement;
+    if (!active || !node || !list) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // A previous row can still be collapsing above the new one. Scroll to where
+    // this row will settle, independent of the previous parcel count.
+    const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    let top = node.offsetTop + (list === scroller ? 0 : list.offsetTop);
+    for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
+      if (panel.parentElement === node || panel.offsetTop >= node.offsetTop) break;
+      top -= panel.offsetHeight;
+    }
+    scroller.scrollTo({ top: top - 6, behavior: reduce ? 'instant' : 'smooth' });
+  }, [active]);
+  return (
+    <div ref={ref} className="lr-stop" data-active={active} data-highlight={hot}>
+      <button
+        className="lr-stop-row"
+        aria-expanded={active}
+        onClick={() => select(active ? undefined : s)}
+        onPointerEnter={() => highlight(s.id)}
+        onPointerLeave={() => highlight()}
+      >
+        <span className="lr-face" data-state={state}>
+          {s.number}
+        </span>
+        <span className="lr-grow">
+          <b>{s.address || 'Stop ' + s.number}</b>
+          <small>
+            {next && (
+              <>
+                <strong>Next</strong> ·{' '}
+              </>
+            )}
+            {count(s)}
+          </small>
+        </span>
+        {at != null && <span>{time(at)}</span>}
+        <ChevronDown size={15} />
+      </button>
+      <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
+        <div>
+          <div className="lr-times">
+            <span>
+              Expected <b>{time(s.expectedAt)}</b>
+            </span>
+            <span>
+              Planned <b>{time(s.plannedAt)}</b>
+            </span>
+          </div>
+          <div className="lr-parcels">
+            <div className="lr-line">
+              <b>{count(s)}</b>
+              <button
+                disabled={!previous}
+                aria-label="Previous stop"
+                onClick={() => select(previous)}
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                disabled={!following}
+                aria-label="Next stop"
+                onClick={() => select(following)}
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+            {s.packages.map((p) => (
+              <Parcel key={p.id} parcel={p} time={time} />
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+export function StopList({ stops, selected, tab, search, filter, hovered, ...other }: Props) {
+  const query = search.trim().toLowerCase();
+  const rows = visibleStops(stops, tab, query);
+  const next = stops.find((s) => stopState(s) === 'left');
+  return (
+    <>
+      <div className="lr-tabs" role="group" aria-label="Stop status">
+        {(Object.keys(states) as StopState[]).map((key) => (
+          <button
+            key={key}
+            data-state={key}
+            aria-pressed={!query && key === tab}
+            onClick={() => filter(key, '')}
+          >
+            <i className="lr-swatch" />
+            {states[key]}
+            <b>{stops.filter((s) => stopState(s) === key).length}</b>
+          </button>
+        ))}
+      </div>
+      <SearchInput
+        type="search"
+        label="Search stops"
+        placeholder="Stop, address or tracking ID"
+        value={search}
+        onChange={(text) => filter(tab, text)}
+      />
+      <div className="lr-scroll lr-stops" key={tab + query}>
+        {rows.map((s, i) => (
+          <StopRow
+            {...other}
+            key={s.id}
+            row={s}
+            hot={hovered === s.id}
+            next={s === next}
+            active={selected === s}
+            previous={rows[i - 1]}
+            following={rows[i + 1]}
+          />
+        ))}
+        {!rows.length && <div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
+      </div>
+    </>
+  );
+}

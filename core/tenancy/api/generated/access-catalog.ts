@@ -28,7 +28,8 @@ export const subfeatures = [
   "timecard.employees",
   "dvic.day",
   "dvic.week",
-  "communications.gifs"
+  "communications.gifs",
+  "live_route_data.map"
 ] as const;
 export const connections = [
   "paycom",
@@ -61,6 +62,7 @@ export const features = [
   "dvic.day",
   "dvic.week",
   "communications.gifs",
+  "live_route_data.map",
   "paycom",
   "cortex"
 ] as const;
@@ -356,6 +358,17 @@ export const featureCatalog = [
     "tab": false
   },
   {
+    "id": "live_route_data.map",
+    "label": "Live Routes",
+    "permissions": [
+      "live_route_data.view"
+    ],
+    "requires": [],
+    "kind": "sub",
+    "page": "live_route_data",
+    "tab": false
+  },
+  {
     "id": "paycom",
     "label": "Paycom",
     "permissions": [],
@@ -402,6 +415,7 @@ export const permissions = [
   "dvic.view",
   "games.play",
   "live_route_data.manage",
+  "live_route_data.view",
   "members.invite",
   "members.manage",
   "phones.manage",
@@ -441,6 +455,7 @@ export const permissionLabels = {
   "dvic.view": "View DVIC",
   "games.play": "Play Games",
   "live_route_data.manage": "Manage Live Route Data",
+  "live_route_data.view": "View Live Routes",
   "members.invite": "Invite Members",
   "members.manage": "Manage Members",
   "phones.manage": "Manage Phones",
@@ -558,6 +573,12 @@ export const permissionGroups = [
     "Live Route Data",
     [
       "live_route_data.manage"
+    ]
+  ],
+  [
+    "Live Route Data · Live Routes",
+    [
+      "live_route_data.view"
     ]
   ],
   [

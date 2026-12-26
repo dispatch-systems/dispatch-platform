@@ -256,6 +256,7 @@ wire!(
         "itineraryStopType" => itinerary_stop_type: Scalar,
         "plannedStartTime" => planned_start_time: Scalar,
         "plannedEndTime" => planned_end_time: Scalar,
+        "expectedStartTime" => expected_start_time: Scalar,
         "tasks" => tasks: List<Task>,
     }
 );
@@ -323,6 +324,7 @@ impl StopFields for Stop {
             "itineraryStopType" => &self.itinerary_stop_type,
             "plannedStartTime" => &self.planned_start_time,
             "plannedEndTime" => &self.planned_end_time,
+            "expectedStartTime" => &self.expected_start_time,
             _ => unread(key),
         };
         &field.0

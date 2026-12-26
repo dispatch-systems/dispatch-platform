@@ -1,0 +1,3 @@
+# Each read needs the map's own permission.
+GET /api/dsp/live-routes Dsp("live_route_data.view") Read
+GET /api/dsp/live-routes/{id} Dsp("live_route_data.view") Async

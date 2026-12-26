@@ -328,7 +328,7 @@ impl Capture {
 /// Only what validation reads of an itinerary: whose it is and how many stops and
 /// tasks it has, without building the rest of its tree.
 #[derive(Deserialize)]
-struct Outline {
+pub(super) struct Outline {
     #[serde(rename = "itineraryDetails")]
     details: OutlineDetails,
 }
@@ -338,12 +338,58 @@ struct OutlineDetails {
     itinerary: Value,
     #[serde(rename = "transporterId")]
     transporter: Value,
+    #[serde(default, rename = "companyId")]
+    provider: Value,
+    #[serde(default, rename = "serviceAreaId")]
+    area: Value,
+    #[serde(default, rename = "localDate")]
+    date: Value,
     stops: Option<Vec<OutlineStop>>,
 }
 #[derive(Deserialize)]
 struct OutlineStop {
     tasks: Option<Vec<serde::de::IgnoredAny>>,
 }
+impl Outline {
+    /// A route file always belongs to the listed pair. A single route read outside
+    /// a collection must also agree with the live list wherever it names its scope.
+    pub(super) fn check(
+        text: &str,
+        id: &str,
+        transporter: &str,
+        scope: Option<&Scope>,
+    ) -> Result<()> {
+        let read: Self =
+            serde_json::from_str(text).map_err(|_| Error::new("routes_capture_invalid", 502))?;
+        let details = read.details;
+        let stops = details.stops.unwrap_or_default();
+        ensure(
+            details.itinerary == id
+                && details.transporter == transporter
+                && stops.len() <= MAX_STOPS,
+            "routes_scope_mismatch",
+            502,
+        )?;
+        if let Some(scope) = scope {
+            let day = dispatch_core::foundation::clock::date(&scope.date)?;
+            ensure(
+                (details.provider.is_null() || details.provider == scope.provider)
+                    && (details.area.is_null() || details.area == scope.service_area_id)
+                    && (details.date.is_null()
+                        || details.date == scope.date
+                        || details.date == json!([day.year(), day.month(), day.day()])),
+                "routes_scope_mismatch",
+                502,
+            )?;
+        }
+        let tasks: usize = stops
+            .iter()
+            .map(|stop| stop.tasks.as_ref().map_or(0, Vec::len))
+            .sum();
+        ensure(tasks <= MAX_TASKS, "routes_source_too_large", 502)
+    }
+}
+
 /// An identifier as the API spells them.
 pub fn token(value: &str, max: usize) -> bool {
     !value.is_empty()
@@ -428,21 +474,7 @@ impl Capture {
                 "routes_scope_mismatch",
                 502,
             )?;
-            let outline: Outline = serde_json::from_str(&captured.detail.text()?)
-                .map_err(|_| Error::new("routes_capture_invalid", 502))?;
-            let stops = outline.details.stops.unwrap_or_default();
-            ensure(
-                outline.details.itinerary == json!(id)
-                    && outline.details.transporter == json!(transporter)
-                    && stops.len() <= MAX_STOPS,
-                "routes_scope_mismatch",
-                502,
-            )?;
-            let tasks: usize = stops
-                .iter()
-                .map(|stop| stop.tasks.as_ref().map_or(0, Vec::len))
-                .sum();
-            ensure(tasks <= MAX_TASKS, "routes_source_too_large", 502)?;
+            Outline::check(&captured.detail.text()?, id, transporter, None)?;
         }
         Ok(())
     }
@@ -567,7 +599,7 @@ pub(super) fn fixture_in(request: &Request, scope: &Scope) -> Result<Capture> {
                 transporter_id: (*transporter).into(),
                 detail: Compressed::of_text(
                     &json!({"itineraryDetails":{"itineraryId":id,"transporterId":transporter,"transporterName":"Fixture Driver",
-                    "serviceAreaId":scope.service_area_id,"companyId":scope.provider,"localDate":[2026,9,25],"routeCode":route,
+                    "serviceAreaId":scope.service_area_id,"companyId":scope.provider,"localDate":[day.year(),day.month(),day.day()],"routeCode":route,
                     "executionStatus":"COMPLETE","progressStatus":"ON_TIME","itineraryStartTime":midnight + 10 * 60_000,
                     "plannedDepartureTime":midnight,"sessionEndTime":midnight + 8 * hour,"routeCreationTime":midnight - 6 * hour,
                     "routeDuration":28800,"itineraryDuration":28200,"stopProgress":{"completed":2,"total":2},

@@ -14,8 +14,9 @@ the next day's first read empties it. It reads within the server through core's 
   fixture mode each read is Cortex's fixture day, its two drivers each on a work phone of their
   own. It depends on Routes, which keeps what it reads, and on
   Cortex, which it reads.
-- **Permissions:** `live_route_data.manage`, for its settings. Only owners hold it until a role
-  grants it.
+- The independent `live_route_data.map` switch adds Live Routes. Its `live_route_data.view`
+  permission lets a member see the map. The separate `live_route_data.manage` permission is
+  for settings. Neither grants the other. Only owners hold them until a role grants them.
 - **Settings:** `live_route_data.collection`, "Collection", on its own page of Settings (Settings,
   Features, Live Route Data: `?tab=live-route-data`), behind `live_route_data.manage`
   (`backend/settings.rs`). `days`, the days of the week it reads on, every day by default; `start`
@@ -94,4 +95,36 @@ the next day's first read empties it. It reads within the server through core's 
   requests Cortex throttled (`throttled`) and how many are asked for at once since (`downloads`). A
   failed read keeps its error's code. The days started and stopped are in `live_days`.
 - **Data:** none of its own: live route data and historical route data are Routes'.
-- **API, upkeep, environment:** none. It logs nothing beside core's `live.*` events.
+- No extra upkeep or environment settings.
+
+## Live Routes
+
+Both reads require `live_route_data.view` on the selected DSP. Responses are never cached by
+the dashboard read cache or browser.
+
+- `GET /api/dsp/live-routes` returns the latest kept list with its update time, the DSP's
+  timezone and the effective read interval in seconds. The live reader shares one projection
+  in memory while the map switch is on. It reads no extra lists for viewers. A position comes
+  only from a matching transporter's valid `lastLocation` on this poll. No position means no
+  marker. The pace difference is stops completed minus planned when both counts are available.
+  Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
+  a provider URL returns `fixture: true`, for the page's local demo.
+- `GET /api/dsp/live-routes/{id}` opens one listed itinerary. Its native read shares the
+  account gate and checks the session, member, switches, connection revision, scope and current
+  roster after admission and before returning data. A missing, stale or foreign route returns 404. The reader allows one selection at a time per DSP and shares its most recent answer
+  until another selection or the next poll. Waiting and reading together have a twelve-second
+  limit. Throttling slows the account's reads. A person challenge leaves the connection to
+  its owner as on a list read. No browser opens for a selection.
+- A roster expires thirty seconds after the next expected interval or when its day stops.
+  No map data is saved to disk. The server keeps no position history or driven path, and
+  records no driver, address or package details in logs.
+
+The dashboard uses OpenLayers to draw OpenFreeMap streets. A live page requests TileJSON and
+vector tiles from `tiles.openfreemap.org` without cookies or a referrer. The tile indexes disclose
+the area in view. Driver and stop markers, addresses and package details stay in Dispatch.
+The local demo uses public zoom-14 OpenFreeMap tiles from the `20261220_080001_pt` snapshot,
+columns 2893 through 2896 and rows 5980 through 5982. The street segments in
+`frontend/map/streets.json` come from those tiles. Only fictional drivers, stops and packages
+are placed on them. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under the Open Database License, via [OpenMapTiles](https://openmaptiles.org/) and
+[OpenFreeMap](https://openfreemap.org/).

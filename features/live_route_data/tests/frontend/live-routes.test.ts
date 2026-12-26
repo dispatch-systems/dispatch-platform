@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { LiveDriver, LiveParcel, LiveStop } from '../../api/index.js';
+import { pace, paceLabel, stopState, valid, visibleStops } from '../../frontend/model.js';
+
+const driver: LiveDriver = {
+  id: 'one',
+  name: 'Alex Gray',
+  route: null,
+  van: null,
+  phone: null,
+  position: null,
+  pace: 'AT_RISK',
+  delta: -1,
+  completed: 10,
+  total: 15,
+  packages: 20,
+  delivered: 13,
+  issues: 0,
+  finishAt: null,
+};
+
+test('completed routes override pace and the actual gap wins over a general risk label', () => {
+  assert.equal(pace({ ...driver, completed: 15 }), 'done');
+  assert.equal(pace({ ...driver, pace: 'COMPLETE' }), 'done');
+  assert.equal(pace({ ...driver, delta: -10 }), 'late');
+  assert.equal(pace({ ...driver, delta: -9 }), 'behind');
+  assert.equal(pace({ ...driver, delta: 0 }), 'ahead');
+  assert.equal(paceLabel({ ...driver, delta: 0 }), 'On time');
+  assert.equal(pace({ ...driver, delta: 1 }), 'ahead');
+  assert.equal(pace({ ...driver, delta: null, pace: null }), 'unknown');
+  assert.equal(valid(null), false);
+  assert.equal(valid({ latitude: 0, longitude: 0 }), false);
+  assert.equal(valid({ latitude: 91, longitude: 4 }), false);
+  assert.equal(valid({ latitude: 42, longitude: 0 }), true);
+});
+
+test('a partially delivered stop stays in Issues and either tracking number finds the whole stop', () => {
+  const parcel: LiveParcel = {
+    id: '1',
+    tracking: 'TBA012',
+    status: 'delivered',
+    order: null,
+    reason: null,
+    startAt: null,
+    endAt: null,
+    executedAt: null,
+    task: null,
+  };
+  const partial: LiveStop = {
+    id: 'a',
+    number: 7,
+    address: null,
+    position: null,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [parcel, { ...parcel, id: '2', tracking: 'TBA345', status: 'issue' }],
+  };
+  const delivered = {
+    ...partial,
+    id: 'b',
+    number: 8,
+    packages: [{ ...parcel, id: '3', tracking: null }],
+  };
+  const left = {
+    ...partial,
+    id: 'c',
+    number: 9,
+    packages: [{ ...parcel, id: '4', tracking: null, status: 'left' }],
+  };
+  const pickup = {
+    ...partial,
+    id: 'station',
+    number: 1,
+    packages: [{ ...parcel, id: '5', task: 'PICK_UP', status: 'picked_up' }],
+  };
+  const stops = [pickup, partial, delivered, left];
+  assert.equal(stopState(pickup), 'completed');
+  assert.equal(stopState(partial), 'issue');
+  assert.deepEqual(visibleStops(stops, 'completed', ''), [delivered, pickup]);
+  assert.deepEqual(visibleStops(stops, 'left', ''), [left]);
+  assert.deepEqual(visibleStops(stops, 'left', 'tba012'), [pickup, partial]);
+  for (const query of ['tba345', '#7'])
+    assert.deepEqual(visibleStops(stops, 'left', query), [partial]);
+});
