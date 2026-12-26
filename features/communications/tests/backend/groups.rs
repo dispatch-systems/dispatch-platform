@@ -369,8 +369,8 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
     let (_root, state, bot) = support::connected(DRIVERS_TEAM).await;
     let dsp = bot.dsp.clone();
     let by = owner(&state, &dsp).await.acting.id;
-    // A group delivered to Casey and Jordan at 100.000, both answering at 100.123: Casey first by
-    // Slack's `ts`, their IDs, random, made to say otherwise.
+    // The send and both answers share a millisecond. Casey answers first by Slack's `ts`,
+    // with their random IDs made to say otherwise.
     let at = dsp.clone();
     let group = state
         .write(Changes::Everything, move |db| {
@@ -394,12 +394,16 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                 photos: &[],
             };
             let group = db.create_communications_group(&at, "Drivers", &members, &writing)?;
+            db.dsp(&at)?.exec(
+                "UPDATE communications_group_messages SET at=100123 WHERE group_id=?",
+                [&group.id],
+            )?;
             for due in db.due_communications_deliveries(&at, DRIVERS_TEAM, i64::MAX, 0, 10)? {
                 let channel = format!("D{}", &due.user[1..]);
                 let delivered = Delivered {
                     channel: &channel,
-                    ts: "100.000001",
-                    at: 100_000,
+                    ts: "100.123001",
+                    at: 100_123,
                     photos: &[],
                 };
                 db.deliver_communications_message(&at, &due, "Driver", &delivered)?;
@@ -432,10 +436,13 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
         .await
         .unwrap();
     let (shared, at, id) = (state.clone(), dsp.clone(), group.clone());
-    let answers: Vec<GroupEntry> = state
-        .read(move |db| Ok(opened(db, &shared, &at, &id, None)?.entries))
+    let open = state
+        .read(move |db| opened(db, &shared, &at, &id, None))
         .await
-        .unwrap()
+        .unwrap();
+    assert_eq!(open.group.last.unwrap().text, "On it");
+    let answers: Vec<GroupEntry> = open
+        .entries
         .into_iter()
         .filter(|entry| entry.conversation_id.is_some())
         .collect();

@@ -16,6 +16,7 @@ use dispatch_core::{
     text_enum,
 };
 use rusqlite::params;
+use std::collections::HashMap;
 
 /// A group, as kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,9 +205,13 @@ pub trait GroupStore {
         dsp: &str,
         ids: &[String],
     ) -> Result<Vec<GroupMessage>>;
-    /// The latest answer to each of the groups `ids` names, as the group orders them
-    /// (`place`).
-    fn latest_communications_answers(&self, dsp: &str, ids: &[String]) -> Result<Vec<Message>>;
+    /// The latest answer to each group in `since` at or after its given time, in the
+    /// group's order (`place`).
+    fn latest_communications_answers(
+        &self,
+        dsp: &str,
+        since: &HashMap<&str, i64>,
+    ) -> Result<Vec<Message>>;
     /// The group's messages from the DSP and its answers before `before`, the time written and
     /// the ID, the latest `most`, in the group's order (`place`): which of each.
     fn communications_group_entries(
@@ -409,20 +414,23 @@ impl GroupStore for Store {
         ids: &[String],
     ) -> Result<Vec<GroupMessage>> {
         self.dsp(dsp)?.query_as(
-            "SELECT m.* FROM communications_group_messages m \
-             WHERE m.group_id IN (SELECT value FROM json_each(?)) AND m.id=(\
-             SELECT id FROM communications_group_messages WHERE group_id=m.group_id \
-             ORDER BY at DESC,id DESC LIMIT 1)",
+            "SELECT * FROM communications_group_messages WHERE id IN (\
+             SELECT (SELECT id FROM communications_group_messages WHERE group_id=requested.value \
+             ORDER BY at DESC,id DESC LIMIT 1) FROM json_each(?) requested)",
             [serde_json::to_string(ids)?],
         )
     }
-    fn latest_communications_answers(&self, dsp: &str, ids: &[String]) -> Result<Vec<Message>> {
+    fn latest_communications_answers(
+        &self,
+        dsp: &str,
+        since: &HashMap<&str, i64>,
+    ) -> Result<Vec<Message>> {
         self.dsp(dsp)?.query_as(
-            "SELECT m.* FROM communications_messages m \
-             WHERE m.group_id IN (SELECT value FROM json_each(?)) AND m.direction='in' AND m.id=(\
-             SELECT id FROM communications_messages WHERE group_id=m.group_id \
-             AND direction='in' ORDER BY at DESC,ts DESC,id DESC LIMIT 1)",
-            [serde_json::to_string(ids)?],
+            "SELECT * FROM communications_messages WHERE id IN (\
+             SELECT (SELECT id FROM communications_messages WHERE group_id=requested.key \
+             AND at>=requested.value AND direction='in' ORDER BY at DESC,ts DESC,id DESC LIMIT 1) \
+             FROM json_each(?) requested)",
+            [serde_json::to_string(since)?],
         )
     }
     fn communications_group_entries(
