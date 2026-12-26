@@ -1,13 +1,13 @@
 //! How a live reader reads for a DSP, as Settings shows it with the section that sets when it
 //! reads: its last read, when it reads next by the DSP's plan, as its task does, and its last
 //! failure, from the records of the last three days.
-use super::{now, plan};
+use super::{now, plan, plan_with_switch};
 use crate::{
     Error, Result,
     accounts::api::types::Dsp,
     collection::api::types::{LiveError, LiveRead, LiveReading},
     db::{self, Store},
-    manifest::{Feature, Reads, registry},
+    manifest::{Reads, registry},
 };
 
 /// How long a reader's reads fail, from the first to the newest, before it's failing: one alone is
@@ -22,7 +22,7 @@ pub fn reading(db: &Store, dsp: &Dsp, reader: &str) -> Result<Option<LiveReading
         .live_readers()
         .find(|(_, each)| each.id() == reader)
         .ok_or_else(|| Error::new("not_found", 404))?;
-    let Some(plan) = plan(db, &dsp.id, &dsp.timezone, feature, reads)? else {
+    let Some(plan) = plan(db, dsp, feature, reads)? else {
         return Ok(None);
     };
     let last = db.last_read(reader, &dsp.id)?;
@@ -58,11 +58,11 @@ pub(in crate::collection) enum Standing {
 pub(in crate::collection) fn standing(
     db: &Store,
     dsp: &Dsp,
-    feature: &Feature,
     reader: &dyn Reads,
+    enabled: bool,
     now: i64,
 ) -> Result<Standing> {
-    let Some(plan) = plan(db, &dsp.id, &dsp.timezone, feature, reader)? else {
+    let Some(plan) = plan_with_switch(db, dsp, reader, enabled)? else {
         return Ok(Standing::Resting);
     };
     let ended = db.last_ended(reader.id(), &dsp.id)?;

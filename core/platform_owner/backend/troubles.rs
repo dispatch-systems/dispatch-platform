@@ -192,8 +192,8 @@ fn server(db: &Store, faults: usize, free: u64) -> Result<Vec<Trouble>> {
 /// What core finds broken at the DSP, then each of its features, by IDs of the DSP's own.
 fn broken(db: &Store, dsp: &Dsp, now: i64) -> Result<Vec<Trouble>> {
     let listed = db.listed_troubles(&dsp.id)?;
-    let mut found = collecting::troubles(db, dsp, &listed, now)?;
     let on = db.features(&dsp.id)?;
+    let mut found = collecting::troubles(db, dsp, &on, &listed, now)?;
     for (feature, troubles) in registry().troubles() {
         if on.iter().any(|name| name == feature.switch.id) {
             found.extend(troubles(db, dsp, now)?.into_iter().map(|trouble| Trouble {

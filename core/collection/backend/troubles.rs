@@ -62,19 +62,19 @@ type Live = (&'static Feature, &'static dyn Reads, Standing);
 pub(crate) fn troubles(
     db: &Store,
     dsp: &Dsp,
+    features: &[String],
     listed: &HashSet<String>,
     now: i64,
 ) -> Result<Vec<Trouble>> {
     let id = dsp.id.as_str();
-    let features = db.features(id)?;
     let on = |name: &str| features.iter().any(|feature| feature == name);
     let mut found = Vec::new();
     let mut add = |id: String, words: String| found.push(Trouble { id, words });
-    let connected = connected(db, id, &features)?;
+    let connected = connected(db, id, features)?;
     let live = registry()
         .live_readers()
         .map(|(feature, reader)| {
-            let standing = readers::standing(db, dsp, feature, reader, now)?;
+            let standing = readers::standing(db, dsp, reader, on(feature.switch.id), now)?;
             Ok((feature, reader, standing))
         })
         .collect::<Result<Vec<Live>>>()?;
