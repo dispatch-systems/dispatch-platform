@@ -74,6 +74,7 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
 
 type FleetProps = {
   drivers: LiveDriver[];
+  empty: boolean;
   time: Clock;
   search: string;
   onSearch: (value: string) => void;
@@ -82,7 +83,16 @@ type FleetProps = {
   choose: (id: string) => void;
 };
 
-export function Fleet({ drivers, time, search, onSearch, hovered, highlight, choose }: FleetProps) {
+export function Fleet({
+  drivers,
+  empty,
+  time,
+  search,
+  onSearch,
+  hovered,
+  highlight,
+  choose,
+}: FleetProps) {
   const [closed, setClosed] = useState<Partial<Record<Pace, boolean>>>({});
   return (
     <>
@@ -151,7 +161,9 @@ export function Fleet({ drivers, time, search, onSearch, hovered, highlight, cho
             </section>
           );
         })}
-        {!drivers.length && <div className="lr-empty">No matching drivers</div>}
+        {!drivers.length && (
+          <div className="lr-empty">{empty ? 'No live routes' : 'No matching drivers'}</div>
+        )}
       </div>
     </>
   );

@@ -22,6 +22,8 @@ const format = new MVT({
     'landcover',
     'landuse',
     'water',
+    'boundary',
+    'place',
     'building',
     'housenumber',
     'transportation',

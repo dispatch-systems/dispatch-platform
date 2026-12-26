@@ -12,6 +12,24 @@ export function streetStyle(dark: boolean): StyleFunction {
   const roadColor = dark ? '#435269' : '#ffffff';
   const outline = dark ? '#131e2f' : '#ced5df';
   const lines = new Map<string, Style[]>();
+  const border = (color: string, width: number) =>
+    new Style({ stroke: new Stroke({ color, width }), zIndex: 6 });
+  const countryLine = border(dark ? '#808da2' : '#929fb3', 1.5);
+  const stateLine = border(dark ? '#53647c' : '#b8c3d2', 1);
+  const highway = border(dark ? '#3c4c63' : '#fff', 1.3);
+  const place = (font: string, color: string, zIndex: number) =>
+    new Style({
+      zIndex,
+      text: new Text({
+        font: font + ' Inter, sans-serif',
+        fill: new Fill({ color }),
+        stroke: new Stroke({ color: dark ? '#172333ee' : '#f5f8fcee', width: 3 }),
+        padding: [3, 6, 3, 6],
+      }),
+    });
+  const country = place('650 15px', dark ? '#c8d3e4' : '#53647d', 15);
+  const state = place('550 11px', dark ? '#8fa3bf' : '#75869e', 13);
+  const city = place('550 12px', dark ? '#e0e8f4' : '#394c65', 14);
   const label = new Text({
     placement: 'line',
     overflow: false,
@@ -43,6 +61,27 @@ export function streetStyle(dark: boolean): StyleFunction {
         ? park
         : land;
     if (layer === 'water') return water;
+    if (layer === 'boundary' && resolution > 25 && !feature.get('maritime')) {
+      if (feature.get('admin_level') === 2) return countryLine;
+      if (feature.get('admin_level') === 4) return stateLine;
+    }
+    if (layer === 'place' && resolution > 19) {
+      const rank = Number(feature.get('rank'));
+      const name = String(feature.get('name:en') ?? feature.get('name') ?? '');
+      if (kind === 'country' && resolution > 3000 && rank <= 2) {
+        country.getText()!.setText(name.toUpperCase());
+        return country;
+      }
+      if (kind === 'state' && resolution > 400 && resolution < 9000) {
+        state.getText()!.setText(name);
+        return state;
+      }
+      const maxRank = resolution > 10000 ? 2 : resolution > 4000 ? 3 : resolution > 1500 ? 5 : 10;
+      if ((kind === 'city' || (kind === 'town' && resolution < 250)) && rank <= maxRank) {
+        city.getText()!.setText(name);
+        return city;
+      }
+    }
     if (layer === 'building' && resolution < 3.5) return building;
     if (layer === 'housenumber' && resolution < 0.48) {
       house.setText(String(feature.get('housenumber') ?? ''));
@@ -53,6 +92,10 @@ export function streetStyle(dark: boolean): StyleFunction {
       return street;
     }
     if (layer !== 'transportation') return;
+    if (resolution > 150) {
+      if (resolution < 3000 && (kind === 'motorway' || kind === 'trunk')) return highway;
+      return;
+    }
     const major = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(kind);
     const minor = ['minor', 'residential', 'unclassified'].includes(kind);
     if (!major && !minor && !(kind === 'service' && resolution < 3)) return;
