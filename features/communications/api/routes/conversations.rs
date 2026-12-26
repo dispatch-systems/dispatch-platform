@@ -50,7 +50,7 @@ pub(super) fn window(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 /// A window of a conversation of `line`, as `window` reads one.
 pub fn window_of(db: &Store, c: &Member, input: &Input, line: Option<Line>) -> Result<Reply> {
-    use crate::backend::windows::{self, Request};
+    use crate::backend::windows::{self, Origins, Request};
     use dispatch_core::{Error, ensure};
     let line = line.map(|line| line.id);
     served(c, line)?;
@@ -85,12 +85,19 @@ pub fn window_of(db: &Store, c: &Member, input: &Input, line: Option<Line>) -> R
     };
     let origins = optional_text(&input.query, "origins", 1)?;
     ensure(!has("origins") || origins == "1", "invalid_input", 400)?;
-    let read = if has("origins") {
-        windows::read_origins
+    let window = if has("origins") {
+        windows::read_origins(
+            db,
+            c.state,
+            c.dsp_id(),
+            line,
+            &reference,
+            (request, Origins::Admitted(&c.dsp.timezone)),
+        )?
     } else {
-        windows::read
+        windows::read(db, c.state, c.dsp_id(), line, &reference, request)?
     };
-    Reply::of(&read(db, c.state, c.dsp_id(), line, &reference, request)?)
+    Reply::of(&window)
 }
 /// What the profile beside a conversation shows of whom it's with, a member of a workspace or a
 /// driver: behind `communications.use` alone, as it reads what other features know of them for
