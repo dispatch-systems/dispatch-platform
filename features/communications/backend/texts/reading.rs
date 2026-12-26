@@ -60,6 +60,17 @@ pub fn conversations(
     kept: Vec<TextConversation>,
 ) -> Result<Vec<Conversation>> {
     let kept = live_day::slated(db, dsp, kept)?;
+    headers(db, people, numbers, dsp, kept)
+}
+
+/// Add the latest texts once the conversations' waiting times are current.
+pub fn headers(
+    db: &Store,
+    people: &People,
+    numbers: &Numbers,
+    dsp: &str,
+    kept: Vec<TextConversation>,
+) -> Result<Vec<Conversation>> {
     if kept.is_empty() {
         return Ok(Vec::new());
     }

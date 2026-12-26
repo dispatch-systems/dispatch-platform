@@ -26,8 +26,8 @@ static HELD: Known<Held> = Known::new();
 #[derive(Default)]
 struct Held {
     day: Option<String>,
-    /// When the day changes during a read, what the first observation sees.
-    first_day: Option<Option<String>>,
+    /// When the day changes during a read, what the first observations see.
+    first_days: std::collections::VecDeque<Option<String>>,
     routes: Vec<RouteDay>,
     phones: Vec<DriverPhone>,
 }
@@ -62,7 +62,9 @@ impl LiveRouteData for Live {
     }
     fn live_day(&self, _: &Store, dsp: &str) -> Result<Option<String>> {
         Ok(HELD.of(dsp, |held| {
-            held.first_day.take().unwrap_or_else(|| held.day.clone())
+            held.first_days
+                .pop_front()
+                .unwrap_or_else(|| held.day.clone())
         }))
     }
     /// The live day's routes, while it holds one.
@@ -91,8 +93,11 @@ impl LiveRouteData for Live {
 }
 
 #[tokio::test]
-async fn the_overview_sizes_the_answered_page_by_who_waits_when_it_reads_that_page() {
-    use crate::backend::{inbox, model::PAGE};
+async fn the_overview_checks_the_day_again_for_page_size_and_waiting_headers() {
+    use crate::backend::{
+        inbox,
+        model::{ConversationState, PAGE},
+    };
     use dispatch_core::{State, testing};
     use rusqlite::params;
 
@@ -129,12 +134,31 @@ async fn the_overview_sizes_the_answered_page_by_who_waits_when_it_reads_that_pa
     // Nothing waits at first. By the answered read the new text waits, so it takes one
     // more row to see that there is a second page.
     HELD.of(&dsp, |held| {
-        held.first_day = Some(None);
+        held.first_days.push_back(None);
         held.day = Some(day.into());
     });
     let listed = overview();
     assert_eq!((listed.waiting, listed.conversations.len()), (0, PAGE));
     assert!(listed.more_work);
+
+    // The selection, page size and answered list see yesterday. By the time the waiting
+    // header is read it's today. The same driver waits, but only since today's text.
+    data.exec(
+        "INSERT INTO phones_texts \
+         (id,device_id,direction,origin,number,body,at,change,conversation_id) \
+         VALUES ('earlier',?,'in','phone','+12065550101','Keys?',?,2,'new')",
+        params![
+            phone,
+            dispatch_core::db::millis("2026-03-07T18:00:00Z").unwrap()
+        ],
+    )
+    .unwrap();
+    HELD.of(&dsp, |held| {
+        held.first_days = vec![Some("2026-03-07".to_owned()); 3].into();
+    });
+    let listed = overview();
+    assert_eq!(listed.waiting, 1);
+    assert_eq!(listed.conversations[0].waiting_since, Some(at));
 
     // When the day ends instead, the new text counts toward the page. Reading one extra
     // row would reach the malformed conversation beyond the lookahead.
@@ -144,9 +168,17 @@ async fn the_overview_sizes_the_answered_page_by_who_waits_when_it_reads_that_pa
     )
     .unwrap();
     HELD.of(&dsp, |held| {
-        held.first_day = Some(held.day.take());
+        held.first_days.push_back(held.day.take());
     });
     let listed = overview();
     assert_eq!(listed.waiting, 1);
     assert!(listed.more_work);
+    // Still listed first, also answered, and no longer waiting in either header.
+    for conversation in &listed.conversations[..2] {
+        assert_eq!(conversation.id, "new");
+        assert_eq!(
+            (conversation.state, conversation.waiting_since),
+            (ConversationState::Done, None)
+        );
+    }
 }
