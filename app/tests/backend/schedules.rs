@@ -360,6 +360,16 @@ fn a_rule_that_cannot_run_waits_without_holding_back_the_rest() {
             .any(|(_, next)| next.is_some())
     );
     assert!(next_run(&db, &id, "paycom").is_some());
+
+    // A future run clears the old error. Its deadline must still be valid and
+    // tell the scheduler when to wake on the next pass.
+    let pending = now() + 3_600_000;
+    schedule_due_at(&db, &id, &paycom, &dispatch_core::db::at(pending)).unwrap();
+    db.schedule_due(&id).unwrap();
+    assert_eq!(error(&paycom), None);
+    assert_eq!(db.schedule_due(&id).unwrap(), Some(pending));
+    schedule_due_at(&db, &id, &paycom, "invalid").unwrap();
+    assert_eq!(db.schedule_due(&id).unwrap_err().code, "invalid_schedule");
 }
 
 #[test]
