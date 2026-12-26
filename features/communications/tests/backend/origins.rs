@@ -815,6 +815,8 @@ async fn exact_pause_threshold_and_recurring_slack_date_segments_keep_true_origi
     assert_eq!(selected.sent_before_origin.unwrap().name, "New day first");
     assert_eq!(latest.origin.ts, "1700000000.000650");
     assert_eq!(latest.first_day.ts, "1700000000.000650");
+    assert_eq!(latest.first_day.at, at("2024-01-02T00:04:00Z"));
+    assert_eq!(latest.before_origin.unwrap().ts, "1700000000.000649");
     assert!(latest.sent_before_origin.is_none());
 }
 

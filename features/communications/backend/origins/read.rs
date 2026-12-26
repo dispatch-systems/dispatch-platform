@@ -190,15 +190,26 @@ pub(crate) fn beside(
 }
 /// Sparse boundary seeks. Joins happen AFTER the one-row seek, so no SQL filter can turn a
 /// missing source/group into a backward history walk.
-enum BoundaryKind {
+enum BoundarySeek<'a> {
     Run,
     Day,
-    Sender,
+    Sender { day: &'a Topology },
 }
-struct BoundarySeek<'a> {
-    kind: BoundaryKind,
-    before: bool,
-    lower: Option<&'a Topology>,
+struct Boundary {
+    id: String,
+    ts: String,
+    at: i64,
+    run_starts_day: bool,
+}
+impl FromRow for Boundary {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            ts: row.get("ts")?,
+            at: row.get("at")?,
+            run_starts_day: row.get("run_starts_day")?,
+        })
+    }
 }
 fn seek(
     db: &Db,
@@ -207,26 +218,26 @@ fn seek(
     generation: &str,
     key: &Topology,
     query: BoundarySeek<'_>,
-) -> Result<Option<Topology>> {
-    let BoundarySeek {
-        kind,
-        before,
-        lower,
-    } = query;
+) -> Result<Option<(Topology, bool)>> {
     // Sparse flags must seek their partial index. SQLite may prefer the wider primary
     // key for Slack's message_id projection and then filter an entire history prefix.
-    let (subset, index) = match kind {
-        BoundaryKind::Run => ("", String::new()),
-        BoundaryKind::Day => (
+    // Only a run needs the day flag. Keep the text sender seek covered by its index.
+    let (subset, index, lower, run_starts_day) = match query {
+        BoundarySeek::Run => ("", String::new(), None, "m.day_start=1"),
+        BoundarySeek::Day => (
             " AND m.day_start=1",
             format!(" INDEXED BY {}_days", transport.boundaries()),
+            None,
+            "0",
         ),
-        BoundaryKind::Sender => (
+        BoundarySeek::Sender { day } => (
             " AND m.sender_present=1",
             format!(" INDEXED BY {}_senders", transport.boundaries()),
+            Some(day),
+            "0",
         ),
     };
-    let bound = transport.bound("m", if before { "<" } else { "<=" }, 3, 4, 5);
+    let bound = transport.bound("m", if lower.is_some() { "<" } else { "<=" }, 3, 4, 5);
     let lower_sql = if lower.is_some() {
         format!(" AND {}", transport.bound("m", ">=", 6, 7, 8))
     } else {
@@ -237,8 +248,7 @@ fn seek(
         Transport::Text => "m.id,printf('%013d',m.at)||':'||m.id AS ts,m.at",
     };
     let sql = format!(
-        "SELECT {columns},m.conversation_id,'in' AS direction,NULL AS sent_by, \
-        NULL AS phone_id,NULL AS automation,NULL AS group_id,NULL AS number FROM {} m{index} WHERE m.conversation_id=?1 \
+        "SELECT {columns},{run_starts_day} AS run_starts_day FROM {} m{index} WHERE m.conversation_id=?1 \
         AND m.generation=?2 AND {bound}{subset}{lower_sql} AND ?3 IS NOT NULL AND ?5 IS NOT NULL {} \
         ORDER BY {} LIMIT 1",
         transport.boundaries(),
@@ -249,7 +259,7 @@ fn seek(
         },
         transport.order(true)
     );
-    let found: Option<Topology> = if let Some(lower) = lower {
+    let found: Option<Boundary> = if let Some(lower) = lower {
         db.one_as(
             &sql,
             params![
@@ -278,6 +288,7 @@ fn seek(
                         && row.ts == key.ts
                         && (transport == Transport::Slack || row.at == key.at)
                 })
+                .map(|row| (row, key.run_starts_day))
                 .ok_or_else(invariant)
         })
         .transpose()
@@ -306,46 +317,41 @@ fn selection(
         group_id: None,
         number: None,
     };
-    let run = seek(
+    let (run, starts_day) = seek(
         db,
         transport,
         conversation,
         generation,
         &key,
-        BoundarySeek {
-            kind: BoundaryKind::Run,
-            before: false,
-            lower: None,
-        },
+        BoundarySeek::Run,
     )?
     .ok_or_else(invariant)?;
-    let day = seek(
-        db,
-        transport,
-        conversation,
-        generation,
-        &key,
-        BoundarySeek {
-            kind: BoundaryKind::Day,
-            before: false,
-            lower: None,
-        },
-    )?
-    .ok_or_else(invariant)?;
-    let sender = seek(
-        db,
-        transport,
-        conversation,
-        generation,
-        &run,
-        BoundarySeek {
-            kind: BoundaryKind::Sender,
-            before: true,
-            lower: Some(&day),
-        },
-    )?;
+    // Every day starts a run. If the latest run starts the day, its verified row
+    // is also the latest day boundary and [day, run) contains no earlier sender.
+    let (day, sender) = if starts_day {
+        (None, None)
+    } else {
+        let (day, _) = seek(
+            db,
+            transport,
+            conversation,
+            generation,
+            &key,
+            BoundarySeek::Day,
+        )?
+        .ok_or_else(invariant)?;
+        let sender = seek(
+            db,
+            transport,
+            conversation,
+            generation,
+            &run,
+            BoundarySeek::Sender { day: &day },
+        )?;
+        (Some(day), sender)
+    };
     let sent_before_origin = sender
-        .map(|key| project(db, transport, conversation, &key, people, numbers))
+        .map(|(key, _)| project(db, transport, conversation, &key, people, numbers))
         .transpose()?
         .and_then(|row| row.sender)
         .map(|sender| identity(&sender));
@@ -355,6 +361,7 @@ fn selection(
         })
         .transpose()?;
     let origin = project(db, transport, conversation, &run, people, numbers)?;
+    let day = day.unwrap_or(run);
     Ok(Some(SelectionOrigins {
         origin,
         before_origin,
