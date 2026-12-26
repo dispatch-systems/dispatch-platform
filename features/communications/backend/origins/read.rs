@@ -379,7 +379,27 @@ fn selection(
     }
     .as_ref()
     .map(compact);
-    let origin = project(db, transport, conversation, &run, people, numbers)?;
+    // A text hydrated at the verified run start already has its sender, even
+    // when absent. Outside the snapshot a name alone could have changed.
+    let origin = if transport == Transport::Text
+        && run.id == key.id
+        && run.ts == key.ts
+        && run.at == key.at
+        && run.direction == key.direction
+        && !db.0.is_autocommit()
+    {
+        RunOrigin {
+            id: key.id,
+            ts: key.ts,
+            at: run.at,
+            direction: run.direction,
+            sender: first.sender.clone(),
+            group: None,
+            number: run.number.clone(),
+        }
+    } else {
+        project(db, transport, conversation, &run, people, numbers)?
+    };
     let day = day.unwrap_or(run);
     Ok(Some(SelectionOrigins {
         origin,
@@ -393,8 +413,9 @@ fn selection(
         },
     }))
 }
-/// Called only by the opt-in reader inside its body/revision DSP snapshot. Unready is explicit;
-/// HTTP never backfills, repairs, scans a prefix or hydrates an origin body.
+/// In a transaction both slices must be hydrated in that same DSP snapshot with
+/// these People and Numbers. Unready is explicit; HTTP never backfills, repairs,
+/// scans a prefix or hydrates an origin body.
 pub(crate) fn read(
     db: &Db,
     reference: &Reference,
