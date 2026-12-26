@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import type { Person } from '../../../../core/manifest/api/generated/Person.js';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
 import { localDate } from '../../../../core/shell/frontend/lib/day.js';
 import { paycomApi } from '../../../../collectors/paycom/tests/support/paycom-api.js';
@@ -186,9 +187,17 @@ test("a DSP connected through Paycom's API is checked function by function, then
       { code: 'A003', phone: '', email: '' },
     ],
   );
-  const people = (await owner.get('/api/dsp/people')).body;
-  assert.match(people, /Avery/);
-  assert.doesNotMatch(people, /555\D{0,2}010\D{0,2}0001|avery\.morgan/);
+  // Driver Match assigns the collected IDs after the job reports success.
+  await until(async () => {
+    const response = await owner.get('/api/dsp/people');
+    assert.doesNotMatch(response.body, /555\D{0,2}010\D{0,2}0001|avery\.morgan/);
+    assert.equal(response.status, 200, response.body);
+    const people: Person[] = response.value;
+    const person = people.find((p) => p.ids.paycom?.includes(avery.code));
+    if (!person) return false;
+    assert.match(person.name, /Avery/);
+    return true;
+  });
 
   // Collected again the same day, nobody's own record is read again: their positions are kept.
   // The first went on from the connection just made; this one connects again, which asks about
