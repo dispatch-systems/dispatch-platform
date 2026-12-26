@@ -8,13 +8,12 @@ use super::super::{
 use crate::api::types::{Message, MessageNeighbor, MessageRenderContext};
 use dispatch_core::{Result, db::Store, foundation::clock};
 
-/// Only the selected window has known edges. A separate latest slice can have a
-/// predecessor even when the window contains the whole conversation.
-pub(super) struct Probes {
-    pub before: bool,
-    pub after: bool,
+/// A copied text tail has its own predecessor, even in a complete window.
+pub(super) enum Probes<'a> {
+    Edges { before: bool, after: bool },
+    TextTail(&'a Message),
 }
-pub(super) const ALL: Probes = Probes {
+pub(super) const ALL: Probes<'static> = Probes::Edges {
     before: true,
     after: true,
 };
@@ -30,7 +29,7 @@ pub(super) fn read(
     messages: &[Message],
     numbers: Option<&Numbers>,
     zone: Option<&jiff::tz::TimeZone>,
-    probes: Probes,
+    probes: Probes<'_>,
 ) -> Result<MessageRenderContext> {
     let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
         return Ok(MessageRenderContext::default());
@@ -48,9 +47,22 @@ pub(super) fn read(
                 Reference::Text(_) => texts::reading::before(&message.ts)?,
             };
             // Validate both text positions even at a known edge.
-            let needed = if after { probes.after } else { probes.before };
-            if !needed {
-                return Ok(None);
+            match probes {
+                Probes::Edges { before: false, .. } if !after => return Ok(None),
+                Probes::Edges { after: false, .. } if after => return Ok(None),
+                Probes::TextTail(_) if after => return Ok(None),
+                Probes::TextTail(row) if !outgoing => {
+                    return Ok(Some(MessageNeighbor {
+                        id: row.id.clone(),
+                        ts: row.ts.clone(),
+                        at: row.at,
+                        direction: row.direction,
+                        sender: row.sender.as_ref().map(origins::identity),
+                        group_id: None,
+                        number: row.number.clone(),
+                    }));
+                }
+                _ => {}
             }
             let place = Place {
                 ts: &message.ts,

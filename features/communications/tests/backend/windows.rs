@@ -288,6 +288,33 @@ async fn an_anchored_text_window_still_rejects_a_malformed_predecessor_at_the_pi
 }
 
 #[tokio::test]
+async fn the_latest_fifty_keep_the_previous_texts_writer_without_parsing_it_as_a_cursor() {
+    let (_root, db, state, dsp, _slack, text) = fixture(52);
+    let connection = db.dsp(&dsp).unwrap();
+    // Only the second text has an empty ID. Neither selection starts or ends there.
+    connection
+        .exec("UPDATE phones_texts SET at=at-1 WHERE body='0'", [])
+        .unwrap();
+    connection
+        .exec(
+            "UPDATE phones_texts SET id='',direction='out',sent_by='member',automation='bot', \
+             sender_name='Pat',number='+12065550102' WHERE body='1'",
+            [],
+        )
+        .unwrap();
+    let page = read(&db, &state, &dsp, None, &text, Request::Latest).unwrap();
+    assert!(page.context.previous.is_none());
+    let previous = page.latest_context.previous.unwrap();
+    assert_eq!(previous.ts, format!("{AT}:"));
+    assert_eq!(previous.number.as_deref(), Some("+12065550102"));
+    let sender = previous.sender.unwrap();
+    assert_eq!(sender.user_id.as_deref(), Some("member"));
+    assert!(sender.automation_id.is_none());
+    assert_eq!(sender.name, "Pat");
+    assert_eq!(page.latest_context.sent_before, Some(sender));
+}
+
+#[tokio::test]
 async fn a_complete_window_still_rejects_a_malformed_text_position_at_either_end() {
     let (_root, db, state, dsp, _slack, text) = fixture(2);
     let connection = db.dsp(&dsp).unwrap();

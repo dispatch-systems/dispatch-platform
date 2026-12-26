@@ -119,7 +119,7 @@ impl Projection {
         }
     }
 }
-fn identity(sender: &Sender) -> MessageSenderIdentity {
+pub(crate) fn identity(sender: &Sender) -> MessageSenderIdentity {
     MessageSenderIdentity {
         user_id: sender.user_id.clone(),
         phone_id: sender.phone_id.clone(),
