@@ -138,6 +138,24 @@ async fn todays_routes_lists_the_live_days_drivers_with_their_route_phone_and_te
         .collect();
     assert_eq!(phones, [("(206) 555-0103", Waiting)]);
 
+    // The last routes disappear while the day is still live. Today's texts still belong here.
+    routed(&dsp, Vec::new());
+    let gone = listed(&state, &dsp).await;
+    assert_eq!(gone.day, shown.day);
+    let ids: Vec<_> = gone
+        .drivers
+        .iter()
+        .map(|each| each.driver_id.as_str())
+        .collect();
+    assert_eq!(ids, ["A1", "C1"]);
+    assert!(
+        gone.drivers
+            .iter()
+            .all(|each| !each.routed && each.conversation.is_some())
+    );
+    assert_eq!(gone.phones.len(), 1);
+    assert_eq!(gone.phones[0].id, shown.phones[0].id);
+
     // Once live route data holds no day, as after the stop, it lists nothing.
     phoned(&state, &dsp, None, Vec::new(), earlier).await;
     let shown = listed(&state, &dsp).await;
@@ -148,19 +166,23 @@ async fn todays_routes_lists_the_live_days_drivers_with_their_route_phone_and_te
 }
 
 #[tokio::test]
-async fn todays_routes_names_every_drivers_van_beyond_what_one_read_of_the_fleet_holds() {
-    let (_root, state, dsp) = started();
+async fn todays_routes_names_every_van_without_scanning_contacts_when_nobody_has_a_conversation() {
+    support::install();
+    let (_root, store, dsp) = dispatch_core::testing::bootstrapped();
+    support::pair_own(&store, &dsp, "+12065550100");
+    let state = State::new(store.config.clone()).unwrap();
     let (zone, day) = today(&state, &dsp).await;
     let today = day.to_string();
     // A hundred and one drivers, each in a van of their own, named as the driver is.
     let ids: Vec<String> = (0..101).map(|n| format!("D{n:03}")).collect();
     let vin = |id: &str| format!("1FTVAN{id}");
+    let name = |id: &str| format!("Driver {id}");
     support::know(
         &state,
         &dsp,
-        ids.iter().map(|id| driver(id, id, id)).collect(),
+        ids.iter().map(|id| driver(id, &name(id), id)).collect(),
         Vec::new(),
-        ids.iter().map(|id| van(&vin(id), id)).collect(),
+        ids.iter().map(|id| van(&vin(id), &name(id))).collect(),
     );
     let wave = at(&zone, day, 9, 0);
     routed(
@@ -169,10 +191,27 @@ async fn todays_routes_names_every_drivers_van_beyond_what_one_read_of_the_fleet
             .map(|id| route(&today, id, "CX01", &vin(id), 10, wave))
             .collect(),
     );
-    phoned(&state, &dsp, Some(&today), Vec::new(), Vec::new()).await;
+    let live = phones(&[("D100", "2065550101")]);
+    phoned(&state, &dsp, Some(&today), live, Vec::new()).await;
 
-    let shown = listed(&state, &dsp).await;
+    // With no work conversations, the read stays bounded even with a large address book.
+    let db = store.dsp(&dsp).unwrap();
+    db.exec(
+        "WITH RECURSIVE contacts(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM contacts WHERE n<5000) \
+         INSERT INTO communications_contacts(number,name,saved_by,saved_at) \
+         SELECT printf('+1555000%04d',n),'Contact '||n,'me',1000 FROM contacts",
+        [],
+    )
+    .unwrap();
+    let _budget = support::ReadBudget::new(&db.0);
+    let shown = read(&store, &state, &dsp).unwrap();
+    assert_eq!(shown.day.as_deref(), Some(today.as_str()));
+    assert!(shown.phones.is_empty());
     assert_eq!(shown.drivers.len(), 101);
+    assert_eq!(
+        shown.drivers[100].today.phone.as_deref(),
+        Some("+12065550101")
+    );
     assert!(
         shown
             .drivers
