@@ -206,22 +206,19 @@ export function ThreadFrame({
       const candidates = [
         ...element.querySelectorAll<HTMLElement>('[data-message-id][data-message-part]'),
       ];
-      const anchor = was.parts
-        .map((old) => ({
-          old,
-          element: candidates.find(
-            ({ dataset: { messageId, messagePart } }) =>
-              messagePart === old.part &&
-              (messageId === old.id || current.drawnAs?.get(messageId!) === old.id),
-          ),
-        }))
-        .find((part) => part.element);
-      if (anchor?.element)
+      let anchor: HTMLElement | undefined;
+      for (const old of was.parts) {
+        anchor = candidates.find(
+          ({ dataset: { messageId, messagePart } }) =>
+            messagePart === old.part &&
+            (messageId === old.id || current.drawnAs?.get(messageId!) === old.id),
+        );
+        if (!anchor) continue;
         element.scrollTop +=
-          anchor.element.getBoundingClientRect().top -
-          element.getBoundingClientRect().top -
-          anchor.old.top;
-      else {
+          anchor.getBoundingClientRect().top - element.getBoundingClientRect().top - old.top;
+        break;
+      }
+      if (!anchor) {
         // If every visible part was removed, use the nearest surviving transport position.
         const old = was.parts[0];
         const place = old?.place?.padStart(24, '0');
