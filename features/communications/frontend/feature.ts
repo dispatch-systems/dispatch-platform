@@ -85,7 +85,7 @@ export const feature: FrontendFeature = {
       visible: (view) => can(view, 'connections.manage') || can(view, 'phones.manage'),
       // Managing the DSP's phones alone shows it, as managing all its connections does.
       others: (view) => can(view, 'phones.manage'),
-      reads: ['/api/dsp/communications/phones'],
+      reads: [],
       load: loadPhones,
       render: ({ view }) => view && createElement(PhonesCard, { view }),
     },
