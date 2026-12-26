@@ -32,13 +32,7 @@ const ROLES: [PersonRole; 3] = [PersonRole::Driver, PersonRole::Helper, PersonRo
 pub fn choices(db: &Store, state: &State, dsp: &str, zone: &str) -> Result<GroupChoices> {
     let people = People::read(db, state, dsp)?;
     let everyone = people.everyone();
-    let on = kit::workspaces_on(db, dsp, ID)?;
-    // Workspaces in the order the DSP's are listed, by name.
-    let order: Vec<String> = kit::workspaces(db, dsp)?
-        .into_iter()
-        .map(|workspace| workspace.team)
-        .filter(|team| on.contains(team))
-        .collect();
+    let order = kit::workspaces_on(db, dsp, ID)?;
     let mut last_written: HashMap<(String, String), i64> = HashMap::new();
     for team in &order {
         for conversation in db.communications_in(dsp, team)? {
