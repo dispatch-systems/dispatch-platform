@@ -119,16 +119,22 @@ function centerPoints({ driver, drivers, stops }: Props) {
 
 // The layer, interaction handlers and camera survive selection, polls and list changes.
 export function RouteMap(props: Props) {
-  const { fixture, driver, stop, chooseDriver, legend, loading, stops } = props;
+  const { fixture, drivers, driver, stop, chooseDriver, legend, loading, stops } = props;
   const target = useRef<HTMLDivElement>(null);
   const map = useRef<Map | null>(null);
   const [overlay] = useState(() => document.createElement('div'));
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const last = useRef<string>(undefined);
-  const fleetCamera = useRef<{ center: number[]; zoom: number; size: number[] } | undefined>(
-    undefined,
-  );
+  const fleetCamera = useRef<
+    | {
+        key: 'overview' | 'fleet';
+        center: number[];
+        zoom: number;
+        size: number[];
+      }
+    | undefined
+  >(undefined);
   const dots = markers(props);
   const fitted = centerPoints(props);
   useLayoutEffect(() => {
@@ -176,6 +182,7 @@ export function RouteMap(props: Props) {
       scene.dispose();
       map.current = null;
       last.current = undefined;
+      fleetCamera.current = undefined;
     };
   }, [fixture, overlay]);
 
@@ -231,24 +238,19 @@ export function RouteMap(props: Props) {
 
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh.
-    const key = JSON.stringify([driver?.id, stop?.id, !!stops.length]);
+    const key = driver ? JSON.stringify([driver.id, stop?.id, !!stops.length]) : 'fleet';
     const scene = map.current!;
     const view = scene.getView();
     const size = scene.getSize();
     if (!size?.[0] || !size[1] || loading || last.current === key) return;
-    if (!fitted.some(valid)) {
-      // Only a fresh map needs the overview. An empty poll must not move the
-      // camera or consume the first fit when actual positions arrive.
-      if (last.current === undefined) {
-        focus(scene, [], false, false);
-        last.current = 'overview';
-      }
-      return;
-    }
+    const hasPoints = fitted.some(valid);
     const saved = fleetCamera.current;
-    if (!driver && saved) {
+    if (!driver && saved && drivers.length) {
       fleetCamera.current = undefined;
-      if (saved.size[0] === size[0] && saved.size[1] === size[1]) {
+      // Mapped stops can arrive before GPS. Returning to the overview must
+      // never count as fitting the first driver positions.
+      const firstFit = saved.key === 'overview' && hasPoints;
+      if (!firstFit && saved.size[0] === size[0] && saved.size[1] === size[1]) {
         view.cancelAnimations();
         view.animate({
           center: saved.center,
@@ -256,18 +258,26 @@ export function RouteMap(props: Props) {
           duration: duration(490),
           easing: easeOut,
         });
-        last.current = key;
+        last.current = saved.key;
         return;
       }
+    } else if (!hasPoints && last.current !== undefined) {
+      // Keep the current camera through empty polls.
+      return;
     }
-    if (driver && !saved && last.current !== undefined) {
-      fleetCamera.current = { center: view.getCenter()!, zoom: view.getZoom()!, size };
+    if (driver && (last.current === 'overview' || last.current === 'fleet')) {
+      fleetCamera.current = {
+        key: last.current,
+        center: view.getCenter()!,
+        zoom: view.getZoom()!,
+        size,
+      };
     }
     const selected = stop?.position;
     const single = !!selected && valid(selected);
     focus(scene, single ? [selected] : fitted, single, last.current !== undefined);
-    last.current = key;
-  }, [driver, stop, stops, fitted, loading]);
+    last.current = hasPoints ? key : 'overview';
+  }, [drivers.length, driver, stop, stops, fitted, loading]);
 
   function zoom(by: number) {
     zoomByDelta(map.current!.getView(), by, undefined, duration(260));
