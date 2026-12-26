@@ -52,6 +52,9 @@ fn reasons(a: &Name, b: &Name) -> Vec<Evidence> {
     let initial = !same_last
         && (last_a.chars().count() == 1 || last_b.chars().count() == 1)
         && last_a.chars().next() == last_b.chars().next();
+    if !same_last && !initial {
+        return vec![];
+    }
     let first = if a.same_given(b) {
         Some(evidence(EvidenceKind::SameFirstName))
     } else {
@@ -61,8 +64,7 @@ fn reasons(a: &Name, b: &Name) -> Vec<Evidence> {
             ..evidence(EvidenceKind::ShortForm)
         })
     };
-    let tied = same_last || (initial && first.is_some());
-    if !tied {
+    if initial && first.is_none() {
         return vec![];
     }
     let mut out = vec![evidence(if same_last {
