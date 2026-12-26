@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { ChevronDown, MapPinOff, Package, Smartphone, Truck } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveDriver } from '../api/index.js';
@@ -83,7 +83,48 @@ type FleetProps = {
   choose: (id: string) => void;
 };
 
-export function Fleet({
+const DriverRow = memo(function DriverRow({
+  driver: d,
+  hot,
+  time,
+  highlight,
+  choose,
+}: {
+  driver: LiveDriver;
+  hot: boolean;
+  time: Clock;
+  highlight: (id?: string) => void;
+  choose: (id: string) => void;
+}) {
+  return (
+    <button
+      className="lr-driver lr-line"
+      data-highlight={hot}
+      onPointerEnter={() => highlight(d.id)}
+      onPointerLeave={() => highlight()}
+      onClick={() => choose(d.id)}
+    >
+      <Face driver={d} />
+      <span className="lr-grow">
+        <span className="lr-line">
+          <b>{d.name}</b>
+          {!valid(d.position) && <MapPinOff size={15} aria-label="Position unavailable" />}
+          <span className="lr-finish">{d.finishAt != null && <>Finish {time(d.finishAt)}</>}</span>
+        </span>
+        <span className="lr-meta">
+          {d.route && <strong>{d.route}</strong>}
+          <Progress driver={d} />
+          <span>
+            {d.completed}/{d.total}
+          </span>
+          <span className="lr-badge">{paceLabel(d)}</span>
+        </span>
+      </span>
+    </button>
+  );
+});
+
+export const Fleet = memo(function Fleet({
   drivers,
   empty,
   time,
@@ -94,6 +135,16 @@ export function Fleet({
   choose,
 }: FleetProps) {
   const [closed, setClosed] = useState<Partial<Record<Pace, boolean>>>({});
+  const grouped = useMemo(
+    () =>
+      (Object.keys(paces) as Pace[]).map((group) => ({
+        group,
+        rows: drivers
+          .filter((d) => pace(d) === group)
+          .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0)),
+      })),
+    [drivers],
+  );
   return (
     <>
       <SearchInput
@@ -104,10 +155,7 @@ export function Fleet({
         onChange={onSearch}
       />
       <div className="lr-scroll" key={search}>
-        {(Object.keys(paces) as Pace[]).map((group) => {
-          const rows = drivers
-            .filter((d) => pace(d) === group)
-            .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0));
+        {grouped.map(({ group, rows }) => {
           if (!rows.length) return null;
           const open = !!search || !closed[group];
           return (
@@ -126,35 +174,14 @@ export function Fleet({
               <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
                 <div>
                   {rows.map((d) => (
-                    <button
+                    <DriverRow
                       key={d.id}
-                      className="lr-driver lr-line"
-                      data-highlight={hovered === d.id}
-                      onPointerEnter={() => highlight(d.id)}
-                      onPointerLeave={() => highlight()}
-                      onClick={() => choose(d.id)}
-                    >
-                      <Face driver={d} />
-                      <span className="lr-grow">
-                        <span className="lr-line">
-                          <b>{d.name}</b>
-                          {!valid(d.position) && (
-                            <MapPinOff size={15} aria-label="Position unavailable" />
-                          )}
-                          <span className="lr-finish">
-                            {d.finishAt != null && <>Finish {time(d.finishAt)}</>}
-                          </span>
-                        </span>
-                        <span className="lr-meta">
-                          {d.route && <strong>{d.route}</strong>}
-                          <Progress driver={d} />
-                          <span>
-                            {d.completed}/{d.total}
-                          </span>
-                          <span className="lr-badge">{paceLabel(d)}</span>
-                        </span>
-                      </span>
-                    </button>
+                      driver={d}
+                      hot={hovered === d.id}
+                      time={time}
+                      highlight={highlight}
+                      choose={choose}
+                    />
                   ))}
                 </div>
               </div>
@@ -167,7 +194,7 @@ export function Fleet({
       </div>
     </>
   );
-}
+});
 
 const filters: Pace[] = ['ahead', 'behind', 'late', 'done', 'unknown'];
 

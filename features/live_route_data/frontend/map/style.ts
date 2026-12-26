@@ -1,120 +1,381 @@
-import { Fill, Stroke, Style, Text } from 'ol/style.js';
-import type { StyleFunction } from 'ol/style/Style.js';
+import type {
+  FilterSpecification,
+  LayerSpecification,
+  StyleSpecification,
+  VectorSourceSpecification,
+} from 'maplibre-gl';
+import { interFontUrl } from './tiles.js';
 
-// OpenMapTiles layer names. Reuse the same paint for a class at a given zoom.
-export function streetStyle(dark: boolean): StyleFunction {
-  const fill = (day: string, night: string, z: number) =>
-    new Style({ fill: new Fill({ color: dark ? night : day }), zIndex: z });
-  const park = fill('#d8eadc', '#17392f', 1);
-  const land = fill('#eceff3', '#1b2535', 0);
-  const water = fill('#b6d9f7', '#103454', 2);
-  const building = fill('#dce2e9', '#303e51', 3);
+const SOURCE = 'streets';
+const PARK_CLASSES = [
+  'grass',
+  'park',
+  'wood',
+  'forest',
+  'cemetery',
+  'pitch',
+  'playground',
+  'farmland',
+];
+const MAJOR_ROADS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+const MINOR_ROADS = ['minor', 'residential', 'unclassified'];
+
+const parkFilter: FilterSpecification = ['in', ['get', 'class'], ['literal', PARK_CLASSES]];
+const nonParkFilter: FilterSpecification = ['!', parkFilter];
+
+export function emptyStyle(dark: boolean): StyleSpecification {
+  return {
+    version: 8,
+    sources: {},
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': dark ? '#1e2b3c' : '#eef2f6' },
+      },
+    ],
+  };
+}
+
+export function streetStyle(dark: boolean, source: VectorSourceSpecification): StyleSpecification {
+  const bg = dark ? '#1e2b3c' : '#eef2f6';
+  const land = dark ? '#1b2535' : '#eceff3';
+  const park = dark ? '#17392f' : '#d8eadc';
+  const water = dark ? '#103454' : '#b6d9f7';
+  const building = dark ? '#303e51' : '#dce2e9';
   const roadColor = dark ? '#435269' : '#ffffff';
+  const majorColor = dark ? '#5b6b80' : '#fff9eb';
   const outline = dark ? '#131e2f' : '#ced5df';
-  const lines = new Map<string, Style[]>();
-  const border = (color: string, width: number) =>
-    new Style({ stroke: new Stroke({ color, width }), zIndex: 6 });
-  const countryLine = border(dark ? '#808da2' : '#929fb3', 1.5);
-  const stateLine = border(dark ? '#53647c' : '#b8c3d2', 1);
-  const highway = border(dark ? '#3c4c63' : '#fff', 1.3);
-  const place = (font: string, color: string, zIndex: number) =>
-    new Style({
-      zIndex,
-      text: new Text({
-        font: font + ' Inter, sans-serif',
-        fill: new Fill({ color }),
-        stroke: new Stroke({ color: dark ? '#172333ee' : '#f5f8fcee', width: 3 }),
-        padding: [3, 6, 3, 6],
-      }),
-    });
-  const country = place('650 15px', dark ? '#c8d3e4' : '#53647d', 15);
-  const state = place('550 11px', dark ? '#8fa3bf' : '#75869e', 13);
-  const city = place('550 12px', dark ? '#e0e8f4' : '#394c65', 14);
-  const label = new Text({
-    placement: 'line',
-    overflow: false,
-    repeat: 340,
-    font: '500 11px Inter, sans-serif',
-    fill: new Fill({ color: dark ? '#d1dbe9' : '#516071' }),
-    stroke: new Stroke({ color: dark ? '#213045ed' : '#fffffff0', width: 3 }),
-  });
-  const street = new Style({ text: label, zIndex: 12 });
-  const house = new Text({
-    font: '10px Inter, sans-serif',
-    fill: new Fill({ color: dark ? '#aab6c6' : '#697789' }),
-  });
-  const number = new Style({ text: house, zIndex: 11 });
-  return (feature, resolution) => {
-    const layer = String(feature.get('layer')),
-      kind = String(feature.get('class'));
-    if (layer === 'landcover' || layer === 'landuse')
-      return [
-        'grass',
-        'park',
-        'wood',
-        'forest',
-        'cemetery',
-        'pitch',
-        'playground',
-        'farmland',
-      ].includes(kind)
-        ? park
-        : land;
-    if (layer === 'water') return water;
-    if (layer === 'boundary' && resolution > 25 && !feature.get('maritime')) {
-      if (feature.get('admin_level') === 2) return countryLine;
-      if (feature.get('admin_level') === 4) return stateLine;
-    }
-    if (layer === 'place' && resolution > 19) {
-      const rank = Number(feature.get('rank'));
-      const name = String(feature.get('name:en') ?? feature.get('name') ?? '');
-      if (kind === 'country' && resolution > 3000 && rank <= 2) {
-        country.getText()!.setText(name.toUpperCase());
-        return country;
-      }
-      if (kind === 'state' && resolution > 400 && resolution < 9000) {
-        state.getText()!.setText(name);
-        return state;
-      }
-      const maxRank = resolution > 10000 ? 2 : resolution > 4000 ? 3 : resolution > 1500 ? 5 : 10;
-      if ((kind === 'city' || (kind === 'town' && resolution < 250)) && rank <= maxRank) {
-        city.getText()!.setText(name);
-        return city;
-      }
-    }
-    if (layer === 'building' && resolution < 3.5) return building;
-    if (layer === 'housenumber' && resolution < 0.48) {
-      house.setText(String(feature.get('housenumber') ?? ''));
-      return number;
-    }
-    if (layer === 'transportation_name' && resolution < 19 && feature.get('name')) {
-      label.setText(String(feature.get('name')));
-      return street;
-    }
-    if (layer !== 'transportation') return;
-    if (resolution > 150) {
-      if (resolution < 3000 && (kind === 'motorway' || kind === 'trunk')) return highway;
-      return;
-    }
-    const major = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(kind);
-    const minor = ['minor', 'residential', 'unclassified'].includes(kind);
-    if (!major && !minor && !(kind === 'service' && resolution < 3)) return;
-    const width = Math.min(
-      42,
-      Math.max(major ? 4 : minor ? 2 : 1, Math.round((major ? 15 : minor ? 8 : 4) / resolution)),
-    );
-    const z = major ? 8 : minor ? 6 : 4;
-    const key = z + '-' + width;
-    let styles = lines.get(key);
-    if (!styles) {
-      const edge = (color: string, w: number, zIndex: number) =>
-        new Style({ stroke: new Stroke({ color, width: w }), zIndex });
-      styles = [
-        edge(outline, width + 1.7, z),
-        edge(major ? (dark ? '#5b6b80' : '#fff9eb') : roadColor, width, z + 1),
-      ];
-      lines.set(key, styles);
-    }
-    return styles;
+  const placeHalo = dark ? '#172333ee' : '#f5f8fcee';
+  const streetHalo = dark ? '#213045ed' : '#fffffff0';
+
+  const layers: LayerSpecification[] = [
+    { id: 'background', type: 'background', paint: { 'background-color': bg } },
+    {
+      id: 'landcover-land',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landcover',
+      filter: nonParkFilter,
+      paint: { 'fill-color': land },
+    },
+    {
+      id: 'landuse-land',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landuse',
+      filter: nonParkFilter,
+      paint: { 'fill-color': land },
+    },
+    {
+      id: 'landcover-park',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landcover',
+      filter: parkFilter,
+      paint: { 'fill-color': park },
+    },
+    {
+      id: 'landuse-park',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landuse',
+      filter: parkFilter,
+      paint: { 'fill-color': park },
+    },
+    {
+      id: 'water',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'water',
+      paint: { 'fill-color': water },
+    },
+    {
+      id: 'building',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'building',
+      minzoom: 14.4,
+      paint: { 'fill-color': building },
+    },
+    {
+      id: 'boundary-state',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'boundary',
+      maxzoom: 11.6,
+      filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': dark ? '#53647c' : '#b8c3d2', 'line-width': 1 },
+    },
+    {
+      id: 'boundary-country',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'boundary',
+      maxzoom: 11.6,
+      filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': dark ? '#808da2' : '#929fb3', 'line-width': 1.5 },
+    },
+    {
+      id: 'highway-overview',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 4.7,
+      maxzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]],
+      paint: { 'line-color': dark ? '#3c4c63' : '#ffffff', 'line-width': 1.3 },
+    },
+    {
+      id: 'road-service-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 14.6,
+      filter: ['==', ['get', 'class'], 'service'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 3.2, 17, 7.5, 20, 26],
+      },
+    },
+    {
+      id: 'road-service',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 14.6,
+      filter: ['==', ['get', 'class'], 'service'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': roadColor,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 1.5, 17, 5.8, 20, 24],
+      },
+    },
+    {
+      id: 'road-minor-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          3.5,
+          13,
+          4.2,
+          15,
+          7.2,
+          17,
+          18,
+          19.5,
+          44,
+        ],
+      },
+    },
+    {
+      id: 'road-minor',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': roadColor,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          2,
+          13,
+          2.6,
+          15,
+          5.5,
+          17,
+          16.2,
+          19.5,
+          42,
+        ],
+      },
+    },
+    {
+      id: 'road-major-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          5.7,
+          13,
+          6.8,
+          15,
+          11.2,
+          17,
+          27,
+          19,
+          44,
+        ],
+      },
+    },
+    {
+      id: 'road-major',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': majorColor,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          4,
+          13,
+          5.1,
+          15,
+          9.5,
+          17,
+          25,
+          19,
+          42,
+        ],
+      },
+    },
+    {
+      id: 'housenumber',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'housenumber',
+      minzoom: 17.3,
+      filter: ['has', 'housenumber'],
+      layout: {
+        'text-field': ['to-string', ['get', 'housenumber']],
+        'text-font': ['Inter'],
+        'text-size': 10,
+      },
+      paint: { 'text-color': dark ? '#aab6c6' : '#697789' },
+    },
+    {
+      id: 'street-label',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'transportation_name',
+      minzoom: 12,
+      filter: ['has', 'name'],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 340,
+        'text-field': ['to-string', ['get', 'name']],
+        'text-font': ['Inter'],
+        'text-size': 11,
+        'text-max-angle': 30,
+      },
+      paint: {
+        'text-color': dark ? '#d1dbe9' : '#516071',
+        'text-halo-color': streetHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-state',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      minzoom: 3.1,
+      maxzoom: 7.6,
+      filter: ['==', ['get', 'class'], 'state'],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-font': ['Inter'],
+        'text-size': 11,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#8fa3bf' : '#75869e',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-city',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      maxzoom: 12,
+      filter: [
+        'all',
+        [
+          'any',
+          ['==', ['get', 'class'], 'city'],
+          ['all', ['==', ['get', 'class'], 'town'], ['>=', ['zoom'], 8.3]],
+        ],
+        [
+          '<=',
+          ['coalesce', ['to-number', ['get', 'rank']], 99],
+          ['step', ['zoom'], 2, 3, 3, 4.3, 5, 5.7, 10],
+        ],
+      ],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-font': ['Inter'],
+        'text-size': 12,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#e0e8f4' : '#394c65',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-country',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      maxzoom: 4.7,
+      filter: [
+        'all',
+        ['==', ['get', 'class'], 'country'],
+        ['<=', ['coalesce', ['to-number', ['get', 'rank']], 99], 2],
+      ],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-transform': 'uppercase',
+        'text-font': ['Inter'],
+        'text-size': 15,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#c8d3e4' : '#53647d',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+  ];
+
+  return {
+    version: 8,
+    'font-faces': { Inter: interFontUrl() },
+    sources: { [SOURCE]: source },
+    layers,
   };
 }

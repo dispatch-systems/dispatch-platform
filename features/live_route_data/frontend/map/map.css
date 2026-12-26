@@ -16,20 +16,39 @@
 .lr-map-target:active {
   cursor: grabbing;
 }
-.lr-map-target .ol-viewport {
+.lr-map-target.maplibregl-map {
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+.lr-map-target .maplibregl-canvas {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+}
+.lr-map-target .maplibregl-canvas-container {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-.lr-map-target canvas {
-  max-width: none;
+.lr-map-target .maplibregl-control-container {
+  display: none;
+}
+.lr-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  will-change: transform;
 }
 .lr-marker {
   position: absolute;
   left: 0;
   top: 0;
   pointer-events: none;
+  contain: layout style;
 }
 .lr-marker button,
 .lr-van {
@@ -39,6 +58,9 @@
   transform: translate(-50%, -50%);
   border-radius: 50%;
   pointer-events: auto;
+}
+.lr-overlay[data-dragging='true'] button {
+  pointer-events: none;
 }
 .lr-van {
   pointer-events: none;
@@ -59,9 +81,7 @@
   letter-spacing: -0.4px;
   transition:
     background 0.26s,
-    box-shadow 0.18s,
-    width 0.18s,
-    height 0.18s;
+    box-shadow 0.18s;
   animation: lr-appear 0.24s var(--lr-ease);
 }
 .lr-initials {

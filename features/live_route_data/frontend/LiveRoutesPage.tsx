@@ -27,32 +27,49 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const route =
     simulated ?? (!detail.error && detail.data?.id === driver?.id ? detail.data : undefined);
-  const stops = route?.stops ?? [];
-  const stop = stops.find((s) => s.id === stopId);
+  const stops = useMemo(() => route?.stops ?? [], [route]);
+  const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
-  const matching = drivers.filter((d) => matchesDriver(d, query.trim().toLowerCase()));
-  const visible = matching.filter((d) => !group || pace(d) === group);
+  const normalizedQuery = query.trim().toLowerCase();
+  const matching = useMemo(
+    () => drivers.filter((d) => matchesDriver(d, normalizedQuery)),
+    [drivers, normalizedQuery],
+  );
+  const visible = useMemo(
+    () => matching.filter((d) => !group || pace(d) === group),
+    [matching, group],
+  );
   const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
 
-  function filter(value: StopState | undefined, text: string) {
+  const filter = useCallback((value: StopState | undefined, text: string) => {
     setTab(value);
     setSearch(text);
     setStop(undefined);
     highlight(undefined);
-  }
-  function chooseDriver(id?: string) {
-    setDriver((previous) => ({ id, opening: previous.opening + 1 }));
-    filter(undefined, '');
-  }
+  }, []);
+  const chooseDriver = useCallback(
+    (id?: string) => {
+      setDriver((previous) => ({ id, opening: previous.opening + 1 }));
+      filter(undefined, '');
+    },
+    [filter],
+  );
   const chooseStop = useCallback((s?: LiveStop) => {
     setStop(s?.id);
     highlight(undefined);
   }, []);
-  function fromMap(s: LiveStop) {
-    setSearch('');
-    setTab(stopState(s));
-    chooseStop(s);
-  }
+  const fromMap = useCallback(
+    (s: LiveStop) => {
+      setSearch('');
+      setTab(stopState(s));
+      chooseStop(s);
+    },
+    [chooseStop],
+  );
+  const legend = useMemo(
+    () => <Legend drivers={matching} selected={group} toggle={setGroup} />,
+    [matching, group],
+  );
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
@@ -102,7 +119,7 @@ function Board({ data }: { data: LiveRoutes }) {
         highlight={highlight}
         chooseDriver={chooseDriver}
         chooseStop={fromMap}
-        legend={<Legend drivers={matching} selected={group} toggle={setGroup} />}
+        legend={legend}
       />
     </div>
   );

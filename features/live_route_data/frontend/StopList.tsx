@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, Package } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
@@ -182,10 +182,23 @@ const StopRow = memo(function StopRow({
   );
 });
 
-export function StopList({ stops, selected, tab, search, filter, hovered, ...other }: Props) {
+export const StopList = memo(function StopList({
+  stops,
+  selected,
+  tab,
+  search,
+  filter,
+  hovered,
+  ...other
+}: Props) {
   const query = search.trim().toLowerCase();
-  const rows = visibleStops(stops, tab, query);
-  const next = stops.find((s) => stopState(s) === 'left');
+  const rows = useMemo(() => visibleStops(stops, tab, query), [stops, tab, query]);
+  const next = useMemo(() => stops.find((s) => stopState(s) === 'left'), [stops]);
+  const counts = useMemo(() => {
+    const totals: Record<StopState, number> = { left: 0, completed: 0, issue: 0 };
+    for (const s of stops) totals[stopState(s)]++;
+    return totals;
+  }, [stops]);
   return (
     <>
       <div className="lr-tabs" role="group" aria-label="Stop status">
@@ -198,7 +211,7 @@ export function StopList({ stops, selected, tab, search, filter, hovered, ...oth
           >
             <i className="lr-swatch" />
             {states[key]}
-            <b>{stops.filter((s) => stopState(s) === key).length}</b>
+            <b>{counts[key]}</b>
           </button>
         ))}
       </div>
@@ -226,4 +239,4 @@ export function StopList({ stops, selected, tab, search, filter, hovered, ...oth
       </div>
     </>
   );
-}
+});

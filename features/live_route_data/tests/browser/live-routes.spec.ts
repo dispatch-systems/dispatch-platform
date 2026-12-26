@@ -1,7 +1,5 @@
 import type { Page } from '@playwright/test';
-import type { Config as TileJSON } from 'ol/source/TileJSON.js';
-import { fromLonLat } from 'ol/proj.js';
-import { createXYZ } from 'ol/tilegrid.js';
+import type { VectorSourceSpecification } from 'maplibre-gl';
 import {
   atPage,
   test,
@@ -11,6 +9,14 @@ import {
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
 import type { LiveDriver, LiveRouteDetail, LiveRoutes } from '../../api/index.js';
+
+function tileAt([lon, lat]: [number, number], zoom: number) {
+  const n = 2 ** zoom;
+  const rad = (lat * Math.PI) / 180;
+  const x = Math.floor(((lon + 180) / 360) * n);
+  const y = Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * n);
+  return `${zoom}/${x}/${y}.pbf`;
+}
 
 async function openMap(page: Page, dispatch: Dispatch) {
   const owner = await dispatch.client();
@@ -50,7 +56,10 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     if (url.endsWith('/planet')) {
       return route.fulfill({
         headers,
-        json: { tiles: [url + '/test/{z}/{x}/{y}.pbf'] } satisfies TileJSON,
+        json: { tiles: [url + '/test/{z}/{x}/{y}.pbf'] } satisfies Pick<
+          VectorSourceSpecification,
+          'tiles'
+        >,
       });
     }
     tiles.add(url.split('/test/')[1]!);
@@ -63,12 +72,8 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await expect(page.getByRole('searchbox', { name: 'Search drivers' })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Ahead 0' })).toBeVisible();
   // The overview covers both coasts at a closer zoom than the whole world.
-  const grid = createXYZ();
-  const covers = (lonLat: number[]) =>
-    [3, 4, 5].some((zoom) => {
-      const tile = grid.getTileCoordForCoordAndZ(fromLonLat(lonLat), zoom);
-      return tiles.has(tile.join('/') + '.pbf');
-    });
+  const covers = (lonLat: [number, number]) =>
+    [3, 4, 5].some((zoom) => tiles.has(tileAt(lonLat, zoom)));
   await expect.poll(() => covers([-122.33, 47.61]) && covers([-71.06, 42.36])).toBe(true);
   const driver = (name: string, longitude: number): LiveDriver => ({
     id: name,
@@ -226,7 +231,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await page.mouse.down();
   await page.mouse.move(area.x + 85, area.y + 120, { steps: 3 });
   await map
-    .locator('.ol-viewport')
+    .locator('canvas')
     .dispatchEvent('pointercancel', { pointerId: 1, pointerType: 'mouse' });
   await page.mouse.up();
   await map.getByRole('button', { name: 'All drivers' }).click();
