@@ -1,4 +1,7 @@
 import type { Page } from '@playwright/test';
+import type { Config as TileJSON } from 'ol/source/TileJSON.js';
+import { fromLonLat } from 'ol/proj.js';
+import { createXYZ } from 'ol/tilegrid.js';
 import {
   atPage,
   test,
@@ -40,12 +43,18 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   };
   await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
   // Exercise the live camera without making any external requests.
+  const tiles = new Set<string>();
   await page.route('https://tiles.openfreemap.org/**', (route) => {
     const url = route.request().url();
     const headers = { 'access-control-allow-origin': '*' };
-    return url.endsWith('/planet')
-      ? route.fulfill({ headers, json: { tiles: [url + '/test/{z}/{x}/{y}.pbf'] } })
-      : route.fulfill({ headers, body: Buffer.alloc(0) });
+    if (url.endsWith('/planet')) {
+      return route.fulfill({
+        headers,
+        json: { tiles: [url + '/test/{z}/{x}/{y}.pbf'] } satisfies TileJSON,
+      });
+    }
+    tiles.add(url.split('/test/')[1]!);
+    return route.fulfill({ headers, body: Buffer.alloc(0) });
   });
   const map = await openMap(page, dispatch);
   const empty = page.getByRole('region', { name: 'Drivers' }).getByText('No live routes');
@@ -53,6 +62,14 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await expect(empty).toBeVisible();
   await expect(page.getByRole('searchbox', { name: 'Search drivers' })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Ahead 0' })).toBeVisible();
+  // The overview covers both coasts at a closer zoom than the whole world.
+  const grid = createXYZ();
+  const covers = (lonLat: number[]) =>
+    [3, 4, 5].some((zoom) => {
+      const tile = grid.getTileCoordForCoordAndZ(fromLonLat(lonLat), zoom);
+      return tiles.has(tile.join('/') + '.pbf');
+    });
+  await expect.poll(() => covers([-122.33, 47.61]) && covers([-71.06, 42.36])).toBe(true);
   const driver = (name: string, longitude: number): LiveDriver => ({
     id: name,
     name,
