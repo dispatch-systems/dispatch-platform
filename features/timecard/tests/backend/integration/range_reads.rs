@@ -179,16 +179,19 @@ fn meal_ranges_keep_full_name_context_and_newest_observation_per_day() {
     db.publish_meals(&id, "newer-empty", &no_meal, &narrower)
         .unwrap();
     let selected = ["paycom:E002".to_owned(), "cortex:driver-1".to_owned()];
-    let range = db
-        .meal_comparisons(
+    let people = people::read(&db, &id).unwrap();
+    let read = |sources: &[String]| {
+        db.meal_comparisons(
             &id,
             "2026-09-04",
             "2026-09-06",
             "UTC",
-            Some(&selected),
-            &people::read(&db, &id).unwrap(),
+            Some(sources),
+            &people,
         )
-        .unwrap();
+        .unwrap()
+    };
+    let range = read(&selected);
     assert_eq!(range.len(), 3);
     let first = &range["2026-09-04"];
     let meal = first
@@ -215,6 +218,11 @@ fn meal_ranges_keep_full_name_context_and_newest_observation_per_day() {
     );
     assert_eq!(first.drivers.len(), 1);
     assert!(first.drivers[0].paycom_code.is_none());
+    // One employee's period still lists meal drivers whose rows weren't selected.
+    let employee = read(&selected[..1]);
+    let day = &employee["2026-09-04"];
+    assert_eq!(day.rows, std::slice::from_ref(card));
+    assert_eq!(day.drivers, first.drivers);
     let second = &range["2026-09-05"];
     assert_eq!(second.timezone, "America/Chicago");
     assert_eq!(second.cortex_publications.len(), 2);

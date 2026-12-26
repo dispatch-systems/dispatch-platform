@@ -310,6 +310,10 @@ impl ComparisonContext<'_> {
             let key = code
                 .map(|c| format!("paycom:{c}"))
                 .unwrap_or_else(|| format!("cortex:{transporter}"));
+            // A person's period lists every meal driver but only needs that person's evidence.
+            if matches!(self.selected, Some([only]) if only != &key) {
+                continue;
+            }
             let name = code
                 .and_then(|c| roster.get(c))
                 .map(|e| e["name"].clone())
