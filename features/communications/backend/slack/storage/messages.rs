@@ -357,18 +357,23 @@ pub(crate) fn sent_out(
     })?;
     let after = "FROM communications_messages WHERE conversation_id=?1 AND direction='in' \
                  AND ts>?2 AND group_id IS NOT ?3";
-    let mut touched: Vec<String> = db
-        .query_as::<(String,)>(
-            &format!("SELECT DISTINCT group_id {after} AND group_id IS NOT NULL"),
-            params![conversation, sent.ts, group],
-        )?
-        .into_iter()
-        .map(|(group,)| group)
-        .collect();
-    db.exec(
-        &format!("UPDATE communications_messages SET group_id=?3 WHERE id IN (SELECT id {after})"),
+    let previous: Vec<(Option<String>,)> = db.query_as(
+        &format!("SELECT DISTINCT group_id {after}"),
         params![conversation, sent.ts, group],
     )?;
-    touched.extend(group.map(str::to_owned));
+    // A NULL row is an ungrouped answer that now belongs to the group.
+    if !previous.is_empty() {
+        db.exec(
+            &format!(
+                "UPDATE communications_messages SET group_id=?3 WHERE id IN (SELECT id {after})"
+            ),
+            params![conversation, sent.ts, group],
+        )?;
+    }
+    let touched = previous
+        .into_iter()
+        .filter_map(|(group,)| group)
+        .chain(group.map(str::to_owned))
+        .collect();
     Ok((id, touched))
 }
