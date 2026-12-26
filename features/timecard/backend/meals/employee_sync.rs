@@ -11,11 +11,12 @@ use dispatch_core::{
     Result,
     accounts::Asker,
     collection::{
-        api::jobs::{JobRow, JobStatus},
+        api::jobs::{JobRow, JobStatus, PublicJob},
         registry::Provider,
     },
     db::Store,
     ensure,
+    foundation::clock,
 };
 use dispatch_cortex::{
     self as cortex,
@@ -110,9 +111,8 @@ fn summarize(
     store: &Store,
     id: &str,
     provider: Provider,
-    rows: Vec<JobRow>,
+    jobs: Vec<PublicJob>,
 ) -> Result<EmployeeSyncSource> {
-    let jobs = store.public_jobs(rows)?;
     let total = jobs.len();
     let completed = jobs
         .iter()
@@ -153,11 +153,16 @@ fn summarize(
     })
 }
 
+enum Batch<'a> {
+    Read(Option<&'a str>),
+    Enqueue(&'a str),
+}
+
 fn status(
     store: &Store,
     id: &str,
     period: &EmployeeTimecardPeriod,
-    key: Option<&str>,
+    batch: Batch<'_>,
     rows: Vec<JobRow>,
 ) -> Result<EmployeeSyncStatus> {
     if !rows.is_empty() {
@@ -167,7 +172,17 @@ fn status(
             409,
         )?;
     }
-    let mut through = period.to.clone().min(store.local_date(id)?);
+    // Only a read can skip the name lookups. Enqueue can already have committed
+    // its jobs here, and a failure reporting them must still reach the caller.
+    let (key, today, dsp) = match batch {
+        Batch::Read(key) => {
+            let dsp = store.find_dsp(id)?;
+            let today = clock::today(&clock::zone(&dsp.timezone)?).to_string();
+            (key, today, (!rows.is_empty()).then_some(dsp))
+        }
+        Batch::Enqueue(key) => (Some(key), store.local_date(id)?, None),
+    };
+    let mut through = period.to.clone().min(today);
     let mut cortex_rows = Vec::new();
     let mut paycom_rows = Vec::new();
     let mut dates = BTreeSet::new();
@@ -191,8 +206,12 @@ fn status(
     if let Some(last) = dates.last() {
         through = last.clone();
     }
-    let paycom = summarize(store, id, paycom::PROVIDER, paycom_rows)?;
-    let cortex = summarize(store, id, cortex::PROVIDER, cortex_rows)?;
+    let project = |rows| match &dsp {
+        Some(dsp) => store.public_jobs_for_dsp(dsp, rows),
+        None => store.public_jobs(rows),
+    };
+    let paycom = summarize(store, id, paycom::PROVIDER, project(paycom_rows)?)?;
+    let cortex = summarize(store, id, cortex::PROVIDER, project(cortex_rows)?)?;
     let kinds: Vec<_> = Provider::all().flat_map(Provider::job_kinds).collect();
     let last = through
         .parse::<jiff::civil::Date>()
@@ -256,7 +275,7 @@ pub(crate) fn employee_sync_status(
         rows.shrink_to_fit();
         (key, rows)
     };
-    status(store, id, period, key.as_deref(), rows)
+    status(store, id, period, Batch::Read(key.as_deref()), rows)
 }
 
 pub(crate) fn enqueue_employee_sync(
@@ -270,7 +289,7 @@ pub(crate) fn enqueue_employee_sync(
     // Return an accepted immutable batch before checking today's date or connections.
     let existing = batch_jobs(store, id, key)?;
     if !existing.is_empty() {
-        return status(store, id, period, Some(key), existing);
+        return status(store, id, period, Batch::Enqueue(key), existing);
     }
     store.timecard_period(id, None, None, Some(period))?;
     let paycom_request = PeriodSync {
@@ -319,5 +338,6 @@ pub(crate) fn enqueue_employee_sync(
         ));
     }
     store.enqueue_batch(id, Some(actor), &requests)?;
-    status(store, id, period, Some(key), batch_jobs(store, id, key)?)
+    let rows = batch_jobs(store, id, key)?;
+    status(store, id, period, Batch::Enqueue(key), rows)
 }

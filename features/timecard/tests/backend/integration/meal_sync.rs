@@ -276,11 +276,20 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
     // don't belong to the earlier period.
     db.enqueue_employee_sync(&id, actor, &format!("{key}:next"), &latest)
         .unwrap();
+    common::set_dsp(&db, &id, "Renamed Logistics", &zone).unwrap();
     let found = db.employee_sync_status(&id, &period, None).unwrap();
     assert_eq!(found.request_id.as_deref(), Some(key));
     assert!(found.active && !found.paycom.active && !found.cortex.active);
     assert_eq!(found.paycom.total, 1);
     assert_eq!(found.cortex.total, 14);
+    assert!(
+        found
+            .paycom
+            .jobs
+            .iter()
+            .chain(&found.cortex.jobs)
+            .all(|job| job.dsp_name == "Renamed Logistics")
+    );
 }
 
 #[test]
