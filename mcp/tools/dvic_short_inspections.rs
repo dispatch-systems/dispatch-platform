@@ -156,8 +156,12 @@ fn search(
         return Err(Refusal::new("switched_off", message).into());
     };
     let coverage = reader.collected(db, dsp)?;
-    let known = reader.drivers(db, dsp)?;
     let asked = input.drivers.as_deref().unwrap_or_default();
+    let known = if asked.is_empty() {
+        Vec::new()
+    } else {
+        reader.drivers(db, dsp)?
+    };
     let (matched, not_found) = matched(reader.source(), &known, people, asked)?;
     let (from, to) = match range(input, today)? {
         Some(range) => range,
@@ -473,7 +477,7 @@ fn summary(found: &Found) -> String {
     text
 }
 
+// The driver tool's test publishes DVIC as this one does.
 #[cfg(test)]
 #[path = "../tests/backend/tools/dvic_short_inspections.rs"]
-// The driver tool's test publishes DVIC as this one does.
 pub(super) mod tests;

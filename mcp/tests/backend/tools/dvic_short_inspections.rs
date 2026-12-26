@@ -303,6 +303,13 @@ async fn finds_everyone_short_on_the_days_asked_with_how_far_dvic_is_collected()
     let (one_day, _) = found(call(json!({"date": "2026-09-19"})).await);
     assert_eq!(names_of(&one_day, "inspections", "driver_id"), ["driver-1"]);
 
+    // An empty list asks for everyone. A list with no matches asks for nobody.
+    let (all, _) = found(call(json!({"drivers": [], "date": "2026-09-19"})).await);
+    assert_eq!(all, one_day);
+    let (missing, _) = found(call(json!({"drivers": ["Nobody Here"], "date": "2026-09-19"})).await);
+    assert_eq!(missing["not_found"], json!(["Nobody Here"]));
+    assert_eq!(missing["inspections"], json!([]));
+
     // A driver by name, part of one, or Amazon ID; with no days, all DVIC has for them.
     let (avery, text) = found(call(json!({"drivers": ["avery morgan"]})).await);
     assert_eq!(names_of(&avery, "inspections", "driver"), ["Avery Morgan"]);
