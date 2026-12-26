@@ -181,7 +181,8 @@ impl TextStore for Store {
     fn phones_outbox(&self, dsp: &str, device: &str) -> Result<Vec<(Text, i64)>> {
         let db = self.dsp(dsp)?;
         let rows = db.all(
-            "SELECT * FROM phones_texts WHERE device_id=? AND origin='dispatch' \
+            "SELECT id,device_id,direction,origin,number,body,at,sent_by,status,status_at,error,\
+             change,automation,gif,attempt FROM phones_texts WHERE device_id=? AND origin='dispatch' \
              AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
             params![device, MOST_TEXTS as i64],
         )?;
