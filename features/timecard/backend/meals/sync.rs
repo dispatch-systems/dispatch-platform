@@ -6,7 +6,10 @@ use crate::{
 use dispatch_core::{
     Error, Result,
     accounts::Asker,
-    collection::{api::jobs::JobRow, registry::Provider},
+    collection::{
+        api::jobs::{JobRow, PublicJob},
+        registry::Provider,
+    },
     db::{Store, at, s},
     ensure,
     foundation::clock,
@@ -89,8 +92,8 @@ pub(super) fn require_connections(store: &Store, id: &str) -> Result<()> {
     )
 }
 /// The first instant of a pay period by the DSP's clocks, and the first after it.
-fn instants(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Result<(String, String)> {
-    let zone = clock::zone(&store.find_dsp(id)?.timezone)?;
+fn instants(timezone: &str, period: &EmployeeTimecardPeriod) -> Result<(String, String)> {
+    let zone = clock::zone(timezone)?;
     let midnight = |day: Date| {
         zone.to_timestamp(day.at(0, 0, 0, 0))
             .map(|start| at(start.as_millisecond()))
@@ -102,20 +105,30 @@ fn instants(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Result<
 /// The latest job that collected `date`. A Paycom job reads a whole pay period, whichever day it
 /// names, and the one it runs in when it names none; until a collection says when periods begin,
 /// one that names none counts for any day.
-fn latest_job(store: &Store, id: &str, date: &str, provider: Provider) -> Result<Option<JobRow>> {
+fn latest_job(
+    store: &Store,
+    id: &str,
+    discovery: &Discovery,
+    provider: Provider,
+) -> Result<Option<JobRow>> {
     let kind = provider.job_kind();
     if provider == paycom::PROVIDER
-        && let Some(period) = punches::timecards::period_holding(store, id, date)?
+        && let Some(period) = punches::timecards::period_holding(store, id, &discovery.date)?
     {
-        let (from, until) = instants(store, id, &period)?;
+        let (from, until) = instants(&discovery.timezone, &period)?;
         return store.latest_job_for_days(id, kind, (&period.from, &period.to), (&from, &until));
     }
-    store.latest_job_for_date(id, kind, date)
+    store.latest_job_for_date(id, kind, &discovery.date)
 }
-fn sync_source(store: &Store, id: &str, date: &str, provider: Provider) -> Result<DailySyncSource> {
+fn sync_source(
+    store: &Store,
+    id: &str,
+    discovery: &Discovery,
+    provider: Provider,
+) -> Result<DailySyncSource> {
     let kind = provider.job_kind();
     let active = store.active_job_of(id, kind)?;
-    let mut latest = latest_job(store, id, date, provider)?;
+    let mut latest = latest_job(store, id, discovery, provider)?;
     if let Some(row) = &latest
         && provider == cortex::PROVIDER
         && let Some((prefix, _)) = row.idempotency_key.rsplit_once(":flex:")
@@ -129,7 +142,7 @@ fn sync_source(store: &Store, id: &str, date: &str, provider: Provider) -> Resul
     }
     let collected = dispatch_core::manifest::registry()
         .keeper(kind)
-        .collected_at(store, id, date)?;
+        .collected_at(store, id, &discovery.date)?;
     let job = active.or(latest);
     let request = job
         .as_ref()
@@ -143,7 +156,13 @@ fn sync_source(store: &Store, id: &str, date: &str, provider: Provider) -> Resul
             .and_then(|request| request.get("date"))
             .and_then(Value::as_str)
             .map(str::to_owned),
-        job: job.map(|row| store.public_job(row)).transpose()?,
+        // Active, latest and stopped jobs are all scoped to the DSP we just read.
+        job: job
+            .map(|row| {
+                let metrics = store.metrics(&row.id)?;
+                PublicJob::new(row, discovery.dsp_name.clone(), metrics)
+            })
+            .transpose()?,
         collected_at: serde_json::from_value(
             collected
                 .map(|row| row["collected_at"].clone())
@@ -160,8 +179,8 @@ pub(crate) fn meal_sync_status(store: &Store, id: &str, date: &str) -> Result<Da
         date: date.into(),
         scope_available: station_available(&discovery.station)
             || !meal_sync_scopes(store, id, date)?.is_empty(),
-        paycom: sync_source(store, id, date, paycom::PROVIDER)?,
-        flex: sync_source(store, id, date, cortex::PROVIDER)?,
+        paycom: sync_source(store, id, &discovery, paycom::PROVIDER)?,
+        flex: sync_source(store, id, &discovery, cortex::PROVIDER)?,
     })
 }
 pub(crate) fn enqueue_meals(
