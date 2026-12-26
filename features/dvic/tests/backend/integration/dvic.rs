@@ -287,6 +287,33 @@ fn publication_rejects_wrong_scope_and_reads_are_paginated_and_isolated() {
 }
 
 #[test]
+fn driver_filter_pages_same_day_inspections_in_key_order() {
+    install();
+    let (_root, db, id) = ready();
+    let mut capture = dvic::fixture(&request(&["2026-W39", "2026-W38"])).unwrap();
+    let rows = capture.reports[0].rows.as_mut().unwrap();
+    let mut another = rows[0].clone();
+    another.vin = "1FIXTURE000000002".into();
+    let mut other_driver = rows[0].clone();
+    other_driver.transporter_id = "driver-2".into();
+    rows.extend([another, other_driver]);
+    publish(&db, &id, "same-day", &capture);
+
+    let page = |after: &str| {
+        db.dvic_inspections(&id, "2026-09-26", "2026-09-26", Some("driver-1"), after, 1)
+            .unwrap()
+    };
+    let first = page("");
+    let second = page(first.next_cursor.as_deref().unwrap());
+    for page in [&first, &second] {
+        assert_eq!(page.inspections.len(), 1);
+        assert_eq!(page.inspections[0].driver_id, "driver-1");
+    }
+    assert!(first.inspections[0].id < second.inspections[0].id);
+    assert!(second.next_cursor.is_none());
+}
+
+#[test]
 fn legacy_unverified_reports_and_inspections_stay_quarantined() {
     install();
     let (_root, db, id) = ready();
