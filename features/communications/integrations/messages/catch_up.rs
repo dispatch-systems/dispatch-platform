@@ -15,7 +15,6 @@ use crate::backend::{
         catch_up::CatchUpStore,
         conversations::{Conversation, ConversationStore},
     },
-    storage::DOMAIN,
 };
 use dispatch_core::{
     Changes, Result, State,
@@ -152,8 +151,9 @@ pub async fn catch_up(state: &Arc<State>, dsp: &str) -> Result<()> {
                 }
             };
             let (at, team, user) = (dsp.to_owned(), workspace.team.clone(), direct.user);
+            // Only catch-up uses these cursors. `incoming::keep` evicts reads for messages.
             state
-                .write(Changes::Domain(dsp.to_owned(), DOMAIN), move |db| {
+                .write(Changes::Nothing, move |db| {
                     let Some(kept) = db.communications_conversation_with(&at, &team, &user)? else {
                         return Ok(());
                     };
