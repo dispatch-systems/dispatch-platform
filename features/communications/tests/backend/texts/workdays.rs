@@ -17,7 +17,7 @@ fn workdays_validate_the_live_date_even_for_another_source_and_the_zone_even_wit
         .communications_texts(&dsp, conversation.id(), None, 1)
         .unwrap();
     support::read_live(&dsp, Some("2026-02-30"), Vec::new());
-    let read = |texts: &[_]| super::of(&db, &dsp, "other", "A1", texts);
+    let read = |texts: &[_]| super::of(&db, &dsp, "other", "A1", texts, None);
     assert_eq!(read(&texts).unwrap_err().code, "invalid_date");
 
     testing::set_dsp(&db, &dsp, "Fixture Delivery", "america/los_angeles").unwrap();

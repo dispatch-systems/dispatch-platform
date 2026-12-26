@@ -5,13 +5,23 @@ use super::{live_day::LiveDay, model::Text, zone};
 use crate::{api::types::Workday, backend::today};
 use dispatch_core::{Result, db::Store, foundation::clock};
 use dispatch_routes_contract::{self as routes, MOST_DAYS, RouteDay};
-use jiff::civil::Date;
+use jiff::{civil::Date, tz::TimeZone};
 use std::collections::BTreeSet;
 
 /// The days `texts` were written on, each with the route and van the driver `id` of the source
 /// `source` drove that day, as far as Routes knows.
-pub fn of(db: &Store, dsp: &str, source: &str, id: &str, texts: &[Text]) -> Result<Vec<Workday>> {
-    let zone = zone(db, dsp)?;
+pub fn of(
+    db: &Store,
+    dsp: &str,
+    source: &str,
+    id: &str,
+    texts: &[Text],
+    known: Option<&TimeZone>,
+) -> Result<Vec<Workday>> {
+    let zone = match known {
+        Some(zone) => zone.clone(),
+        None => zone(db, dsp)?,
+    };
     let days: BTreeSet<Date> = texts
         .iter()
         .map(|text| clock::day(&zone, text.at))
