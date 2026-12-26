@@ -103,7 +103,13 @@ pub fn listed(
         .map(|outline| (outline.group.clone(), outline))
         .collect();
     let sent = db.latest_communications_group_messages(dsp, &ids)?;
-    let answers = db.latest_communications_answers(dsp, &ids)?;
+    // Only an answer at or after the latest send can be last. Keep ties for `order` and
+    // consider every answer in a group with no send.
+    let mut since: HashMap<_, _> = ids.iter().map(|id| (id.as_str(), i64::MIN)).collect();
+    for message in &sent {
+        since.insert(&message.group, message.at);
+    }
+    let answers = db.latest_communications_answers(dsp, &since)?;
     let mut last: HashMap<String, (String, String, GroupEntry)> = HashMap::new();
     for entry in entries(db, people, dsp, sent, answers)? {
         let later = last
