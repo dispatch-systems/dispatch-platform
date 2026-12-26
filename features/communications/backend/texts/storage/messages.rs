@@ -97,6 +97,7 @@ pub trait TextStore {
     fn unfiled_communications_texts_of(&self, dsp: &str, ids: &[String]) -> Result<Vec<Unfiled>>;
     /// Every text filed in a conversation of Dispatch Phone's own line that was written from `from`
     /// until `to`, oldest first: only its own are filed by route data.
+    /// This scan leaves `files` empty because refiling uses only the text rows.
     fn communications_texts_between(&self, dsp: &str, from: i64, to: i64) -> Result<Vec<Text>>;
     /// When each text with `number` filed on Dispatch Phone's own line was written.
     fn communications_texted_at(&self, dsp: &str, number: &str) -> Result<Vec<i64>>;
@@ -425,9 +426,7 @@ impl TextStore for Store {
         )
     }
     fn communications_texts_between(&self, dsp: &str, from: i64, to: i64) -> Result<Vec<Text>> {
-        texts(
-            self,
-            dsp,
+        self.dsp(dsp)?.query_as(
             "SELECT t.* FROM phones_texts t \
              JOIN communications_text_conversations c ON c.id=t.conversation_id \
              WHERE c.line IS NULL AND t.at>=?1 AND t.at<?2 ORDER BY t.at,t.id",
