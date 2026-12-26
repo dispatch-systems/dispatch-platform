@@ -77,21 +77,25 @@ test('an employee test queues only the reviewed schedule and contact, without cl
   const owner = await f.client();
   const north = await collectRoster(owner);
   await collectNow(owner, 'shifts', 'employee-test');
-  await connect(owner);
+  const connected = await connect(owner);
+  assert.equal(connected.status, 200, connected.body);
+  assert.equal(connected.value.workspaces.length, 1);
+  const { teamId } = connected.value.workspaces[0];
   const route = '/api/dsp/automations';
-  const { phones, automations, workspaces } = await owner.read(route);
-  const [phone] = phones;
-  const [team] = workspaces;
   const message = 'Hi {first_name}!\n{weekly_schedule}';
-  // Connecting Slack starts member matching. Wait for the contact to settle before
-  // reviewing the destination so the sync cannot invalidate a pending test.
+  // The overview omits workspaces until Slack has synced active members.
+  // Wait for Jordan's match before reviewing the destination.
   const weekly = route + '/preview?template=weekly_schedule&message=' + encodeURIComponent(message);
   await until(async () => {
     const result: Preview = await owner.read(weekly);
     return result.people.some(
-      (p) => p.name === 'Jordan Ellis' && p.accounts.some((a) => a.team === team.id),
+      (p) => p.name === 'Jordan Ellis' && p.accounts.some((a) => a.team === teamId),
     );
   });
+  const { phones, automations, workspaces } = await owner.read(route);
+  const [phone] = phones;
+  const team = workspaces.find((w: { id: string }) => w.id === teamId);
+  assert.ok(team);
   const preview: Preview = await owner.read(weekly);
   const jordan = preview.people.find((p) => p.name === 'Jordan Ellis')!;
   const account = jordan.accounts.find((a) => a.team === team.id)!;
