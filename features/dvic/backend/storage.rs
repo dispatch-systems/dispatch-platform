@@ -262,18 +262,32 @@ impl DvicStore for Store {
             ensure(validate::token(driver, 128), "invalid_input", 400)?;
         }
         let station = self.profile(id)?.station_code;
-        let mut rows: Vec<DvicInspection>=self.dvic_db(id)?.all(
-                    "SELECT company_id||':'||inspection_key AS id,start_date AS startDate,transporter_id AS \
-                    driverId,transporter_name AS driverName,vin,fleet_type AS fleetType,inspection_type AS \
-                    inspectionType,inspection_status AS status,start_time AS startTime,end_time AS \
-                    endTime,duration_seconds AS durationSeconds,minimum_seconds AS \
-                    minimumSeconds,minimum_seconds-duration_seconds AS shortBySeconds,report_date AS sourceReportDate \
-                    FROM dvic_inspections WHERE station=?1 AND short=1 AND scope_verified=1 \
-                    AND start_date>=?2 AND start_date<=?3 AND (?4 IS \
-                    NULL OR transporter_id=?4) AND start_date||':'||company_id||':'||inspection_key>?5 ORDER BY \
-                    start_date,company_id,inspection_key LIMIT ?6",
-                    params![station,from,to,driver,after,(limit+1) as i64],
-                )?.into_iter().map(serde_json::from_value).collect::<std::result::Result<_,_>>()?;
+        // A direct equality lets SQLite seek the driver's short inspections by date.
+        let driver_filter = if driver.is_some() {
+            "transporter_id=?4"
+        } else {
+            "?4 IS NULL"
+        };
+        let sql = format!(
+            "SELECT company_id||':'||inspection_key AS id,start_date AS startDate,\
+             transporter_id AS driverId,transporter_name AS driverName,vin,fleet_type AS fleetType,\
+             inspection_type AS inspectionType,inspection_status AS status,start_time AS startTime,\
+             end_time AS endTime,duration_seconds AS durationSeconds,minimum_seconds AS minimumSeconds,\
+             minimum_seconds-duration_seconds AS shortBySeconds,report_date AS sourceReportDate \
+             FROM dvic_inspections WHERE station=?1 AND short=1 AND scope_verified=1 \
+             AND start_date>=?2 AND start_date<=?3 AND {driver_filter} \
+             AND start_date||':'||company_id||':'||inspection_key>?5 \
+             ORDER BY start_date,company_id,inspection_key LIMIT ?6"
+        );
+        let mut rows: Vec<DvicInspection> = self
+            .dvic_db(id)?
+            .all(
+                &sql,
+                params![station, from, to, driver, after, (limit + 1) as i64],
+            )?
+            .into_iter()
+            .map(serde_json::from_value)
+            .collect::<std::result::Result<_, _>>()?;
         let more = rows.len() > limit;
         rows.truncate(limit);
         let next_cursor = if more {
