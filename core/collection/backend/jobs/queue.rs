@@ -166,7 +166,7 @@ impl Store {
         actor: Option<Asker<'_>>,
         requests: &[(String, Provider, Value)],
     ) -> Result<Vec<PublicJob>> {
-        self.ensure_dsp_active(id)?;
+        let dsp = self.ensure_dsp_active(id)?;
         let connections = requests
             .iter()
             .map(|(_, provider, _)| {
@@ -217,6 +217,16 @@ impl Store {
                     409,
                 )?;
             }
+            // The caller's transition lock keeps the DSP name stable across the batch.
+            // The jobs transaction alone doesn't cover the platform database.
+            let project = |row: JobRow| {
+                if requests.len() > 1 && row.dsp_id == dsp.id {
+                    let metrics = self.metrics(&row.id)?;
+                    PublicJob::new(row, dsp.name.clone(), metrics)
+                } else {
+                    self.public_job(row)
+                }
+            };
             // Count at the first missing key. Each insert adds one queued job of a
             // known kind, and no other writer can change the count in this transaction.
             let mut active = None;
@@ -226,7 +236,7 @@ impl Store {
                 .zip(existing)
                 .map(|(((key, provider, request), connection), existing)| {
                     if let Some(row) = existing {
-                        return self.public_job(row);
+                        return project(row);
                     }
                     let count = match active {
                         Some(count) => count,
@@ -242,7 +252,7 @@ impl Store {
                         request,
                     )?;
                     active = Some(count + 1);
-                    self.public_job(self.job_row(&job, None)?)
+                    project(self.job_row(&job, None)?)
                 })
                 .collect()
         })

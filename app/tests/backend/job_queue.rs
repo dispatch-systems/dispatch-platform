@@ -82,9 +82,12 @@ fn a_replayed_job_limits_the_batch_without_taking_another_slot() {
     assert_eq!((error.code.as_str(), error.status), ("queue_full", 429));
     assert_eq!(store.recent_jobs(Some(&dsp)).unwrap().len(), 1);
 
+    // Both the replay and the new jobs show the DSP's current name.
+    crate::testing::set_dsp(&store, &dsp, "Renamed Logistics", "UTC").unwrap();
     let jobs = store.enqueue_batch(&dsp, None, &requests[..5]).unwrap();
     assert_eq!(jobs.len(), 5);
     assert_eq!(jobs[1].id, queued[0].id);
+    assert!(jobs.iter().all(|job| job.dsp_name == "Renamed Logistics"));
     assert_eq!(store.recent_jobs(Some(&dsp)).unwrap().len(), 5);
 }
 
