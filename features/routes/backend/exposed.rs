@@ -13,7 +13,7 @@ use dispatch_routes_contract::{
     Collected, CollectedDay, DayPhones, Driven, DriverRoutes, LiveRouteData, MOST_DAYS, MOST_IDS,
     RouteDay, Undelivered,
 };
-use rusqlite::params;
+use rusqlite::{Params, params, types::ValueRef};
 use serde_json::Value;
 use std::collections::HashMap;
 
@@ -147,11 +147,11 @@ impl LiveRouteData for Live {
         Ok(self.station_and_day(db, dsp)?.map(|(_, day)| day))
     }
     fn day(&self, db: &Store, dsp: &str) -> Result<Driven> {
-        self.driven(db, dsp, None)
+        self.driven(db, dsp, None, Read::LiveDay)
     }
     fn routes(&self, db: &Store, dsp: &str, ids: &[String]) -> Result<Driven> {
         validate::ids(ids, MOST_IDS)?;
-        self.driven(db, dsp, Some(ids))
+        self.driven(db, dsp, Some(ids), Read::Live)
     }
     fn day_phones(&self, db: &Store, dsp: &str) -> Result<DayPhones> {
         let Some((station, day)) = self.station_and_day(db, dsp)? else {
@@ -173,21 +173,14 @@ impl Live {
     }
     /// What the drivers holding `ids`, or every driver, drive today as live route data holds it,
     /// the routes they're assigned to with it; nothing when it holds no read of today.
-    fn driven(&self, db: &Store, dsp: &str, ids: Option<&[String]>) -> Result<Driven> {
+    fn driven(&self, db: &Store, dsp: &str, ids: Option<&[String]>, read: Read) -> Result<Driven> {
         let Some((station, day)) = self.station_and_day(db, dsp)? else {
             return Ok(Driven {
                 days: Vec::new(),
                 routes: Vec::new(),
             });
         };
-        driven(
-            &*db.routes_live_db(dsp)?,
-            &station,
-            ids,
-            &day,
-            &day,
-            Read::Live,
-        )
+        driven(&*db.routes_live_db(dsp)?, &station, ids, &day, &day, read)
     }
 }
 
@@ -196,6 +189,8 @@ pub(super) enum Read {
     Full,
     Itineraries,
     Live,
+    /// Every driver for a live reader. The live writer also reads every driver, with Live.
+    LiveDay,
 }
 
 fn historical(
@@ -240,19 +235,36 @@ pub(super) fn driven(
                 })
                 .collect()
         };
-        let rows = routes.all(ROUTES[by], params![station, from, to, ids])?;
-        let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
-        if read == Read::Live {
-            let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
-            driven.extend(planned.iter().map(planned_day));
-            driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
-        } else if read == Read::Full && !rows.is_empty() {
-            let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
-            for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
-                if let Some(&at) = found.get(&itinerary(&row)) {
-                    driven[at].undelivered.push(undelivered(&row));
+        let bindings = params![station, from, to, ids];
+        let mut driven = if read == Read::LiveDay {
+            let mut driven = Vec::new();
+            live_rows(routes, ROUTES[by], bindings, |row| {
+                driven.push(route_day(row))
+            })?;
+            live_rows(routes, ASSIGNED[by], bindings, |row| {
+                driven.push(planned_day(row))
+            })?;
+            // The row count was unknown as we read. Keep only the routes that arrived.
+            driven.shrink_to_fit();
+            driven
+        } else {
+            let rows = routes.all(ROUTES[by], bindings)?;
+            let mut driven: Vec<RouteDay> = rows.iter().map(route_day).collect();
+            if read == Read::Live {
+                let planned = routes.all(ASSIGNED[by], bindings)?;
+                driven.extend(planned.iter().map(planned_day));
+            } else if read == Read::Full && !rows.is_empty() {
+                let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
+                for row in routes.all(UNDELIVERED[by], bindings)? {
+                    if let Some(&at) = found.get(&itinerary(&row)) {
+                        driven[at].undelivered.push(undelivered(&row));
+                    }
                 }
             }
+            driven
+        };
+        if matches!(read, Read::Live | Read::LiveDay) {
+            driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
         }
         Ok(Driven {
             days,
@@ -272,47 +284,107 @@ fn itinerary(row: &Value) -> (String, String) {
         s(row, "itinerary_id").to_owned(),
     )
 }
-fn route_day(row: &Value) -> RouteDay {
-    let count = |key: &str| row[key].as_i64().unwrap_or(0);
+
+/// The two kinds of field a route reads, with the same defaults from either source.
+trait Fields {
+    fn text(&self, key: &str) -> Option<String>;
+    fn integer(&self, key: &str) -> Option<i64>;
+}
+impl Fields for Value {
+    fn text(&self, key: &str) -> Option<String> {
+        text(self, key)
+    }
+    fn integer(&self, key: &str) -> Option<i64> {
+        self[key].as_i64()
+    }
+}
+
+/// Borrow one live row at a time instead of collecting the whole day's rows as JSON.
+/// As in Db::all, column names are case sensitive and the last of each name wins.
+struct LiveRow<'a>(Vec<(&'a str, ValueRef<'a>)>);
+impl LiveRow<'_> {
+    fn get(&self, key: &str) -> Option<ValueRef<'_>> {
+        self.0
+            .iter()
+            .rev()
+            .find_map(|&(name, value)| (name == key).then_some(value))
+    }
+}
+
+fn live_rows(
+    db: &Db,
+    sql: &str,
+    bindings: impl Params,
+    mut take: impl FnMut(&LiveRow<'_>),
+) -> Result<()> {
+    let mut statement = db.0.prepare_cached(sql)?;
+    let mut rows = statement.query(bindings)?;
+    while let Some(row) = rows.next()? {
+        let columns = row.as_ref();
+        let mut fields = Vec::with_capacity(columns.column_count());
+        for i in 0..columns.column_count() {
+            fields.push((columns.column_name(i)?, row.get_ref(i)?));
+        }
+        take(&LiveRow(fields));
+    }
+    Ok(())
+}
+impl Fields for LiveRow<'_> {
+    fn text(&self, key: &str) -> Option<String> {
+        match self.get(key)? {
+            ValueRef::Text(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
+            _ => None,
+        }
+    }
+    fn integer(&self, key: &str) -> Option<i64> {
+        match self.get(key)? {
+            ValueRef::Integer(n) => Some(n),
+            _ => None,
+        }
+    }
+}
+
+fn route_day(row: &impl Fields) -> RouteDay {
+    let count = |key: &str| row.integer(key).unwrap_or(0);
     RouteDay {
-        day: s(row, "day").into(),
-        driver_id: s(row, "transporter_id").into(),
-        route_code: text(row, "route_code"),
-        status: text(row, "execution_status"),
-        progress: text(row, "progress_status"),
-        vin: text(row, "vin"),
-        wave_start_at: row["wave_start_at"].as_i64(),
-        planned_departure_at: row["planned_departure_at"].as_i64(),
-        departed_at: row["departed_at"].as_i64(),
-        first_delivery_at: row["first_stop_at"].as_i64(),
-        last_delivery_at: row["last_stop_at"].as_i64(),
-        session_end_at: row["session_end_at"].as_i64(),
+        day: row.text("day").unwrap_or_default(),
+        driver_id: row.text("transporter_id").unwrap_or_default(),
+        route_code: row.text("route_code"),
+        status: row.text("execution_status"),
+        progress: row.text("progress_status"),
+        vin: row.text("vin"),
+        wave_start_at: row.integer("wave_start_at"),
+        planned_departure_at: row.integer("planned_departure_at"),
+        departed_at: row.integer("departed_at"),
+        first_delivery_at: row.integer("first_stop_at"),
+        last_delivery_at: row.integer("last_stop_at"),
+        session_end_at: row.integer("session_end_at"),
         stops: count("stops_total"),
         stops_completed: count("stops_completed"),
         delivered: count("delivered"),
         not_delivered: count("not_delivered"),
         removed: count("removed"),
-        breaks_secs: row["breaks_secs"].as_i64(),
-        overtime_secs: row["overtime_secs"].as_i64(),
+        breaks_secs: row.integer("breaks_secs"),
+        overtime_secs: row.integer("overtime_secs"),
         undelivered: Vec::new(),
     }
 }
 /// A route a driver is assigned to and hasn't started: as planned, nothing done yet.
-fn planned_day(row: &Value) -> RouteDay {
+fn planned_day(row: &impl Fields) -> RouteDay {
     RouteDay {
-        day: s(row, "day").into(),
-        driver_id: s(row, "transporter_id").into(),
-        route_code: text(row, "route_code"),
-        status: text(row, "route_status"),
-        progress: text(row, "progress_status"),
+        day: row.text("day").unwrap_or_default(),
+        driver_id: row.text("transporter_id").unwrap_or_default(),
+        route_code: row.text("route_code"),
+        status: row.text("route_status"),
+        progress: row.text("progress_status"),
         vin: None,
         wave_start_at: None,
-        planned_departure_at: row["planned_departure_at"].as_i64(),
+        planned_departure_at: row.integer("planned_departure_at"),
         departed_at: None,
         first_delivery_at: None,
         last_delivery_at: None,
         session_end_at: None,
-        stops: row["total_stops"].as_i64().unwrap_or(0),
+        stops: row.integer("total_stops").unwrap_or(0),
         stops_completed: 0,
         delivered: 0,
         not_delivered: 0,
