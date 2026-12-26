@@ -354,9 +354,11 @@ impl TextStore for Store {
             .ok_or_else(|| Error::new("phones_text_not_found", 404))
     }
     fn phones_expired(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>> {
+        // CROSS JOIN keeps phones first so SQLite can look up each phone's waiting texts
+        // by (device_id, status) instead of scanning the DSP's entire text history in order.
         let expired: Vec<(String,)> = self.dsp(dsp)?.query_as(
             &format!(
-                "SELECT t.id FROM phones_devices d JOIN phones_texts t ON t.device_id=d.id \
+                "SELECT t.id FROM phones_devices d CROSS JOIN phones_texts t ON t.device_id=d.id \
                  WHERE t.status='waiting' AND t.origin='dispatch' AND t.status_at<=?1 \
                  AND coalesce(d.last_seen_at,0)<?2 AND {} ORDER BY t.at,t.id",
                 On::includes("d.line", 3)
