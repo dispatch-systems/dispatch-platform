@@ -235,6 +235,10 @@ async fn bursts_and_old_retries_edits_files_and_refiling_rebase_complete_windows
     assert!(refreshed.range.rebased);
     assert_eq!(bodies(&refreshed), (751..901).collect::<Vec<_>>());
     assert!(refreshed.range.has_before);
+    assert_eq!(
+        refreshed.conversation.last.as_ref().unwrap().id,
+        "slack-000900"
+    );
     // Walk across the whole >50 gap to the old tail using server continuations.
     let mut gap = BTreeSet::new();
     let mut across = read(
@@ -273,6 +277,11 @@ async fn bursts_and_old_retries_edits_files_and_refiling_rebase_complete_windows
     )
     .unwrap();
     assert!(refreshed.range.rebased && refreshed.range.has_after);
+    // Refreshing the old position still shows the newest message in the header.
+    assert_eq!(
+        refreshed.conversation.last.as_ref().unwrap().id,
+        "slack-000900"
+    );
     assert_eq!(
         refreshed
             .messages

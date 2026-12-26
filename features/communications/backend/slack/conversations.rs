@@ -59,25 +59,38 @@ pub fn conversations(
         .collect();
     Ok(kept
         .into_iter()
-        .map(|conversation| Conversation {
-            with: people.correspondent(&conversation.team, &conversation.user, &conversation.name),
-            last: latest.remove(&conversation.id),
-            id: conversation.id,
-            kind: ConversationKind::Slack,
-            team_id: Some(conversation.team),
-            number: None,
-            driver_id: None,
-            contact: false,
-            added: false,
-            blocked: false,
-            state: conversation.state,
-            waiting_since: conversation.waiting_since,
-            last_at: conversation.last_at,
-            matched: Vec::new(),
-            group_id: conversation.group,
+        .map(|conversation| {
+            let last = latest.remove(&conversation.id);
+            header(people, conversation, last)
         })
         .collect())
 }
+
+/// The conversation with its latest message, if any.
+fn header(
+    people: &People,
+    conversation: StoredConversation,
+    last: Option<Message>,
+) -> Conversation {
+    Conversation {
+        with: people.correspondent(&conversation.team, &conversation.user, &conversation.name),
+        last,
+        id: conversation.id,
+        kind: ConversationKind::Slack,
+        team_id: Some(conversation.team),
+        number: None,
+        driver_id: None,
+        contact: false,
+        added: false,
+        blocked: false,
+        state: conversation.state,
+        waiting_since: conversation.waiting_since,
+        last_at: conversation.last_at,
+        matched: Vec::new(),
+        group_id: conversation.group,
+    }
+}
+
 /// `kept` as its pages read them, each with its files.
 pub fn messages(
     db: &Store,
@@ -292,7 +305,17 @@ pub fn opened(
         read.remove(0);
     }
     let people = People::read(db, state, dsp)?;
-    assembled(db, &people, dsp, id, read, more)
+    assembled(
+        db,
+        &people,
+        dsp,
+        id,
+        Selection {
+            messages: read,
+            more,
+            includes_latest: false,
+        },
+    )
 }
 /// The window of the conversation `id` around `anchor`, a message's `ts` and how many come
 /// before it, else its latest, with its latest messages apart from it.
@@ -304,7 +327,17 @@ pub(crate) fn window(
     anchor: Option<(&str, usize)>,
 ) -> Result<Window> {
     let rows = db.communications_message_window(dsp, id, anchor)?;
-    let page = assembled(db, people, dsp, id, rows.messages, rows.has_before)?;
+    let page = assembled(
+        db,
+        people,
+        dsp,
+        id,
+        Selection {
+            messages: rows.messages,
+            more: rows.has_before,
+            includes_latest: !rows.has_after,
+        },
+    )?;
     let latest = if rows.has_after {
         let read = db.communications_messages(dsp, id, None, PAGE)?;
         messages(db, people, dsp, read)?
@@ -322,15 +355,21 @@ pub(crate) fn window(
     })
 }
 
-/// The conversation `id` with `read`, the messages selected of it, a page's or a window's, and
+struct Selection {
+    messages: Vec<StoredMessage>,
+    more: bool,
+    /// Only a window reaching the end establishes the latest message or its absence.
+    includes_latest: bool,
+}
+
+/// The conversation `id` with the messages selected of it, a page's or a window's, and
 /// what `opened` says of whom it's with.
 fn assembled(
     db: &Store,
     people: &People,
     dsp: &str,
     id: &str,
-    read: Vec<StoredMessage>,
-    more: bool,
+    selection: Selection,
 ) -> Result<ConversationMessages> {
     let kept = found(db, dsp, id)?;
     // With someone Driver Match knows, the route they drive today, for its van, whether they're
@@ -342,10 +381,18 @@ fn assembled(
         ),
         None => ((None, false), Vec::new()),
     };
+    let (conversation, messages) = if selection.includes_latest {
+        let messages = messages(db, people, dsp, selection.messages)?;
+        let conversation = header(people, kept, messages.last().cloned());
+        (conversation, messages)
+    } else {
+        let conversation = conversations(db, people, dsp, vec![kept])?.remove(0);
+        (conversation, messages(db, people, dsp, selection.messages)?)
+    };
     Ok(ConversationMessages {
-        conversation: conversations(db, people, dsp, vec![kept])?.remove(0),
-        messages: messages(db, people, dsp, read)?,
-        more,
+        conversation,
+        messages,
+        more: selection.more,
         today,
         working,
         elsewhere,
