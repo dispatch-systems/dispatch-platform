@@ -1,9 +1,15 @@
-import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
+import type { Page } from '@playwright/test';
+import {
+  atPage,
+  test,
+  expect,
+  login,
+  openDsp,
+  type Dispatch,
+} from '../../../../core/shell/tests/support/fixtures.js';
+import type { LiveDriver, LiveRoutes } from '../../api/index.js';
 
-test('the fleet map opens a route, keeps stops in place and shows issue packages in the linked list', async ({
-  page,
-  dispatch,
-}) => {
+async function openMap(page: Page, dispatch: Dispatch) {
   const owner = await dispatch.client();
   const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
   for (const feature of ['live_route_data', 'live_route_data.map']) {
@@ -16,7 +22,82 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await login(page);
   await openDsp(page, 'Northline Logistics');
   await page.getByRole('link', { name: 'Live Routes', exact: true }).click();
-  const map = page.getByRole('region', { name: 'Route map' });
+  await atPage(page, 'dsp:live-routes');
+  return page.getByRole('region', { name: 'Route map' });
+}
+
+test('an empty map fits the first positions and keeps the chosen zoom across an empty poll', async ({
+  page,
+  dispatch,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const fleet: LiveRoutes = {
+    fixture: false,
+    updatedAt: null,
+    drivers: [],
+    timezone: 'America/Denver',
+    intervalSeconds: 60,
+  };
+  await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
+  // Exercise the live camera without making any external requests.
+  await page.route('https://tiles.openfreemap.org/**', (route) => {
+    const url = route.request().url();
+    const headers = { 'access-control-allow-origin': '*' };
+    return url.endsWith('/planet')
+      ? route.fulfill({ headers, json: { tiles: [url + '/test/{z}/{x}/{y}.pbf'] } })
+      : route.fulfill({ headers, body: Buffer.alloc(0) });
+  });
+  const map = await openMap(page, dispatch);
+  const empty = page.getByRole('region', { name: 'Drivers' }).getByText('No live routes');
+  await expect(map).toBeVisible();
+  await expect(empty).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search drivers' })).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Ahead 0' })).toBeVisible();
+  const driver = (name: string, longitude: number): LiveDriver => ({
+    id: name,
+    name,
+    position: { latitude: 43.62, longitude },
+    route: null,
+    phone: null,
+    van: null,
+    pace: null,
+    delta: 0,
+    completed: 1,
+    total: 10,
+    packages: 10,
+    delivered: 1,
+    issues: 0,
+    finishAt: null,
+  });
+  const drivers = [driver('Alex Gray', -116.39), driver('Casey Lee', -116.38)];
+  async function refresh(rows: LiveDriver[]) {
+    fleet.drivers = rows;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  }
+  const west = map.getByRole('button', { name: /Alex Gray/ });
+  const east = map.getByRole('button', { name: /Casey Lee/ });
+  const separation = async () => (await east.boundingBox())!.x - (await west.boundingBox())!.x;
+  await refresh(drivers);
+  await expect(west).toBeInViewport();
+  await expect(east).toBeInViewport();
+  await expect.poll(separation).toBeGreaterThan((await map.boundingBox())!.width / 2);
+  const fitted = await separation();
+  await map.getByRole('button', { name: 'Zoom out' }).click();
+  await expect.poll(separation).toBeLessThan(fitted * 0.75);
+  const zoomed = await west.boundingBox();
+  await refresh([]);
+  await expect(empty).toBeVisible();
+  await expect(west).toHaveCount(0);
+  await expect(map).toBeVisible();
+  await refresh(drivers);
+  await expect.poll(() => west.boundingBox()).toEqual(zoomed);
+});
+
+test('the fleet map opens a route, keeps stops in place and shows issue packages in the linked list', async ({
+  page,
+  dispatch,
+}) => {
+  const map = await openMap(page, dispatch);
   const driver = map.getByRole('button', { name: /Devon Whitaker/ });
   await expect(driver).toBeVisible();
   await expect(driver).toHaveCSS('width', '30px');
