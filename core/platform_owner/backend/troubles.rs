@@ -315,6 +315,9 @@ impl Store {
             .flat_map(|(_, troubles)| troubles)
             .map(|trouble| trouble.id.as_str())
             .collect();
+        if found.is_empty() {
+            return Ok(vec![]);
+        }
         let mut unsent = self.open_troubles()?;
         unsent.retain(|one| {
             one.emailed_at.is_none() && one.began_at < now && found.contains(one.id.as_str())
