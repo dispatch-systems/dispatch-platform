@@ -393,27 +393,29 @@ pub(crate) fn read(
         return Ok(answer);
     };
     let generation = index.generation.as_deref().ok_or_else(invariant)?;
+    let lookup = |messages| {
+        selection(
+            db,
+            transport,
+            reference.id(),
+            generation,
+            messages,
+            people,
+            numbers,
+        )
+    };
+    // In this snapshot only the first message determines a selection's origins.
+    let same_start = selected.first().zip(latest.first()).is_some_and(|(a, b)| {
+        a.id == b.id && a.ts == b.ts && a.at == b.at && a.direction == b.direction
+    });
     let facts = || -> Result<_> {
-        Ok((
-            selection(
-                db,
-                transport,
-                reference.id(),
-                generation,
-                selected,
-                people,
-                numbers,
-            )?,
-            selection(
-                db,
-                transport,
-                reference.id(),
-                generation,
-                latest,
-                people,
-                numbers,
-            )?,
-        ))
+        let selected = lookup(selected)?;
+        let latest = if same_start {
+            selected.clone()
+        } else {
+            lookup(latest)?
+        };
+        Ok((selected, latest))
     };
     match facts() {
         Ok((selected, latest)) => {
