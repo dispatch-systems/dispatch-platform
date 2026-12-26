@@ -129,29 +129,66 @@ const DriverRow = memo(function DriverRow({
     useCallback((cb) => hover.subscribeKey(d.id, cb), [hover, d.id]),
     () => hover.get() === d.id,
   );
+  const actual = Math.max(0, Math.min(100, (d.completed * 100) / Math.max(1, d.total)));
+  const planned =
+    d.delta != null
+      ? Math.max(0, Math.min(100, ((d.completed - d.delta) * 100) / Math.max(1, d.total)))
+      : null;
+  const behind = planned != null && planned > actual;
+  const pctLabel = d.total > 0 ? `${Math.round(actual)}% · ${paceLabel(d)}` : paceLabel(d);
+
   return (
     <button
-      className="lr-driver lr-line"
+      className="lr-driver"
       data-pace={pace(d)}
       data-highlight={hot}
       onPointerEnter={() => hover.set(d.id)}
       onPointerLeave={() => hover.clear(d.id)}
       onClick={() => choose(d.id)}
     >
-      <Face driver={d} />
-      <span className="lr-grow">
-        <span className="lr-line">
-          <b>{d.name}</b>
-          {!valid(d.position) && <MapPinOff size={14} aria-label="Position unavailable" />}
-          <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
-        </span>
-        <span className="lr-meta">
-          {d.route && <strong>{d.route}</strong>}
+      <span className="lr-driver-top">
+        {d.route && <strong className="lr-route-chip">{d.route}</strong>}
+        <b>{d.name}</b>
+        {!valid(d.position) && <MapPinOff size={14} aria-label="Position unavailable" />}
+        <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
+      </span>
+      <span className="lr-bar" aria-hidden="true">
+        {behind && (
+          <span
+            className="lr-bar-gap"
+            style={{ left: `${actual}%`, width: `${planned - actual}%` }}
+          />
+        )}
+        <span className="lr-bar-fill" style={{ width: `${actual}%` }} />
+        {planned != null && <i className="lr-bar-tick" style={{ left: `${planned}%` }} />}
+        <span className="lr-bar-lbl">
+          <span>{pctLabel}</span>
           <span>
             {d.completed}/{d.total}
           </span>
-          <span className="lr-badge">{paceLabel(d)}</span>
         </span>
+      </span>
+      <span className="lr-driver-sub">
+        <span>
+          <strong>
+            {d.delivered}/{d.packages}
+          </strong>{' '}
+          deliveries
+          {!!d.issues && (
+            <>
+              {' · '}
+              <span className="lr-issue">
+                {d.issues} {d.issues === 1 ? 'issue' : 'issues'}
+              </span>
+            </>
+          )}
+        </span>
+        {d.van && (
+          <span className="lr-van">
+            <Truck size={11} />
+            Van {d.van}
+          </span>
+        )}
       </span>
     </button>
   );
