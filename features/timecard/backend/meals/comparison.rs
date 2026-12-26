@@ -69,6 +69,14 @@ enum Read<'a> {
     Comparison(Option<&'a [String]>),
     Gaps,
 }
+impl<'a> Read<'a> {
+    fn selected(self) -> Option<&'a [String]> {
+        match self {
+            Self::Comparison(selected) => selected,
+            Self::Gaps => None,
+        }
+    }
+}
 fn comparisons(
     store: &Store,
     id: &str,
@@ -90,11 +98,7 @@ fn comparisons(
     {
         return Ok(BTreeMap::new());
     }
-    let selected = match read {
-        Read::Comparison(selected) => selected,
-        Read::Gaps => None,
-    };
-    let codes = selected.map(|sources| {
+    let codes = read.selected().map(|sources| {
         sources
             .iter()
             .filter_map(|source| source.strip_prefix("paycom:").map(str::to_owned))
@@ -179,7 +183,7 @@ fn comparisons(
     };
     let mut context = ComparisonContext {
         timezone,
-        selected,
+        read,
         meals,
         itineraries,
         late,
@@ -203,7 +207,7 @@ fn comparisons(
 }
 struct ComparisonContext<'a> {
     timezone: &'a str,
-    selected: Option<&'a [String]>,
+    read: Read<'a>,
     /// Who each driver is, by their transporter ID.
     people: &'a Everyone,
     late: LateRule,
@@ -314,7 +318,7 @@ impl ComparisonContext<'_> {
                 .map(|c| format!("paycom:{c}"))
                 .unwrap_or_else(|| format!("cortex:{transporter}"));
             // A person's period lists every meal driver but only needs that person's evidence.
-            if matches!(self.selected, Some([only]) if only != &key) {
+            if matches!(self.read.selected(), Some([only]) if only != &key) {
                 continue;
             }
             let name = code
@@ -347,6 +351,9 @@ impl ComparisonContext<'_> {
                         .remove(stop)
                         .and_then(|v| v.as_u64())
                         .and_then(|v| u32::try_from(v).ok());
+                    if matches!(self.read, Read::Gaps) {
+                        continue;
+                    }
                     let url = itinerary["sourceUrl"]
                         .as_str()
                         .zip(place)
@@ -379,7 +386,8 @@ impl ComparisonContext<'_> {
         let rows = rows
             .into_iter()
             .filter(|row| {
-                self.selected
+                self.read
+                    .selected()
                     .is_none_or(|selected| selected.iter().any(|id| id == s(row, "id")))
             })
             .map(|row| {
