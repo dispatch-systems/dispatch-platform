@@ -33,17 +33,28 @@ const DAY_MINUTES: i64 = 24 * 60;
 /// online: none until one is paired.
 pub fn phones(db: &Store, dsp: &str, line: Option<&str>) -> Result<Vec<DispatchPhone>> {
     let now = db::now();
-    Ok(db
-        .phones_devices(dsp, line)?
+    Ok(listed_phones(db.phones_devices(dsp, line)?, now))
+}
+/// The phones already read to name the senders of texts, as of `now`.
+pub fn listed_phones(devices: Vec<Device>, now: i64) -> Vec<DispatchPhone> {
+    devices
         .into_iter()
         .map(|device| dispatch_phone(device, now))
-        .collect())
+        .collect()
 }
 /// The DSP's phones of the line `line` an app holds, leaving out the demo's stand-in.
-pub fn held_phones(db: &Store, dsp: &str, line: Option<&str>) -> Result<Vec<DispatchPhone>> {
+pub fn held_phones(
+    db: &Store,
+    dsp: &str,
+    line: Option<&str>,
+    devices: Option<Vec<Device>>,
+) -> Result<Vec<DispatchPhone>> {
     let now = db::now();
-    Ok(db
-        .phones_devices(dsp, line)?
+    let devices = match devices {
+        Some(devices) => devices,
+        None => db.phones_devices(dsp, line)?,
+    };
+    Ok(devices
         .into_iter()
         .filter(|device| !device.stand_in)
         .map(|device| dispatch_phone(device, now))

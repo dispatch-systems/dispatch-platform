@@ -3,7 +3,7 @@
 //! (`work_number`); and what one of the DSP's lines keeps of the numbers that text it, and what its
 //! phones are called, to read its texts by (`Numbers`).
 use super::storage::ContactStore;
-use crate::backend::phone::storage::DeviceStore;
+use crate::backend::phone::storage::{Device, DeviceStore};
 use dispatch_core::{Result, db::Store};
 use std::collections::{BTreeSet, HashMap};
 
@@ -22,6 +22,23 @@ impl Numbers {
             .into_iter()
             .map(|device| (device.id, device.name))
             .collect();
+        Self::with_phones(db, dsp, line, phones)
+    }
+    /// The inbox also lists these phones, in pairing order, with their health as of the answer.
+    pub fn for_inbox(db: &Store, dsp: &str, line: Option<&str>) -> Result<(Self, Vec<Device>)> {
+        let devices = db.phones_devices(dsp, line)?;
+        let phones = devices
+            .iter()
+            .map(|device| (device.id.clone(), device.name.clone()))
+            .collect();
+        Ok((Self::with_phones(db, dsp, line, phones)?, devices))
+    }
+    fn with_phones(
+        db: &Store,
+        dsp: &str,
+        line: Option<&str>,
+        phones: HashMap<String, String>,
+    ) -> Result<Self> {
         Ok(Self {
             contacts: db.communications_contacts(dsp, line)?.into_iter().collect(),
             blocked: db.communications_blocked(dsp, line)?,

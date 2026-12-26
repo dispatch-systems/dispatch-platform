@@ -43,7 +43,7 @@ pub fn overview(
     team: Option<&str>,
 ) -> Result<Communications> {
     let people = People::read(db, state, dsp)?;
-    let numbers = Numbers::read(db, dsp, line)?;
+    let (numbers, devices) = Numbers::for_inbox(db, dsp, line)?;
     let reading = Reading {
         db,
         dsp,
@@ -82,7 +82,7 @@ pub fn overview(
         workspaces: workspaces(db, dsp, line)?,
         texting,
         routes,
-        phones: texts::phones(db, dsp, line)?,
+        phones: texts::listed_phones(devices, db::now()),
         typing: people.writing(live::typing(dsp, line, me).0),
     })
 }
@@ -101,6 +101,7 @@ pub fn updates(
     let waiting = sections::waiting(db, dsp, line)?;
     let ids = changed.as_ref().filter(|ids| !ids.is_empty());
     let (mut conversations, mut changed_groups) = (Vec::new(), Vec::new());
+    let mut devices = None;
     // Who anyone is, only when there's someone to name.
     if ids.is_some() || !typing.writing.is_empty() {
         let people = People::read(db, state, dsp)?;
@@ -120,7 +121,8 @@ pub fn updates(
                 .filter(|each| each.line.as_deref() == line)
                 .collect();
             if !texted.is_empty() {
-                let numbers = Numbers::read(db, dsp, line)?;
+                let (numbers, paired) = Numbers::for_inbox(db, dsp, line)?;
+                devices = Some(paired);
                 conversations.extend(reading::conversations(db, &people, &numbers, dsp, texted)?);
             }
         }
@@ -136,7 +138,10 @@ pub fn updates(
             workspaces: workspaces(db, dsp, line)?,
             texting: waiting.texting,
             routes: waiting.routes,
-            phones: texts::phones(db, dsp, line)?,
+            phones: match devices {
+                Some(paired) => texts::listed_phones(paired, db::now()),
+                None => texts::phones(db, dsp, line)?,
+            },
         },
         next,
     ))
@@ -199,18 +204,18 @@ pub fn waiting(
     };
     let texted = reading::waiting(db, dsp, line)?;
     // Even an empty list carries the line's current revision and the phones an app holds.
-    let answer = |since: Vec<i64>, latest| {
+    let answer = |since: Vec<i64>, latest, devices| {
         Ok(CommunicationsWaiting {
             revision: db.communications_revision(dsp, line)?,
             count: since.len(),
             since,
             latest,
-            phones: texts::held_phones(db, dsp, line)?,
+            phones: texts::held_phones(db, dsp, line, devices)?,
         })
     };
     let slack = if waiting.is_empty() {
         if texted.is_empty() {
-            return answer(Vec::new(), Vec::new());
+            return answer(Vec::new(), Vec::new(), None);
         }
         None
     } else {
@@ -249,8 +254,10 @@ pub fn waiting(
         .into_iter()
         .filter_map(|conversation| conversation.waiting_since)
         .collect();
+    let mut devices = None;
     if !texted.is_empty() {
-        let numbers = Numbers::read(db, dsp, line)?;
+        let (numbers, paired) = Numbers::for_inbox(db, dsp, line)?;
+        devices = Some(paired);
         let ids: Vec<String> = texted.iter().map(|each| each.id.clone()).collect();
         let mut written: HashMap<String, Message> = db
             .latest_communications_texts_in(dsp, &ids)?
@@ -281,7 +288,7 @@ pub fn waiting(
         latest.sort_by_key(|(since, _)| *since);
     }
     let latest = latest.into_iter().map(|(_, message)| message).collect();
-    answer(since, latest)
+    answer(since, latest, devices)
 }
 
 #[cfg(test)]
