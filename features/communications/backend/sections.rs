@@ -176,20 +176,25 @@ pub fn listed(r: &Reading<'_>) -> Result<Vec<(&'static Section, Listed)>> {
     Ok(listed)
 }
 
-/// How many conversations wait in the sections of the line `line` the DSP has now.
-pub fn waiting(db: &Store, dsp: &str, line: Option<&str>) -> Result<usize> {
-    let mut waiting = 0;
+/// How many conversations wait and which sections the page can show, even when none wait.
+#[derive(Default)]
+pub struct Waiting {
+    pub count: usize,
+    pub texting: bool,
+    pub routes: bool,
+}
+
+/// Counts the conversations waiting in the sections the DSP has on the line `line` now.
+pub fn waiting(db: &Store, dsp: &str, line: Option<&str>) -> Result<Waiting> {
+    let mut waiting = Waiting::default();
     for &section in of(line) {
         if (section.offered)(db, dsp)? {
-            waiting += (section.waiting)(db, dsp, line)?;
+            waiting.count += (section.waiting)(db, dsp, line)?;
+            waiting.texting |= section.id == MESSAGING.id;
+            waiting.routes |= section.id == TODAYS_ROUTES.id;
         }
     }
     Ok(waiting)
-}
-/// Whether the DSP has `section` on the line `line` now.
-pub fn offered(db: &Store, dsp: &str, line: Option<&str>, section: &Section) -> Result<bool> {
-    let has = of(line).iter().any(|each| each.id == section.id);
-    Ok(has && (section.offered)(db, dsp)?)
 }
 
 /// The conversations of the section of the line `query.line` listing `kind` found as `query` asks.

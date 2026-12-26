@@ -210,6 +210,22 @@ async fn another_lines_texts_are_its_numbers_even_a_drivers_work_phone_and_those
         .await
         .unwrap();
     assert_eq!(filed(&state, &dsp, &theirs).await.id, kept.id);
+
+    // Even with no new messages, the next update counts Avery's work text only while Today's
+    // Routes is on. The Front Desk's number waits either way.
+    let sections = |line: Option<&'static str>| {
+        let (shared, at) = (state.clone(), dsp.clone());
+        state.read(move |db| {
+            let after = db.communications_revision(&at, line)?;
+            let (update, _) = inbox::updates(db, &shared, &at, line, after, "me")?;
+            Ok((update.texting, update.routes, update.waiting))
+        })
+    };
+    assert_eq!(sections(None).await.unwrap(), (true, true, 1));
+    assert_eq!(sections(Some(DESK.id)).await.unwrap(), (true, false, 1));
+    support::switch(&state, &dsp, "live", false).await;
+    assert_eq!(sections(None).await.unwrap(), (true, false, 0));
+    assert_eq!(sections(Some(DESK.id)).await.unwrap(), (true, false, 1));
 }
 
 #[tokio::test]
