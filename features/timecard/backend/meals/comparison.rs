@@ -161,12 +161,27 @@ fn comparisons(
     }
     let late: LateRule =
         dispatch_core::settings::read(store, id, &crate::backend::settings::LATE_DAS)?;
-    let mut context = ComparisonContext {
-        timezone, selected, meals, itineraries, late,
-        people,
-        latest_zone: cortex.one(
+    // Gap comparisons drop days with neither source before resolving their timezone.
+    let needs_latest_zone = matches!(read, Read::Comparison(_))
+        && days.keys().any(|date| {
+            live.get(date).is_none_or(Vec::is_empty)
+                && publications.get(date).is_none_or(Vec::is_empty)
+        });
+    let latest_zone = if needs_latest_zone {
+        cortex.one(
             "SELECT timezone FROM meal_publications WHERE active=1                  ORDER BY collected_at DESC,id DESC LIMIT 1", [],
-        )?,
+        )?
+    } else {
+        None
+    };
+    let mut context = ComparisonContext {
+        timezone,
+        selected,
+        meals,
+        itineraries,
+        late,
+        people,
+        latest_zone,
     };
     days.into_iter()
         .filter_map(|(date, source)| {
