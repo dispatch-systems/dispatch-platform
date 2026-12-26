@@ -20,13 +20,14 @@ mod wire;
 mod work_phones;
 
 pub use live::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
-pub use shaping::prepare;
+pub use shaping::{prepare, stamp};
 pub use staging::stage;
-pub use storage::{DATABASE, LIVE_DATABASE, LIVE_STORAGE, RoutesStore, STORAGE};
+pub use storage::{DATABASE, LIVE_DATABASE, LIVE_STORAGE, RoutesStore, STORAGE, live_stops};
 pub(crate) use storage::{
     add_details, add_live_removed, add_live_work_phone, add_old_days, add_removed, add_work_phone,
     add_zstd,
 };
+pub use work_phones::digits as work_phone_digits;
 
 use dispatch_core::server::cache::DataDomain;
 

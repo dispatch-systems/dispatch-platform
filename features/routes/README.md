@@ -33,7 +33,9 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   its read's record the itineraries listed and the rows written or deleted (`LiveKept`). The lists
   say how far along each route is: its stops and packages by count, its times, breaks, van and
   driver, and the phone they work with. Each stop and package itself is only in the route's own
-  response, which the day's collection reads. A read is checked as a snapshot of today where the DSP
+  response, which the day's collection reads. For an opened live route, `live_stops` uses the
+  same shaper as a saved route and includes expected start times without writing any rows.
+  A read is checked as a snapshot of today where the DSP
   is, at its station, in the scope its days are read in, and kept only while the DSP's Cortex
   connection has the revision the read was taken under, checked in the transaction that keeps it
   (`connection_changed`, as after its credentials were replaced or it was disabled); then kept in

@@ -1,0 +1,110 @@
+//! Only what the dispatcher's map shows. Times are epoch milliseconds.
+use serde::Serialize;
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRoutes {
+    pub drivers: Vec<LiveDriver>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub updated_at: Option<i64>,
+    pub interval_seconds: u32,
+    pub timezone: String,
+    pub fixture: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveDriver {
+    pub id: String,
+    pub name: String,
+    pub route: Option<String>,
+    pub van: Option<String>,
+    pub phone: Option<String>,
+    pub position: Option<LivePoint>,
+    pub pace: Option<String>,
+    pub delta: Option<i32>,
+    pub completed: i32,
+    pub total: i32,
+    pub packages: i32,
+    pub delivered: i32,
+    pub issues: i32,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub finish_at: Option<i64>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePoint {
+    pub latitude: f64,
+    pub longitude: f64,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRouteDetail {
+    pub id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub updated_at: Option<i64>,
+    pub stops: Vec<LiveStop>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStop {
+    pub id: String,
+    pub number: i32,
+    pub address: Option<String>,
+    pub position: Option<LivePoint>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub planned_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub expected_at: Option<i64>,
+    pub packages: Vec<LiveParcel>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveParcel {
+    pub id: String,
+    pub tracking: Option<String>,
+    pub order: Option<String>,
+    pub status: &'static str,
+    pub reason: Option<String>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub start_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub end_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub executed_at: Option<i64>,
+    pub task: Option<String>,
+}

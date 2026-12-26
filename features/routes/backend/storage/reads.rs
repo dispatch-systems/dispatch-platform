@@ -134,7 +134,7 @@ pub(super) fn route_itinerary(
     Ok(Some(RouteItineraryDetail {
         publication: publication(&row),
         itinerary,
-        stops: read.as_ref().map(stops_from),
+        stops: read.as_ref().map(|read| stops_from(read, |stop, _| stop)),
         breaks,
         unknown_stops,
         inactive_tasks: read.as_ref().map(removed_from),
@@ -165,8 +165,15 @@ fn in_order(tasks: &[TaskRow]) -> impl Iterator<Item = &TaskRow> {
     tasks.sort_by_key(|task| (task.executed_at, &task.id));
     tasks.into_iter()
 }
+/// A selected live itinerary, without storing it. Its expected times are useful only
+/// while it is being driven, so they stay out of the historical response.
+pub fn live_stops(captured: &ItineraryCapture) -> Result<Vec<(RouteStop, Option<i64>)>> {
+    let read = Shaper::new(&Value::Null).shape(captured)?;
+    Ok(stops_from(&read, |stop, expected| (stop, expected)))
+}
+
 /// An itinerary's stops in their sequence, each with its active tasks and where it is.
-fn stops_from(read: &PreparedItinerary) -> Vec<RouteStop> {
+fn stops_from<T>(read: &PreparedItinerary, make: impl Fn(RouteStop, Option<i64>) -> T) -> Vec<T> {
     let mut tasks: HashMap<&str, Vec<RouteTask>> = HashMap::new();
     for task in in_order(&read.tasks) {
         let of_stop = tasks.entry(&task.stop_id).or_default();
@@ -178,15 +185,21 @@ fn stops_from(read: &PreparedItinerary) -> Vec<RouteStop> {
     let mut stops: Vec<_> = read.stops.iter().collect();
     stops.sort_by_key(|stop| (stop.sequence, &stop.id));
     (stops.into_iter())
-        .map(|stop| RouteStop {
-            stop_id: stop.id.clone(),
-            sequence: stop.sequence,
-            stop_type: stop.stop_type.clone(),
-            planned_start_at: stop.planned_start_at,
-            planned_end_at: stop.planned_end_at,
-            address: (stop.address_id.as_ref())
-                .map(|id| address_from(id, addresses.get(id).copied().unwrap_or(&Value::Null))),
-            tasks: tasks.remove(stop.id.as_str()).unwrap_or_default(),
+        .map(|stop| {
+            make(
+                RouteStop {
+                    stop_id: stop.id.clone(),
+                    sequence: stop.sequence,
+                    stop_type: stop.stop_type.clone(),
+                    planned_start_at: stop.planned_start_at,
+                    planned_end_at: stop.planned_end_at,
+                    address: (stop.address_id.as_ref()).map(|id| {
+                        address_from(id, addresses.get(id).copied().unwrap_or(&Value::Null))
+                    }),
+                    tasks: tasks.remove(stop.id.as_str()).unwrap_or_default(),
+                },
+                stop.expected_start_at,
+            )
         })
         .collect()
 }

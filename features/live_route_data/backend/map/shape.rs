@@ -1,0 +1,210 @@
+//! Project only what the current map needs. Neither an execution scan nor a stop's
+//! address tells us where the driver is now.
+use crate::api::types::{LiveDriver, LiveParcel, LivePoint, LiveRouteDetail, LiveStop};
+use dispatch_core::{Result, db::Store};
+use dispatch_cortex::{
+    discovery::Scope,
+    routes::{ItineraryCapture, Lists, listed},
+};
+use dispatch_routes::{RouteTask, live_stops, stamp, work_phone_digits};
+use dispatch_vans_contract as fleet;
+use serde_json::Value;
+use std::collections::HashMap;
+
+impl LivePoint {
+    fn at(latitude: f64, longitude: f64) -> Option<Self> {
+        ((-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)).then_some(
+            Self {
+                latitude,
+                longitude,
+            },
+        )
+    }
+
+    fn last(person: &Value) -> Option<Self> {
+        let point = &person["lastLocation"];
+        Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)
+    }
+}
+
+fn text(value: &Value) -> Option<String> {
+    let s = value.as_str()?.trim();
+    (!s.is_empty() && s.len() <= 512).then(|| s.to_owned())
+}
+
+fn count(value: &Value) -> Option<i32> {
+    i32::try_from(value.as_u64()?).ok()
+}
+
+fn matches_scope(row: &Value, scope: &Scope) -> bool {
+    (row["companyId"].is_null() || row["companyId"] == scope.provider)
+        && (row["serviceAreaId"].is_null() || row["serviceAreaId"] == scope.service_area_id)
+}
+
+/// A repeated key cannot identify a driver's location or itinerary unambiguously.
+fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
+    let mut found = HashMap::new();
+    for row in list.as_array().into_iter().flatten() {
+        if let Some(id) = row[key].as_str() {
+            found
+                .entry(id)
+                .and_modify(|record| *record = None)
+                .or_insert(Some(row));
+        }
+    }
+    found
+}
+
+fn person<'a>(
+    records: &HashMap<&str, Option<&'a Value>>,
+    transporter: &str,
+    scope: &Scope,
+) -> Option<&'a Value> {
+    records
+        .get(transporter)
+        .copied()
+        .flatten()
+        .filter(|p| matches_scope(p, scope))
+}
+
+pub(super) struct Driver {
+    pub transporter: String,
+    vin: Option<String>,
+    shown: LiveDriver,
+}
+
+pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
+    let (scope, list) = (&lists.scope, &lists.summaries);
+    let summaries = unique(&list["itinerarySummaries"], "itineraryId");
+    let people = unique(&list["transporters"], "transporterId");
+    let assigned = unique(&lists.route_summaries["transporters"], "transporterId");
+    listed(list, scope)
+        .into_iter()
+        .filter_map(|(id, transporter)| {
+            let row = summaries.get(id.as_str()).copied().flatten()?;
+            if row["companyId"] != scope.provider
+                || !matches_scope(row, scope)
+                || matches!(id.as_str(), "." | "..")
+            {
+                return None;
+            }
+            let driver = person(&people, &transporter, scope).unwrap_or(&Value::Null);
+            let position = LivePoint::last(driver)
+                .or_else(|| person(&assigned, &transporter, scope).and_then(LivePoint::last));
+            let name = [text(&driver["firstName"]), text(&driver["lastName"])]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" ");
+            let completed = count(&row["stopProgress"]["completed"]);
+            let planned = count(&row["plannedCompletedStops"]);
+            let packages = &row["packageSummary"];
+            Some(Driver {
+                transporter,
+                vin: text(&row["vinNumber"])
+                    .filter(|vin| vin.len() <= 128)
+                    .map(|vin| vin.to_uppercase()),
+                shown: LiveDriver {
+                    id,
+                    name,
+                    route: text(&row["routeCode"]),
+                    van: None,
+                    phone: driver["workPhoneNumber"]
+                        .as_str()
+                        .and_then(work_phone_digits),
+                    position,
+                    pace: if row["executionStatus"] == "COMPLETE" {
+                        Some("COMPLETE".into())
+                    } else {
+                        text(&row["progressStatus"])
+                    },
+                    delta: completed.zip(planned).map(|(done, planned)| done - planned),
+                    completed: completed.unwrap_or(0),
+                    total: count(&row["stopProgress"]["total"]).unwrap_or(0),
+                    packages: count(&row["totalPackages"]).unwrap_or(0),
+                    delivered: count(&packages["DELIVERED"]).unwrap_or(0),
+                    issues: count(&packages["UNDELIVERABLE"]).unwrap_or(0),
+                    finish_at: stamp(&row["projectedCompletionTime"]),
+                },
+            })
+        })
+        .collect()
+}
+
+impl Driver {
+    pub fn id(&self) -> &str {
+        &self.shown.id
+    }
+}
+
+/// Look up the DSP's own names only while its fleet is available. No VIN leaves this lookup.
+pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<LiveDriver>> {
+    let mut names = HashMap::new();
+    if let Some(fleet) = fleet::for_dsp(db, dsp)? {
+        let vins: Vec<_> = drivers.iter().filter_map(|d| d.vin.clone()).collect();
+        for batch in vins.chunks(fleet::MOST_VINS) {
+            for van in fleet.vans(db, dsp, batch)? {
+                names.insert(van.vin, van.name);
+            }
+        }
+    }
+    Ok(drivers
+        .iter()
+        .map(|driver| LiveDriver {
+            van: driver.vin.as_ref().and_then(|vin| names.get(vin)?.clone()),
+            ..driver.shown.clone()
+        })
+        .collect())
+}
+
+fn parcel(task: RouteTask) -> LiveParcel {
+    let status = match task.task_state.as_deref() {
+        Some("DELIVERED" | "PICKED_UP") => "delivered",
+        Some(
+            "UNDELIVERABLE" | "DELIVERY_ATTEMPTED" | "REJECTED" | "RETURNED" | "LOST" | "DAMAGED",
+        ) => "issue",
+        _ if task.execution_status.as_deref() == Some("COMPLETE") => "issue",
+        _ => "left",
+    };
+    LiveParcel {
+        id: task.task_id,
+        tracking: task.tracking_id,
+        order: task.order_id,
+        status,
+        reason: task.state_context.filter(|v| v != "NONE"),
+        start_at: task.window_start_at,
+        end_at: task.window_end_at,
+        executed_at: task.executed_at,
+        task: task.task_type,
+    }
+}
+
+pub(super) fn detail(capture: ItineraryCapture, at: i64) -> Result<LiveRouteDetail> {
+    let stops = live_stops(&capture)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, (stop, expected_at))| {
+            let position = stop
+                .address
+                .as_ref()
+                .and_then(|a| LivePoint::at(a.latitude?, a.longitude?));
+            LiveStop {
+                id: stop.stop_id,
+                number: stop
+                    .sequence
+                    .and_then(|n| i32::try_from(n).ok())
+                    .unwrap_or(index as i32 + 1),
+                address: stop.address.and_then(|a| a.address1),
+                position,
+                planned_at: stop.planned_start_at,
+                expected_at,
+                packages: stop.tasks.into_iter().map(parcel).collect(),
+            }
+        })
+        .collect();
+    Ok(LiveRouteDetail {
+        id: capture.id,
+        updated_at: Some(at),
+        stops,
+    })
+}

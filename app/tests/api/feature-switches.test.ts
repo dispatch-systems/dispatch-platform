@@ -8,13 +8,16 @@ type Role = { id: string; name: string; permissions: string[] };
 const catalog: string[] = featureCatalog.map((feature) => feature.id);
 // What the seeded DSP has: every feature but those that read a provider live, which only a
 // switch starts.
-const all = catalog.filter((id) => id !== 'live_route_data');
+const switches = catalog.filter((id) => id !== 'live_route_data');
 /** `features` without `gone`, and without the parts of a page among them. */
 const without = (features: readonly string[], ...gone: string[]) =>
   features.filter((id) => {
     const entry = featureCatalog.find((feature) => feature.id === id);
     return !gone.includes(id) && !(entry?.kind === 'sub' && gone.includes(entry.page));
   });
+
+// The platform sees the saved switches. Members see a part only with its page on.
+const all = without(catalog, 'live_route_data');
 
 test('a feature switched off for a DSP stops existing there until it is switched back on', async (t) => {
   const f = await fixture();
@@ -37,7 +40,7 @@ test('a feature switched off for a DSP stops existing there until it is switched
       state.feature,
       state.enabled,
     ]),
-    catalog.map((feature) => [feature, all.includes(feature)]),
+    catalog.map((feature) => [feature, switches.includes(feature)]),
   );
   assert.equal((await member.post(url, { feature: 'uniforms', enabled: false })).status, 403);
   assert.equal((await platform.post(url, { feature: 'nothing', enabled: false })).status, 404);

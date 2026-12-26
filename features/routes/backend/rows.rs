@@ -103,6 +103,8 @@ pub(super) struct StopRow {
     pub(super) stop_type: Option<String>,
     pub(super) planned_start_at: Option<i64>,
     pub(super) planned_end_at: Option<i64>,
+    #[serde(skip)]
+    pub(super) expected_start_at: Option<i64>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct TaskRow {
@@ -321,6 +323,7 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             stop_type: text(stop.field("itineraryStopType")),
             planned_start_at: stamp(stop.field("plannedStartTime")),
             planned_end_at: stamp(stop.field("plannedEndTime")),
+            expected_start_at: stamp(stop.field("expectedStartTime")),
         });
     }
     if let Some(completed) = integer(&progress["completed"]) {

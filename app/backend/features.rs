@@ -78,6 +78,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     all.extend(dispatch_games::typescript(cfg));
     #[cfg(feature = "home")]
     all.extend(dispatch_home::typescript(cfg));
+    #[cfg(feature = "live_route_data")]
+    all.extend(dispatch_live_route_data::typescript(cfg));
     #[cfg(feature = "routes")]
     all.extend(dispatch_routes::typescript(cfg));
     #[cfg(feature = "slack")]

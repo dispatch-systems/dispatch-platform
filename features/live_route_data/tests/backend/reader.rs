@@ -485,3 +485,117 @@ async fn a_read_asked_for_a_person_opens_no_browser_and_leaves_its_connection_to
     let saved = reading.saved_session(cortex::PROVIDER).await.unwrap();
     assert!(saved.is_none());
 }
+
+// The two list requests run concurrently, so both responses include both arrays.
+// The stand-in refuses a mismatched route, answers one selection, then challenges the next.
+#[tokio::test]
+async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_challenge() {
+    use dispatch_core::{
+        accounts::{SessionLifetime, SignIn},
+        foundation::{clock, config::Site},
+        server::http::route::Dsp,
+    };
+    let (_root, mut store, dsp, _) = read_live();
+    let owner = testing::platform_owner(&store);
+    store.set_feature(&dsp, map::SWITCH, true, &owner).unwrap();
+    let hour = clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now()).hour();
+    let zone = format!("Etc/GMT{:+}", i32::from(hour) - 11);
+    testing::set_dsp(&store, &dsp, "Fixture Logistics", &zone).unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let capture = routes::fixture(&request).unwrap();
+    let mut list = capture.lists.summaries;
+    list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
+    list["transporters"][0]["lastLocation"] = json!({"latitude":42.0,"longitude":-122.25});
+    list["itinerarySummaries"][0]["plannedCompletedStops"] = json!(3);
+    list["itinerarySummaries"][1]["companyId"] = json!("another");
+    list["itinerarySummaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "companyId":capture.lists.scope.provider, "transporterId":"other",
+            "itineraryId":"another-itinerary", "stopProgress":{"completed":4}
+        }));
+    list["transporters"].as_array_mut().unwrap().push(json!({
+        "transporterId":"other", "lastLocation":{"latitude":42,"longitude":181}
+    }));
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let lists = response(200, None, &list.to_string());
+    let mut wrong: serde_json::Value =
+        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
+    wrong["itineraryDetails"]["companyId"] = json!("another");
+    let (session, server) = stand_in(vec![
+        response(200, None, key),
+        lists.clone(),
+        lists,
+        response(200, None, &wrong.to_string()),
+        response(200, None, &capture.itineraries[0].detail.text().unwrap()),
+        response(428, None, ""),
+    ])
+    .await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let state = State::new(store.config.clone()).unwrap();
+    let raw = state
+        .login(
+            SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
+            SessionLifetime::Standard,
+            Site::Admin,
+        )
+        .await
+        .unwrap()
+        .session;
+    let access = Dsp("live_route_data.view");
+    let auth = store.authenticate(&raw, &Site::Admin).unwrap();
+    let member = store.context(&auth, &dsp, access.0).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let revision = store
+        .readable_revision(&dsp, cortex::PROVIDER)
+        .unwrap()
+        .unwrap();
+    let mut held = Held {
+        native: Some(Handed {
+            native: Native::new(&session).unwrap(),
+            scope: capture.lists.scope,
+            revision,
+        }),
+        ..Held::default()
+    };
+    let roster = || map::routes(&store, &state, &member).unwrap();
+    let read = READER.read(&reading, &mut held).await.unwrap();
+    assert!(roster().drivers.is_empty());
+    READER.kept(&reading, read).await.unwrap();
+    let routes = roster();
+    assert!(!routes.fixture);
+    assert_eq!(routes.drivers.len(), 2);
+    let first = &routes.drivers[0];
+    assert_eq!(first.position.as_ref().unwrap().longitude, -122.25);
+    assert_eq!(first.delta, Some(-1));
+    assert!(routes.drivers[1].position.is_none());
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
+    assert_eq!(open("itinerary-2").await.err().unwrap().status, 404);
+    // Even matching IDs do not admit an explicitly foreign response.
+    assert_eq!(
+        open(&first.id).await.err().unwrap().code,
+        "live_routes_unavailable"
+    );
+    let (one, two) = tokio::join!(open(&first.id), open(&first.id));
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert!(Arc::ptr_eq(&one, &two));
+    assert!(one.stops[0].position.is_none()); // A pickup has a scan but no address pin.
+    assert_eq!(one.stops[1].position.as_ref().unwrap().latitude, 34.01);
+    assert!(one.stops[1].expected_at.is_some());
+    let challenge = open("another-itinerary").await.err().unwrap();
+    assert!(challenge.is(Code::CaptchaRequired));
+    server.await.unwrap();
+    assert!(roster().drivers.is_empty());
+    assert_eq!(open(&first.id).await.err().unwrap().status, 404);
+    assert!(
+        store
+            .readable_revision(&dsp, cortex::PROVIDER)
+            .unwrap()
+            .is_none()
+    );
+}

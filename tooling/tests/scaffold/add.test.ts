@@ -93,16 +93,16 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
     /--part names one of dvic's parts/,
   );
 
-  // An API on Live Route Data: its routes, its permission, its types' export, and the ts Cargo
+  // An API on Vans: its routes, its permission, its types' export, and the ts Cargo
   // feature.
-  const api = await add('api', '--to', 'live_route_data');
-  const live = changed(api, 'features/live_route_data/feature.rs');
-  assert.match(live, /^mod api;$/m);
-  assert.match(live, /routes: api::routes::routes,/);
-  assert.match(live, /perm\("live_route_data\.view", /);
-  assert.match(live, /pub fn typescript\(/);
+  const api = await add('api', '--to', 'vans');
+  const apiManifest = changed(api, 'features/vans/feature.rs');
+  assert.match(apiManifest, /^mod api;$/m);
+  assert.match(apiManifest, /routes: api::routes::routes,/);
+  assert.match(apiManifest, /perm\("vans\.view", /);
+  assert.match(apiManifest, /pub fn typescript\(/);
   assert.match(
-    changed(api, 'features/live_route_data/Cargo.toml'),
+    changed(api, 'features/vans/Cargo.toml'),
     /\[features\]\nts = \["dep:ts-rs", "dispatch-core\/ts"\]/,
   );
 
