@@ -10,7 +10,7 @@ use dispatch_core::{
     manifest::people::{self, Everyone, Person, Source},
 };
 use dispatch_slack::kit;
-use std::{collections::HashMap, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
 /// Who the DSP's conversations are with. Contact lists need only Driver Match's directory.
 pub struct Correspondents {
@@ -81,7 +81,13 @@ impl Correspondents {
 /// to the directory by the email address on their account.
 pub struct People {
     correspondents: Correspondents,
-    emails: HashMap<String, String>,
+    members: RefCell<HashMap<String, Member>>,
+}
+/// Resolve each writer once. The first match's position in this immutable directory
+/// identifies their code and photo even when several people match. None keeps a miss.
+enum Member {
+    Email(String),
+    Resolved(Option<usize>),
 }
 impl std::ops::Deref for People {
     type Target = Correspondents;
@@ -94,11 +100,12 @@ impl People {
     pub fn read(db: &Store, state: &State, dsp: &str) -> Result<Self> {
         Ok(Self {
             correspondents: Correspondents::read(db, state, dsp)?,
-            emails: db
-                .members(dsp)?
-                .into_iter()
-                .map(|member| (member.user_id, member.email))
-                .collect(),
+            members: RefCell::new(
+                db.members(dsp)?
+                    .into_iter()
+                    .map(|member| (member.user_id, Member::Email(member.email)))
+                    .collect(),
+            ),
         })
     }
     /// `person`, as Driver Match knows them.
@@ -108,10 +115,20 @@ impl People {
     /// The person the DSP's member `user` is, by their email address, if any: their code and
     /// their photo's version.
     fn member(&self, user: &str) -> (Option<String>, Option<String>) {
-        let person = self
-            .emails
-            .get(user)
-            .and_then(|email| self.everyone().find(email).into_iter().next());
+        let mut members = self.members.borrow_mut();
+        let Some(member) = members.get_mut(user) else {
+            return (None, None);
+        };
+        let directory = self.everyone().iter().as_slice();
+        let person = match member {
+            Member::Email(email) => {
+                let first = self.everyone().find(email).into_iter().next();
+                *member =
+                    Member::Resolved(first.and_then(|person| directory.element_offset(person)));
+                first
+            }
+            Member::Resolved(at) => at.map(|index| &directory[index]),
+        };
         (
             person.map(|person| person.code.clone()),
             person.and_then(|person| person.photo.clone()),

@@ -36,6 +36,49 @@ fn bodies(page: &ConversationWindow) -> Vec<usize> {
 }
 
 #[tokio::test]
+async fn writers_who_used_the_same_name_keep_their_own_directory_matches() {
+    let (_root, db, state, dsp, _, text) = fixture(3);
+    let first = testing::owner_of(&db, &dsp, "first@example.test", "Ari").unwrap();
+    let second = testing::owner_of(&db, &dsp, "second@example.test", "Jo").unwrap();
+    let mut ari = support::driver("FIRST1", "Ari", "driver-1");
+    ari.emails.push("FIRST@example.test".into());
+    ari.photo = Some("ari-photo".into());
+    let mut jo = support::driver("SECOND", "Jo", "driver-2");
+    jo.emails.push("second@example.test".into());
+    support::know(&state, &dsp, vec![ari, jo], vec![], vec![]);
+    db.dsp(&dsp)
+        .unwrap()
+        .exec(
+            "UPDATE phones_texts SET direction='out',origin='dispatch', \
+                 sent_by=CASE WHEN id='text-000001' THEN ?2 ELSE ?1 END, \
+                 sender_name=CASE WHEN id='text-000002' THEN 'Ari' ELSE 'Dispatch' END",
+            params![first, second],
+        )
+        .unwrap();
+    let page = read(&db, &state, &dsp, None, &text, Request::Latest).unwrap();
+    let writers: Vec<_> = page
+        .messages
+        .iter()
+        .map(|message| {
+            let sender = message.sender.as_ref().unwrap();
+            (
+                sender.name.as_str(),
+                sender.code.as_deref(),
+                sender.photo.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        writers,
+        [
+            ("Dispatch", Some("FIRST1"), Some("ari-photo")),
+            ("Dispatch", Some("SECOND"), None),
+            ("Ari", Some("FIRST1"), Some("ari-photo")),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn both_transports_traverse_ties_in_both_directions_without_a_missing_or_duplicate_pivot() {
     let (_root, db, state, dsp, slack, text) = fixture(701);
     for reference in [&slack, &text] {
