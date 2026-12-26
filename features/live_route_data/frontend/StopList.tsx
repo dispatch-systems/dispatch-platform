@@ -7,11 +7,11 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight, Package } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
-import { states, stopState, visibleStops, type Clock, type StopState } from './model.js';
+import { stopState, stopTabs, visibleStops, type Clock, type StopTab } from './model.js';
 
 const packageLabels: Record<string, string> = {
   picked_up: 'Picked up',
@@ -28,9 +28,6 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
   return (
     <div className="lr-parcel">
       <button aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="lr-box">
-          <Package size={17} />
-        </span>
         <span className="lr-grow">
           <b>{p.tracking ?? p.task ?? 'Package'}</b>
           {(p.startAt != null || p.endAt != null) && (
@@ -39,8 +36,10 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
             </small>
           )}
         </span>
-        <span data-state={p.status}>{packageLabels[p.status] ?? p.status}</span>
-        <ChevronDown size={14} />
+        <span className="lr-parcel-status" data-state={p.status}>
+          {packageLabels[p.status] ?? p.status}
+        </span>
+        <ChevronDown size={13} />
       </button>
       <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
         <div>
@@ -79,9 +78,9 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
 type Props = {
   stops: LiveStop[];
   selected?: LiveStop;
-  tab: StopState;
+  tab: StopTab;
   search: string;
-  filter: (tab: StopState, query: string) => void;
+  filter: (tab: StopTab, query: string) => void;
   select: (s?: LiveStop) => void;
   hover: HoverStore;
   time: Clock;
@@ -156,35 +155,36 @@ const StopRow = memo(function StopRow({
       </button>
       <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
-          <div className="lr-times">
-            <span>
-              Expected <b>{time(s.expectedAt)}</b>
-            </span>
-            <span>
-              Planned <b>{time(s.plannedAt)}</b>
-            </span>
-          </div>
-          <div className="lr-parcels">
-            <div className="lr-line">
-              <b>{count(s)}</b>
-              <button
-                disabled={!previous}
-                aria-label="Previous stop"
-                onClick={() => select(previous)}
-              >
-                <ChevronLeft size={15} />
-              </button>
-              <button
-                disabled={!following}
-                aria-label="Next stop"
-                onClick={() => select(following)}
-              >
-                <ChevronRight size={15} />
-              </button>
+          <div className="lr-stop-panel">
+            <div className="lr-times">
+              <span>
+                Expected <b>{time(s.expectedAt)}</b>
+              </span>
+              <span>
+                Planned <b>{time(s.plannedAt)}</b>
+              </span>
+              <span className="lr-stop-nav">
+                <button
+                  disabled={!previous}
+                  aria-label="Previous stop"
+                  onClick={() => select(previous)}
+                >
+                  <ChevronLeft size={14} />
+                </button>
+                <button
+                  disabled={!following}
+                  aria-label="Next stop"
+                  onClick={() => select(following)}
+                >
+                  <ChevronRight size={14} />
+                </button>
+              </span>
             </div>
-            {s.packages.map((p) => (
-              <Parcel key={p.id} parcel={p} time={time} />
-            ))}
+            <div className="lr-parcels">
+              {s.packages.map((p) => (
+                <Parcel key={p.id} parcel={p} time={time} />
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -204,33 +204,34 @@ export const StopList = memo(function StopList({
   const rows = useMemo(() => visibleStops(stops, tab, query), [stops, tab, query]);
   const next = useMemo(() => stops.find((s) => stopState(s) === 'left'), [stops]);
   const counts = useMemo(() => {
-    const totals: Record<StopState, number> = { left: 0, completed: 0, issue: 0 };
+    const totals: Record<StopTab, number> = { all: stops.length, left: 0, completed: 0, issue: 0 };
     for (const s of stops) totals[stopState(s)]++;
     return totals;
   }, [stops]);
   return (
     <>
       <div className="lr-tabs" role="group" aria-label="Stop status">
-        {(Object.keys(states) as StopState[]).map((key) => (
+        {(Object.keys(stopTabs) as StopTab[]).map((key) => (
           <button
             key={key}
             data-state={key}
             aria-pressed={!query && key === tab}
             onClick={() => filter(key, '')}
           >
-            <i className="lr-swatch" />
-            {states[key]}
-            <b>{counts[key]}</b>
+            {stopTabs[key]}
+            <b data-nonzero={counts[key] > 0}>{counts[key]}</b>
           </button>
         ))}
       </div>
-      <SearchInput
-        type="search"
-        label="Search stops"
-        placeholder="Stop, address or tracking ID"
-        value={search}
-        onChange={(text) => filter(tab, text)}
-      />
+      <div className="lr-search">
+        <SearchInput
+          type="search"
+          label="Search stops"
+          placeholder="Stop, address or tracking ID"
+          value={search}
+          onChange={(text) => filter(tab, text)}
+        />
+      </div>
       <div className="lr-scroll lr-stops" key={tab + query}>
         {rows.map((s, i) => (
           <StopRow

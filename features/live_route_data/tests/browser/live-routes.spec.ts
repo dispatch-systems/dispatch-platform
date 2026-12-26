@@ -246,6 +246,13 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),
   ).toBeVisible();
   await expect(list.getByRole('button', { name: /TBA.*Delivered/ })).toBeVisible();
+  const allTab = list.getByRole('button', { name: /^All / });
+  await allTab.click();
+  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+  await list.getByRole('button', { name: /^1 / }).click();
+  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+  await list.getByRole('button', { name: 'Next stop' }).click();
+  await expect(tip(/^2 ·/)).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });

@@ -8,8 +8,10 @@ export const paces = {
   unknown: 'No pace',
 };
 export type Pace = keyof typeof paces;
-export const states = { left: 'Left', completed: 'Completed', issue: 'Issues' };
+export const states = { left: 'Left', completed: 'Done', issue: 'Issues' };
 export type StopState = keyof typeof states;
+export const stopTabs = { all: 'All', ...states };
+export type StopTab = keyof typeof stopTabs;
 
 /** A count from the current plan takes precedence over a broad risk flag. */
 export function pace(d: LiveDriver): Pace {
@@ -61,10 +63,11 @@ export function matchesStop(s: LiveStop, query: string) {
     s.packages.some((p) => p.tracking?.toLowerCase().includes(query))
   );
 }
-export function visibleStops(stops: LiveStop[], state: StopState, query: string) {
+export function visibleStops(stops: LiveStop[], tab: StopTab, query: string) {
   if (query) return stops.filter((s) => matchesStop(s, query));
-  const rows = stops.filter((s) => stopState(s) === state);
-  return state === 'left' ? rows : rows.reverse();
+  if (tab === 'all') return [...stops].sort((a, b) => a.number - b.number);
+  const rows = stops.filter((s) => stopState(s) === tab);
+  return tab === 'left' ? rows : rows.reverse();
 }
 export function clockIn(timezone: string) {
   const fmt = new Intl.DateTimeFormat('en-US', {

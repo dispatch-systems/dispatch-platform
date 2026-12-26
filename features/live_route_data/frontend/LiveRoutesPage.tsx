@@ -8,7 +8,7 @@ import { Fleet, Legend, Summary } from './Fleet.js';
 import { HoverStore } from './hover.js';
 import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
-import { clockIn, matchesDriver, pace, stopState, type Pace, type StopState } from './model.js';
+import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
 
 function Board({ data }: { data: LiveRoutes }) {
   const [sample] = useState(() => (data.fixture ? demo(Date.now()) : null));
@@ -17,7 +17,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const [group, setGroup] = useState<Pace>();
   const [selection, setDriver] = useState<{ id?: string; opening: number }>({ opening: 0 });
   const [stopId, setStop] = useState<string>();
-  const [tab, setTab] = useState<StopState>();
+  const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
   const [hover] = useState(() => new HoverStore());
   const driver = drivers.find((d) => d.id === selection.id);
@@ -40,10 +40,10 @@ function Board({ data }: { data: LiveRoutes }) {
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
+  const state: StopTab = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
 
   const filter = useCallback(
-    (value: StopState | undefined, text: string) => {
+    (value: StopTab | undefined, text: string) => {
       setTab(value);
       setSearch(text);
       setStop(undefined);
@@ -68,7 +68,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const fromMap = useCallback(
     (s: LiveStop) => {
       setSearch('');
-      setTab(stopState(s));
+      setTab((current) => (current === 'all' ? 'all' : stopState(s)));
       chooseStop(s);
     },
     [chooseStop],
@@ -77,6 +77,7 @@ function Board({ data }: { data: LiveRoutes }) {
     () => <Legend drivers={matching} selected={group} toggle={setGroup} />,
     [matching, group],
   );
+  const activeTab = stop && !search && state !== 'all' ? stopState(stop) : state;
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
@@ -99,7 +100,7 @@ function Board({ data }: { data: LiveRoutes }) {
                 stops={stops}
                 selected={stop}
                 search={search}
-                tab={stop && !search ? stopState(stop) : state}
+                tab={activeTab}
                 filter={filter}
                 select={chooseStop}
                 hover={hover}

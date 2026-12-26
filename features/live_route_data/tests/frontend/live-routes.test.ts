@@ -74,9 +74,10 @@ test('a partially delivered stop stays in Issues and either tracking number find
     number: 1,
     packages: [{ ...parcel, id: '5', task: 'PICK_UP', status: 'picked_up' }],
   };
-  const stops = [pickup, partial, delivered, left];
+  const stops = [left, pickup, delivered, partial];
   assert.equal(stopState(pickup), 'completed');
   assert.equal(stopState(partial), 'issue');
+  assert.deepEqual(visibleStops(stops, 'all', ''), [pickup, partial, delivered, left]);
   assert.deepEqual(visibleStops(stops, 'completed', ''), [delivered, pickup]);
   assert.deepEqual(visibleStops(stops, 'left', ''), [left]);
   assert.deepEqual(visibleStops(stops, 'left', 'tba012'), [pickup, partial]);

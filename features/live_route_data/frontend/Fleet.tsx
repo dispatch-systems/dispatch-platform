@@ -29,7 +29,10 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
       <div className="lr-line">
         <Face driver={d} />
         <div className="lr-grow">
-          <h2>{d.name}</h2>
+          <div className="lr-line lr-summary-title">
+            <h2>{d.name}</h2>
+            <span className="lr-badge">{paceLabel(d)}</span>
+          </div>
           <div className="lr-meta">
             {d.route && <strong>{d.route}</strong>}
             {d.van && (
@@ -46,7 +49,6 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
             )}
           </div>
         </div>
-        <span className="lr-badge">{paceLabel(d)}</span>
       </div>
       <div className="lr-totals">
         <span>
@@ -62,12 +64,12 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
       <div className="lr-meta lr-packages">
         <span>
           <Package />
-          <b>{d.packages}</b> packages
+          <b>{d.packages}</b> pkgs
         </span>
         <span>
           <b>{Math.max(0, d.packages - d.delivered - d.issues)}</b> left
         </span>
-        {!!d.issues && <span className="lr-issue">{d.issues} not delivered</span>}
+        {!!d.issues && <span className="lr-issue">{d.issues} issues</span>}
       </div>
     </div>
   );
@@ -110,12 +112,11 @@ const DriverRow = memo(function DriverRow({
       <span className="lr-grow">
         <span className="lr-line">
           <b>{d.name}</b>
-          {!valid(d.position) && <MapPinOff size={15} aria-label="Position unavailable" />}
-          <span className="lr-finish">{d.finishAt != null && <>Finish {time(d.finishAt)}</>}</span>
+          {!valid(d.position) && <MapPinOff size={14} aria-label="Position unavailable" />}
+          <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
         </span>
         <span className="lr-meta">
           {d.route && <strong>{d.route}</strong>}
-          <Progress driver={d} />
           <span>
             {d.completed}/{d.total}
           </span>
@@ -148,13 +149,15 @@ export const Fleet = memo(function Fleet({
   );
   return (
     <>
-      <SearchInput
-        type="search"
-        label="Search drivers"
-        placeholder="Search drivers"
-        value={search}
-        onChange={onSearch}
-      />
+      <div className="lr-search">
+        <SearchInput
+          type="search"
+          label="Search drivers"
+          placeholder="Search drivers"
+          value={search}
+          onChange={onSearch}
+        />
+      </div>
       <div className="lr-scroll" key={search}>
         {grouped.map(({ group, rows }) => {
           if (!rows.length) return null;
