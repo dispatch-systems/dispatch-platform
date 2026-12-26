@@ -18,6 +18,12 @@ type Marker = {
   priority: number;
   tip: boolean;
 };
+type FleetCamera = {
+  key: 'overview' | 'fleet';
+  center: number[];
+  resolution: number;
+  size: number[];
+};
 type Props = {
   fixture: boolean;
   loading: boolean;
@@ -126,15 +132,7 @@ export function RouteMap(props: Props) {
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const last = useRef<string>(undefined);
-  const fleetCamera = useRef<
-    | {
-        key: 'overview' | 'fleet';
-        center: number[];
-        zoom: number;
-        size: number[];
-      }
-    | undefined
-  >(undefined);
+  const fleetCamera = useRef<FleetCamera>(undefined);
   const dots = markers(props);
   const fitted = centerPoints(props);
   useLayoutEffect(() => {
@@ -254,7 +252,7 @@ export function RouteMap(props: Props) {
         view.cancelAnimations();
         view.animate({
           center: saved.center,
-          zoom: saved.zoom,
+          resolution: saved.resolution,
           duration: duration(490),
           easing: easeOut,
         });
@@ -266,12 +264,14 @@ export function RouteMap(props: Props) {
       return;
     }
     if (driver && (last.current === 'overview' || last.current === 'fleet')) {
-      fleetCamera.current = {
-        key: last.current,
-        center: view.getCenter()!,
-        zoom: view.getZoom()!,
-        size,
-      };
+      // Opening a route cancels any fleet fit in progress. Save its destination
+      // before that happens. Manual navigation cancels the fit and clears it.
+      const { center, resolution, nextCenter, nextResolution } = view.getState();
+      const camera =
+        nextCenter && nextResolution
+          ? { center: nextCenter, resolution: nextResolution }
+          : { center, resolution };
+      fleetCamera.current = { key: last.current, size, ...camera };
     }
     const selected = stop?.position;
     const single = !!selected && valid(selected);
