@@ -250,6 +250,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     'aria-pressed',
     'true',
   );
+  await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
   await expect(map.getByText('Planned', { exact: true })).toBeVisible();
   await expect(map.getByText(/^Actual · /).first()).toBeVisible();
   await list.getByRole('button', { name: /TBA.*Issue/ }).click();

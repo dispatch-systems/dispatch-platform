@@ -78,7 +78,13 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         tracking: 'TBA' + id,
         order: '113-' + id.slice(0, 7) + '-00' + id.slice(7),
         status: failed ? 'issue' : rank < 0 ? 'delivered' : 'left',
-        reason: failed ? (number === 69 ? 'Business closed' : 'Customer unavailable') : null,
+        reason: failed
+          ? number === 69
+            ? 'Business closed'
+            : number === 46
+              ? 'Access problem'
+              : 'Customer unavailable'
+          : null,
         startAt: when - 120 * minute,
         endAt: when + 120 * minute,
         executedAt: rank < 0 ? when : null,

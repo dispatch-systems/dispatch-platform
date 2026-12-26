@@ -5,10 +5,13 @@ import {
   deliveryScans,
   distanceFeet,
   formatDistance,
+  formatReason,
+  issueCode,
   nextStop,
   pace,
   paceLabel,
   sortDrivers,
+  stopIssueTags,
   stopState,
   valid,
   visibleStops,
@@ -178,4 +181,59 @@ test('sortDrivers orders by pace, natural route code, name, finish time, stops l
   assert.deepEqual(ids(sortDrivers([a, b, c], 'finish', 'asc')), ['a', 'b', 'c']);
   assert.deepEqual(ids(sortDrivers([a, b, c], 'left', 'desc')), ['b', 'a', 'c']);
   assert.deepEqual(ids(sortDrivers([a, b, c], 'issues', 'desc')), ['b', 'c', 'a']);
+});
+
+test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and deduplicate per stop', () => {
+  assert.equal(issueCode('ACCESS_PROBLEM'), 'UTA');
+  assert.equal(issueCode('ADDRESS_NOT_FOUND'), 'UTL');
+  assert.equal(issueCode('INCORRECT_ADDRESS'), 'UTL');
+  assert.equal(issueCode('NO_SECURE_LOCATION'), 'NSL');
+  assert.equal(issueCode('BAD_WEATHER'), 'BW');
+  assert.equal(issueCode('UNSAFE_DUE_TO_DOG'), 'DOG');
+  assert.equal(issueCode('DAMAGED'), 'DAM');
+  assert.equal(issueCode('MISSING'), 'Missing');
+  assert.equal(issueCode('LOST'), 'Missing');
+  assert.equal(issueCode('OUT_OF_DELIVERY_TIME'), 'OODT');
+  assert.equal(issueCode('OUT_OF_DRIVE_TIME'), 'OODT');
+  assert.equal(issueCode('PAST_DELIVERY_WINDOW'), 'OODT');
+  assert.equal(issueCode('BUSINESS_CLOSED'), 'BC');
+  assert.equal(issueCode('CUSTOMER_UNAVAILABLE'), 'CU');
+  assert.equal(issueCode('CUSTOMER_REFUSED'), 'CR');
+  assert.equal(issueCode('LOCKER_FULL'), 'LF');
+  assert.equal(issueCode('LOCKER_ISSUE'), 'LI');
+  assert.equal(issueCode('OTP_UNAVAILABLE'), 'OTP');
+  assert.equal(issueCode('ORDER_CANCELLED'), 'CAN');
+  assert.equal(issueCode('PICKUP_FAILED'), 'Pickup Failed');
+  assert.equal(formatReason('BUSINESS_CLOSED'), 'Business closed');
+  assert.equal(formatReason('OTP_UNAVAILABLE'), 'OTP unavailable');
+  const parcel: LiveParcel = {
+    id: '1',
+    tracking: 'TBA1',
+    status: 'issue',
+    order: null,
+    reason: 'ACCESS_PROBLEM',
+    startAt: null,
+    endAt: null,
+    executedAt: null,
+    position: null,
+    task: 'Delivery',
+  };
+  const stop: LiveStop = {
+    id: 's1',
+    number: 46,
+    address: '722 N Crestmont Dr',
+    position: null,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [
+      parcel,
+      { ...parcel, id: '2', reason: 'ACCESS_PROBLEM' },
+      { ...parcel, id: '3', reason: 'DAMAGED' },
+      { ...parcel, id: '4', status: 'delivered', reason: 'DELIVERED_TO_DOORSTEP' },
+    ],
+  };
+  assert.deepEqual(stopIssueTags(stop), [
+    { code: 'UTA', full: 'Access problem' },
+    { code: 'DAM', full: 'Damaged' },
+  ]);
 });

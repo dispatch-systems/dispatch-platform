@@ -61,6 +61,78 @@ export function stopState(s: LiveStop): StopState {
   if (s.packages.some((p) => p.status === 'issue')) return 'issue';
   return s.packages.some((p) => p.status === 'left') ? 'left' : 'completed';
 }
+const ISSUE_ACRONYMS: Record<string, string> = {
+  ACCESS_PROBLEM: 'UTA',
+  UNABLE_TO_ACCESS: 'UTA',
+  NO_ACCESS: 'UTA',
+  ADDRESS_NOT_FOUND: 'UTL',
+  UNABLE_TO_LOCATE: 'UTL',
+  INCORRECT_ADDRESS: 'UTL',
+  BAD_ADDRESS: 'UTL',
+  NO_SECURE_LOCATION: 'NSL',
+  BAD_WEATHER: 'BW',
+  UNSAFE_DUE_TO_DOG: 'DOG',
+  DOG_ON_PROPERTY: 'DOG',
+  DOG: 'DOG',
+  DAMAGED: 'DAM',
+  PACKAGE_DAMAGED: 'DAM',
+  MISSING: 'Missing',
+  PACKAGE_MISSING: 'Missing',
+  LOST: 'Missing',
+  OUT_OF_DELIVERY_TIME: 'OODT',
+  OUT_OF_DRIVE_TIME: 'OODT',
+  PAST_DELIVERY_WINDOW: 'OODT',
+  MISSED_DELIVERY_WINDOW: 'OODT',
+  DELIVERY_TOO_LATE: 'OODT',
+  TOO_LATE: 'OODT',
+  BUSINESS_CLOSED: 'BC',
+  CUSTOMER_UNAVAILABLE: 'CU',
+  CUSTOMER_REFUSED: 'CR',
+  REJECTED_BY_CUSTOMER: 'CR',
+  REJECTED: 'CR',
+  LOCKER_FULL: 'LF',
+  LOCKER_ISSUE: 'LI',
+  OTP_UNAVAILABLE: 'OTP',
+  OTP: 'OTP',
+  CANCELLED: 'CAN',
+  CANCELED: 'CAN',
+  ORDER_CANCELLED: 'CAN',
+  ORDER_CANCELED: 'CAN',
+  CANCELLED_BY_CUSTOMER: 'CAN',
+  NO_LONGER_NEEDED: 'CAN',
+  PICKUP_FAILED: 'Pickup Failed',
+};
+export function formatReason(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (!trimmed.includes('_') && trimmed !== trimmed.toUpperCase()) return trimmed;
+  const words = trimmed
+    .toLowerCase()
+    .replace(/_+/g, ' ')
+    .replace(/\botp\b/g, 'OTP');
+  return words[0]!.toUpperCase() + words.slice(1);
+}
+export function issueCode(raw: string): string {
+  const key = raw
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_|_$/g, '');
+  return ISSUE_ACRONYMS[key] ?? formatReason(raw);
+}
+export type IssueTag = { code: string; full: string };
+export function stopIssueTags(stop: LiveStop): IssueTag[] {
+  const seen = new Set<string>();
+  const tags: IssueTag[] = [];
+  for (const parcel of stop.packages) {
+    if (parcel.status !== 'issue' || !parcel.reason) continue;
+    const code = issueCode(parcel.reason);
+    if (!code || seen.has(code)) continue;
+    seen.add(code);
+    tags.push({ code, full: formatReason(parcel.reason) });
+  }
+  return tags;
+}
 export function nextStop(stops: LiveStop[]): LiveStop | undefined {
   let best: LiveStop | undefined;
   for (const s of stops) {

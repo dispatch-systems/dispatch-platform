@@ -11,7 +11,16 @@ import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
-import { nextStop, stopState, stopTabs, visibleStops, type Clock, type StopTab } from './model.js';
+import {
+  formatReason,
+  nextStop,
+  stopIssueTags,
+  stopState,
+  stopTabs,
+  visibleStops,
+  type Clock,
+  type StopTab,
+} from './model.js';
 
 const packageLabels: Record<string, string> = {
   picked_up: 'Picked up',
@@ -65,7 +74,7 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
             {p.reason && (
               <>
                 <dt>Reason</dt>
-                <dd>{p.reason}</dd>
+                <dd>{formatReason(p.reason)}</dd>
               </>
             )}
           </dl>
@@ -109,6 +118,7 @@ const StopRow = memo(function StopRow({
     () => hover.get() === s.id,
   );
   const state = stopState(s);
+  const issueTags = useMemo(() => (state === 'issue' ? stopIssueTags(s) : []), [s, state]);
   const at =
     state === 'left'
       ? (s.expectedAt ?? s.plannedAt)
@@ -149,13 +159,25 @@ const StopRow = memo(function StopRow({
         </span>
         <span className="lr-grow">
           <b>{s.address || 'Stop ' + s.number}</b>
-          <small>
-            {next && (
+          <small className="lr-stop-sub">
+            {issueTags.length > 0 && (
               <>
-                <strong>Next</strong> ·{' '}
+                {issueTags.map((tag) => (
+                  <span key={tag.code} className="lr-issue-tag" title={tag.full}>
+                    {tag.code}
+                  </span>
+                ))}
+                <span>·</span>
               </>
             )}
-            {count(s)}
+            <span>
+              {next && (
+                <>
+                  <strong>Next</strong> ·{' '}
+                </>
+              )}
+              {count(s)}
+            </span>
           </small>
         </span>
         {at != null && <span>{time(at)}</span>}
