@@ -56,7 +56,7 @@ pub fn contacts(
     typed: Option<&str>,
 ) -> Result<TextContacts> {
     let people = People::read(db, state, dsp)?;
-    let numbers = Numbers::read(db, dsp, line)?;
+    let numbers = Numbers::for_contacts(db, dsp, line)?;
     let conversations: HashMap<String, (String, Option<i64>, Option<i64>)> = db
         .communications_numbers(dsp, line)?
         .into_iter()
