@@ -42,6 +42,9 @@ impl ChangeStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let latest = revision(&db, line)?;
+            if after == latest {
+                return Ok((Some(Vec::new()), latest));
+            }
             let first = db.count(
                 "SELECT coalesce(min(revision),0) FROM communications_changes WHERE line IS ?",
                 [line],
@@ -87,3 +90,7 @@ fn revision(db: &Db, line: Option<&str>) -> Result<i64> {
         [line],
     )
 }
+
+#[cfg(test)]
+#[path = "../tests/backend/changes.rs"]
+mod tests;
