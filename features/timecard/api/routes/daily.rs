@@ -1,6 +1,9 @@
 //! Daily timecard pages and punches, sharing one cached day.
 use super::{DAILY, collecting, day_key, fresh_or_kept, page_bounds, tab};
-use crate::backend::TimecardStore;
+use crate::{
+    api::types::{DailyTimecardPage, DailyTimecards},
+    backend::TimecardStore,
+};
 use dispatch_core::{
     Error, Result,
     db::Store,
@@ -45,9 +48,12 @@ pub(super) fn timecard_page(db: &Store, c: &Member, input: &Input) -> Result<Rep
     let desc = descending(q)?;
     let (offset, limit) = page_bounds(q)?;
     let day = cached_daily(db, c, date, sort, desc)?;
-    Reply::of(&crate::api::types::DailyTimecardPage {
+    if offset == 0 && limit.is_none_or(|limit| limit >= day.rows.len()) {
+        return Reply::of(&complete_page(&day));
+    }
+    Reply::of(&DailyTimecardPage {
         total: day.rows.len(),
-        timecards: crate::api::types::DailyTimecards {
+        timecards: DailyTimecards {
             rows: day
                 .rows
                 .iter()
@@ -59,6 +65,20 @@ pub(super) fn timecard_page(db: &Store, c: &Member, input: &Input) -> Result<Rep
             collected_at: day.collected_at.clone(),
         },
     })
+}
+
+/// The same wire format as DailyTimecardPage, borrowing every card and its punches.
+fn complete_page(timecards: &DailyTimecards) -> impl serde::Serialize {
+    #[derive(serde::Serialize)]
+    struct CompletePage<'a> {
+        #[serde(flatten)]
+        timecards: &'a DailyTimecards,
+        total: usize,
+    }
+    CompletePage {
+        timecards,
+        total: timecards.rows.len(),
+    }
 }
 
 pub(super) fn daily_punches(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
@@ -80,7 +100,7 @@ fn cached_daily(
     date: &str,
     sort: &str,
     desc: bool,
-) -> Result<std::sync::Arc<crate::api::types::DailyTimecards>> {
+) -> Result<std::sync::Arc<DailyTimecards>> {
     let load = || db.daily_timecards(c.dsp_id(), date, sort, desc);
     fresh_or_kept(
         c,
@@ -90,3 +110,7 @@ fn cached_daily(
         load,
     )
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/daily.rs"]
+mod tests;
