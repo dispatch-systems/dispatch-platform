@@ -210,6 +210,9 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
         seed(&db, &id, &date, index);
     }
     seed(&db, &id, &period.shift(-1).unwrap().from, 6);
+    // The latest period can sync using earlier stations before its first collection.
+    let status = db.employee_sync_status(&id, &latest, None).unwrap();
+    assert!(status.scope_available);
     // A key may begin with the last character there is, and is still found by what it
     // begins with.
     let key = "\u{10ffff}period:ñ";

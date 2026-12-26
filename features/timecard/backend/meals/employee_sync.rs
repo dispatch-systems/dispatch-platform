@@ -92,7 +92,12 @@ fn period_scopes(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Re
 }
 
 fn scope_available(store: &Store, id: &str, period: &EmployeeTimecardPeriod) -> Result<bool> {
-    if !period_scopes(store, id, period)?.is_empty() {
+    // period_scopes uses all active publications. The period only sets their priority.
+    if store
+        .collector(id, cortex::PROVIDER)?
+        .one("SELECT 1 FROM meal_publications WHERE active=1 LIMIT 1", [])?
+        .is_some()
+    {
         return Ok(true);
     }
     let discovery = meal_sync_discovery(store, id, &period.from)?;
