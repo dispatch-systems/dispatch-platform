@@ -232,4 +232,11 @@ fn meal_ranges_keep_full_name_context_and_newest_observation_per_day() {
     );
     assert_eq!(range["2026-09-06"].timezone, "America/Chicago");
     assert!(range["2026-09-06"].cortex_publications.is_empty());
+
+    // A Paycom-only day still shows punches and takes its timezone from outside the range.
+    let earlier = db
+        .meal_comparison(&id, "2026-09-03", "UTC", &people)
+        .unwrap();
+    assert_eq!(earlier.timezone, "America/Chicago");
+    assert!(earlier.rows.iter().any(|r| r.source.id == "paycom:E002"));
 }
