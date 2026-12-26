@@ -28,6 +28,7 @@ use tokio::{sync::Mutex as AsyncMutex, time::timeout_at};
 
 pub(crate) const SWITCH: &str = "live_route_data.map";
 const DEADLINE: Duration = Duration::from_secs(12);
+const NOT_FOUND: Code = Code::new("not_found");
 
 #[derive(Default)]
 pub(super) struct Day {
@@ -107,7 +108,7 @@ fn demo(config: &Config) -> bool {
 }
 
 fn missing() -> Error {
-    Error::new("not_found", 404)
+    Error::new(NOT_FOUND, 404)
 }
 
 fn unavailable() -> Error {
@@ -156,7 +157,7 @@ fn current(
 
 pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<LiveRoutes> {
     let dsp = &member.dsp.id;
-    ensure(member.has(SWITCH), "not_found", 404)?;
+    ensure(member.has(SWITCH), NOT_FOUND.as_str(), 404)?;
     let schedule = READER.schedule(db, dsp)?;
     let roster = match schedule {
         Some(schedule) => current(db, state, dsp, schedule)?,
@@ -180,11 +181,11 @@ pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<Live
 
 /// Each caller proves membership independently, including waiters sharing an answer.
 fn selected(db: &Store, state: &State, member: &Context, id: &str) -> Result<Arc<Roster>> {
-    ensure(member.has(SWITCH), "not_found", 404)?;
+    ensure(member.has(SWITCH), NOT_FOUND.as_str(), 404)?;
     let dsp = &member.dsp.id;
     let schedule = READER.schedule(db, dsp)?.ok_or_else(missing)?;
     let roster = current(db, state, dsp, schedule)?.ok_or_else(missing)?;
-    ensure(roster.driver(id).is_some(), "not_found", 404)?;
+    ensure(roster.driver(id).is_some(), NOT_FOUND.as_str(), 404)?;
     Ok(roster)
 }
 
@@ -253,7 +254,7 @@ pub(crate) async fn detail(
             .await
             .map_err(|_| unavailable())?;
         match attempt.replacement.get() {
-            Some(next) if matches!(&answer, Err(error) if error.code == "not_found") => {
+            Some(next) if matches!(&answer, Err(error) if error.is(NOT_FOUND)) => {
                 roster = next.clone();
             }
             _ => break answer,
