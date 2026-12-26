@@ -12,11 +12,14 @@ pub const PEOPLE: People = People::new(
     },
     dispatch_cortex::SOURCE,
     |store, dsp| {
+        // CROSS JOIN skips superseded publications before SQLite parses names from JSON.
+        // unlikely() favors an index lookup even with statistics from just one publication.
         people::named(
             &*store.daily_performance_db(dsp)?,
             "SELECT x.transporter_id id,json_extract(x.row,'$.da_name') name,min(x.date) first,\
-             max(x.date) last FROM daily_rows x JOIN daily_publications p \
-             ON p.id=x.publication_id WHERE p.active=1 AND COALESCE(x.transporter_id,'')<>'' \
+             max(x.date) last FROM daily_publications p CROSS JOIN daily_rows x \
+             ON unlikely(p.id=x.publication_id) WHERE p.active=1 \
+             AND COALESCE(x.transporter_id,'')<>'' \
              AND COALESCE(json_extract(x.row,'$.da_name'),'')<>'' GROUP BY 1,2 \
              ORDER BY last DESC",
         )
