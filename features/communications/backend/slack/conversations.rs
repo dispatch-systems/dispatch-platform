@@ -203,9 +203,17 @@ pub fn answered(
             Answered::Group(id) => found.push(id),
         }
     }
-    let mut kept = db.communications_conversations(dsp, &conversations)?;
+    let mut kept = if conversations.is_empty() {
+        Vec::new()
+    } else {
+        db.communications_conversations(dsp, &conversations)?
+    };
     kept.sort_by(|a, b| b.last_at.cmp(&a.last_at).then_with(|| b.id.cmp(&a.id)));
-    let mut listed = db.communications_groups(dsp, &found)?;
+    let mut listed = if found.is_empty() {
+        Vec::new()
+    } else {
+        db.communications_groups(dsp, &found)?
+    };
     listed.sort_by(|a, b| b.last_at.cmp(&a.last_at).then_with(|| b.id.cmp(&a.id)));
     Ok((
         self::conversations(db, people, dsp, kept)?,
