@@ -115,8 +115,15 @@ impl Store {
         }))
     }
     /// Whether a rule of the collection's, on, was due half an hour before `now` and its run
-    /// still hasn't started: it isn't queued, or waits in the queue.
-    pub(crate) fn schedule_late(&self, id: &str, scheduled: Scheduled, now: i64) -> Result<bool> {
+    /// still hasn't started: it isn't queued, or waits in the queue. `active` says whether
+    /// this job kind was queued or under way in the same read.
+    pub(crate) fn schedule_late(
+        &self,
+        id: &str,
+        scheduled: Scheduled,
+        active: bool,
+        now: i64,
+    ) -> Result<bool> {
         let kind = scheduled.collection.job_kind;
         let before = at(now - LATE_MS);
         for row in self
@@ -124,10 +131,14 @@ impl Store {
             .iter()
             .filter(|row| row.enabled)
         {
+            if row.next_run.as_ref().is_some_and(|due| *due < before) {
+                return Ok(true);
+            }
+            if !active {
+                continue;
+            }
             let (first, last) = (run_key(&row.id, &at(0)), run_key(&row.id, &before));
-            if row.next_run.as_ref().is_some_and(|due| *due < before)
-                || self.jobs.one(WAITING, [id, kind, &first, &last])?.is_some()
-            {
+            if self.jobs.one(WAITING, [id, kind, &first, &last])?.is_some() {
                 return Ok(true);
             }
         }

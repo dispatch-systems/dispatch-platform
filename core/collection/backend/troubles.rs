@@ -108,16 +108,17 @@ pub(crate) fn troubles(
             if !catalog::automation(kind).is_some_and(&on) {
                 continue;
             }
+            let active = underway.iter().any(|(running,)| running == kind);
             let trouble = format!("{COLLECTION}{name}");
             if (works || (!broken && listed.contains(&trouble)))
-                && underway.iter().all(|(running,)| running != kind)
+                && !active
                 && db
                     .last_run(id, kind)?
                     .is_some_and(|run| run.status == JobStatus::Failed)
             {
                 add(trouble, format!("{label} failed"));
             }
-            if db.schedule_late(id, scheduled, now)? {
+            if db.schedule_late(id, scheduled, active, now)? {
                 let whose = if label.ends_with('s') { "'" } else { "'s" };
                 add(
                     format!("schedule:{name}"),
