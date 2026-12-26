@@ -1,8 +1,11 @@
 //! The line beginning each workday in a driver's work conversation: the route and van of each day
 //! its texts were written, however far apart, and however many days the driver drove between.
+use crate::api::types::Workday;
 use crate::backend::{
+    model::Reference,
     support::{self, at, driver, filed, phoned, route, saved, started, texted, today, van},
     texts::reading,
+    windows::{self, Request},
 };
 use dispatch_core::Changes;
 use jiff::{ToSpan, civil::Date};
@@ -61,15 +64,15 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
         .await
         .unwrap();
     let anchor = opened.messages.first().unwrap().ts.clone();
-    let workdays: Vec<_> = opened
-        .workdays
-        .into_iter()
-        .map(|each| (each.day, each.route, each.van))
-        .collect();
+    let workdays = |days: Vec<Workday>| {
+        days.into_iter()
+            .map(|each| (each.day, each.route, each.van))
+            .collect::<Vec<_>>()
+    };
     let shown =
         |each: Date, n: &str| (each.to_string(), Some(format!("CX{n}")), Some(n.to_owned()));
     assert_eq!(
-        workdays,
+        workdays(opened.workdays),
         [
             shown(ago(400), "0"),
             shown(ago(150), "250"),
@@ -82,7 +85,7 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
     let tail = at(&zone, day, 10, 0);
     let (shared, at_dsp, conversation, template) =
         (state.clone(), dsp.clone(), id.clone(), text.clone());
-    let page = state.write(Changes::Everything, move |db| {
+    let (page, near) = state.write(Changes::Everything, move |db| {
         let connection = db.dsp(&at_dsp)?;
         connection.transaction(|| {
             for n in 0..220 {
@@ -93,7 +96,11 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
             }
             crate::backend::changes::changed_conversation(&connection, &conversation)
         })?;
-        crate::backend::windows::read(db, &shared, &at_dsp, None, &crate::backend::model::Reference::Text(conversation), crate::backend::windows::Request::Anchor { place: anchor, leading: 0 })
+        let reference = Reference::Text(conversation);
+        let around = |place| {
+            windows::read(db, &shared, &at_dsp, None, &reference, Request::Anchor { place, leading: 0 })
+        };
+        Ok((around(anchor)?, around(format!("{tail}:workday-window-000210"))?))
     }).await.unwrap();
     assert_eq!((page.messages.len(), page.latest.len()), (150, 50));
     assert!(page.range.has_after);
@@ -107,15 +114,18 @@ async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many
             .map(ToString::to_string)
             .collect::<Vec<_>>()
     );
-    assert_eq!(
-        page.latest_workdays
-            .iter()
-            .map(|day| (day.day.clone(), day.route.clone(), day.van.clone()))
-            .collect::<Vec<_>>(),
-        [(day.to_string(), None, None)]
-    );
     assert!(page.context.previous.is_none());
     assert!(page.context.next.is_some());
     assert!(page.latest_context.previous.is_some());
     assert!(page.latest_context.next.is_none());
+
+    // The window around a recent text reaches yesterday. Its last fifty are all from today.
+    assert!(!near.range.has_after);
+    assert_eq!(
+        workdays(near.workdays),
+        [shown(ago(1), "399"), (day.to_string(), None, None)]
+    );
+    for latest in [page.latest_workdays, near.latest_workdays] {
+        assert_eq!(workdays(latest), [(day.to_string(), None, None)]);
+    }
 }

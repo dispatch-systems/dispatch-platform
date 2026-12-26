@@ -299,12 +299,14 @@ pub(crate) fn window(
 ) -> Result<Window> {
     let rows = db.communications_message_window(dsp, id, anchor)?;
     let page = assembled(db, people, dsp, id, rows.messages, rows.has_before)?;
-    let latest = messages(
-        db,
-        people,
-        dsp,
-        db.communications_messages(dsp, id, None, PAGE)?,
-    )?;
+    let latest = if rows.has_after {
+        let read = db.communications_messages(dsp, id, None, PAGE)?;
+        messages(db, people, dsp, read)?
+    } else {
+        // Even an anchored window fills from the left when it reaches the end.
+        let start = page.messages.len().saturating_sub(PAGE);
+        page.messages[start..].to_vec()
+    };
     Ok(Window {
         page,
         latest,
