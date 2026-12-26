@@ -21,7 +21,7 @@ use crate::{
     backend::{
         live,
         logged::together,
-        people::People,
+        people::{Correspondents, People},
         phone::{
             self,
             numbers::normal,
@@ -55,7 +55,7 @@ pub fn contacts(
     line: Option<&str>,
     typed: Option<&str>,
 ) -> Result<TextContacts> {
-    let people = People::read(db, state, dsp)?;
+    let people = Correspondents::read(db, state, dsp)?;
     let numbers = Numbers::for_contacts(db, dsp, line)?;
     let conversations: HashMap<String, (String, Option<i64>, Option<i64>)> = db
         .communications_numbers(dsp, line)?

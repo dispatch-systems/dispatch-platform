@@ -12,21 +12,14 @@ use dispatch_core::{
 use dispatch_slack::kit;
 use std::{collections::HashMap, sync::Arc};
 
-/// Who the DSP's conversations are with, and who at the DSP sent each message: everyone Driver
-/// Match tells apart, and the DSP's members' email addresses, by their accounts.
-pub struct People {
+/// Who the DSP's conversations are with. Contact lists need only Driver Match's directory.
+pub struct Correspondents {
     everyone: Arc<Everyone>,
-    emails: HashMap<String, String>,
 }
-impl People {
+impl Correspondents {
     pub fn read(db: &Store, state: &State, dsp: &str) -> Result<Self> {
         Ok(Self {
             everyone: people::everyone(db, state, dsp)?,
-            emails: db
-                .members(dsp)?
-                .into_iter()
-                .map(|member| (member.user_id, member.email))
-                .collect(),
         })
     }
     /// Everyone Driver Match tells apart.
@@ -61,10 +54,6 @@ impl People {
         let name = contact.map_or_else(|| shown(number), str::to_owned);
         with(self.holding_number(number), &name)
     }
-    /// `person`, as Driver Match knows them.
-    pub fn known(person: &Person) -> Correspondent {
-        with(Some(person), &person.name)
-    }
     /// The driver holding `id` of the source `source`, as Driver Match knows them, if it does.
     pub fn driver_of(&self, source: &str, id: &str) -> Option<&Person> {
         Source::parse(source).and_then(|source| self.everyone.holding(source, id))
@@ -86,13 +75,43 @@ impl People {
         let name = contact.map_or_else(|| shown(number), str::to_owned);
         with(self.everyone.added(number), &name)
     }
+}
+
+/// A conversation also shows who at the DSP sent each message and who is typing, matched
+/// to the directory by the email address on their account.
+pub struct People {
+    correspondents: Correspondents,
+    emails: HashMap<String, String>,
+}
+impl std::ops::Deref for People {
+    type Target = Correspondents;
+
+    fn deref(&self) -> &Correspondents {
+        &self.correspondents
+    }
+}
+impl People {
+    pub fn read(db: &Store, state: &State, dsp: &str) -> Result<Self> {
+        Ok(Self {
+            correspondents: Correspondents::read(db, state, dsp)?,
+            emails: db
+                .members(dsp)?
+                .into_iter()
+                .map(|member| (member.user_id, member.email))
+                .collect(),
+        })
+    }
+    /// `person`, as Driver Match knows them.
+    pub fn known(person: &Person) -> Correspondent {
+        with(Some(person), &person.name)
+    }
     /// The person the DSP's member `user` is, by their email address, if any: their code and
     /// their photo's version.
     fn member(&self, user: &str) -> (Option<String>, Option<String>) {
         let person = self
             .emails
             .get(user)
-            .and_then(|email| self.everyone.find(email).into_iter().next());
+            .and_then(|email| self.everyone().find(email).into_iter().next());
         (
             person.map(|person| person.code.clone()),
             person.and_then(|person| person.photo.clone()),
