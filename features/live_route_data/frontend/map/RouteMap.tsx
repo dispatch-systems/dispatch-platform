@@ -19,23 +19,30 @@ import {
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
 import type { HoverStore } from '../hover.js';
 import {
+  deliveryScans,
+  formatDistance,
   initials,
   nextStop,
   pace,
   paceLabel,
   stopState,
   valid,
+  type DeliveryScan,
   type Pace,
   type StopState,
 } from '../model.js';
 import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
 import {
   ACTIVE_MARKERS_SOURCE,
+  DELIVERY_SOURCE,
+  EMPTY_DELIVERY,
   EMPTY_GEOJSON,
   MARKER_HIT_LAYERS,
   MARKERS_SOURCE,
   emptyStyle,
   streetStyle,
+  type DeliveryCollection,
+  type DeliveryFeature,
   type MarkerCollection,
   type MarkerFeature,
 } from './style.js';
@@ -127,24 +134,59 @@ function buildActiveGeoJson(
   return features.length ? { type: 'FeatureCollection', features } : EMPTY_GEOJSON;
 }
 
-function setGeoJson(scene: MapLibreMap | null, sourceId: string, data: MarkerCollection) {
+function buildDeliveryGeoJson(
+  stop: LiveStop | undefined,
+  scans: DeliveryScan[],
+): DeliveryCollection {
+  if (!stop || !scans.length) return EMPTY_DELIVERY;
+  const planned = valid(stop.position)
+    ? ([stop.position.longitude, stop.position.latitude] as [number, number])
+    : null;
+  const features: DeliveryFeature[] = [];
+  for (const scan of scans) {
+    const actual: [number, number] = [scan.point.longitude, scan.point.latitude];
+    const color = scan.far ? '#d42f42' : '#088357';
+    if (planned) {
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [planned, actual] },
+        properties: { color },
+      });
+    }
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: actual },
+      properties: { color },
+    });
+  }
+  return features.length ? { type: 'FeatureCollection', features } : EMPTY_DELIVERY;
+}
+
+function setGeoJson(
+  scene: MapLibreMap | null,
+  sourceId: string,
+  data: MarkerCollection | DeliveryCollection,
+) {
   const source = scene?.getSource<GeoJSONSource>(sourceId);
   if (source) void source.setData(data);
 }
 
 const MapTooltips = memo(function MapTooltips({
   hover,
-  stopId,
+  stop,
+  scans,
   byId,
   overlay,
   syncRef,
 }: {
   hover: HoverStore;
-  stopId?: string;
+  stop?: LiveStop;
+  scans: DeliveryScan[];
   byId: Map<string, MarkerRecord>;
   overlay: HTMLDivElement;
   syncRef: RefObject<() => void>;
 }) {
+  const stopId = stop?.id;
   const hoveredId = useSyncExternalStore(hover.subscribe, hover.get);
   const tips: MarkerRecord[] = [];
   if (stopId) {
@@ -155,32 +197,52 @@ const MapTooltips = memo(function MapTooltips({
     const hovered = byId.get(hoveredId);
     if (hovered && hovered.kind !== 'van') tips.push(hovered);
   }
+  const showPlanned = !!(stop && valid(stop.position) && scans.length);
 
   useLayoutEffect(() => {
     syncRef.current();
-  }, [tips.length, stopId, hoveredId, byId, syncRef]);
+  }, [tips.length, stopId, hoveredId, byId, scans, showPlanned, syncRef]);
 
-  if (!tips.length) return null;
+  if (!tips.length && !scans.length) return null;
   return createPortal(
-    tips.map((tip) => (
-      <div
-        key={tip.id}
-        className="lr-tip-anchor"
-        data-marker={tip.id}
-        data-kind={tip.kind}
-        style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
-      >
-        <span className="lr-tip" role="status">
-          <span>{tip.title}</span>
-          {tip.packages != null && (
-            <>
-              <Package size={13} />
-              {tip.packages}
-            </>
-          )}
-        </span>
-      </div>
-    )),
+    <>
+      {tips.map((tip) => (
+        <div
+          key={tip.id}
+          className="lr-tip-anchor"
+          data-marker={tip.id}
+          data-kind={tip.kind}
+          style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
+        >
+          <span className="lr-tip" role="status">
+            <span>{tip.title}</span>
+            {tip.packages != null && (
+              <>
+                <Package size={13} />
+                {tip.packages}
+              </>
+            )}
+          </span>
+        </div>
+      ))}
+      {showPlanned && (
+        <div className="lr-loc-anchor" data-loc="planned" style={{ zIndex: 6 }}>
+          <span className="lr-loc-pill lr-loc-planned">Planned</span>
+        </div>
+      )}
+      {scans.map((scan, index) => (
+        <div
+          key={`actual-${index}`}
+          className="lr-loc-anchor"
+          data-loc={`actual-${index}`}
+          style={{ zIndex: 6 }}
+        >
+          <span className="lr-loc-pill lr-loc-actual" data-far={scan.far || undefined}>
+            Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}
+          </span>
+        </div>
+      ))}
+    </>,
     overlay,
   );
 });
@@ -281,12 +343,21 @@ export const RouteMap = memo(function RouteMap({
     [driver, drivers, stops],
   );
 
+  const scans = useMemo(() => (stop ? deliveryScans(stop) : []), [stop]);
+  const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(stop, scans), [stop, scans]);
+
   const markersRef = useRef(markersGeoJson);
   markersRef.current = markersGeoJson;
   const byIdRef = useRef(byId);
   byIdRef.current = byId;
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
   const stopIdRef = useRef(stop?.id);
   stopIdRef.current = stop?.id;
+  const scansRef = useRef(scans);
+  scansRef.current = scans;
+  const deliveryRef = useRef(deliveryGeoJson);
+  deliveryRef.current = deliveryGeoJson;
   const hoverRef = useRef(hover);
   hoverRef.current = hover;
   const chooseDriverRef = useRef(chooseDriver);
@@ -306,7 +377,7 @@ export const RouteMap = memo(function RouteMap({
     );
     const scene = new MapLibreMap({
       container,
-      style: emptyStyle(darkTheme(), markersRef.current, initialActive),
+      style: emptyStyle(darkTheme(), markersRef.current, initialActive, deliveryRef.current),
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -339,14 +410,64 @@ export const RouteMap = memo(function RouteMap({
       }
       const zoom = scene.getZoom();
       const mapLookup = byIdRef.current;
+      const selectedStop = stopRef.current;
+      const currentScans = scansRef.current;
+      const plannedPt =
+        selectedStop && valid(selectedStop.position)
+          ? scene.project([selectedStop.position.longitude, selectedStop.position.latitude])
+          : null;
+      const firstScanPt = currentScans[0]
+        ? scene.project([currentScans[0].point.longitude, currentScans[0].point.latitude])
+        : null;
+      const stopSize = stopDiameter(zoom);
       for (let i = 0; i < count; i++) {
         const node = overlay.children[i] as HTMLElement;
         const id = node.dataset.marker;
-        const item = id ? mapLookup.get(id) : undefined;
-        if (!item) continue;
-        const pixel = scene.project(item.lngLat);
-        const size = item.kind === 'stop' ? stopDiameter(zoom) : 30;
-        positionTip(node, pixel.x, pixel.y, width, height, size);
+        if (id) {
+          const item = mapLookup.get(id);
+          if (!item) continue;
+          const pixel = scene.project(item.lngLat);
+          const size = item.kind === 'stop' ? stopSize : 30;
+          positionTip(node, pixel.x, pixel.y, width, height, size);
+          continue;
+        }
+        const loc = node.dataset.loc;
+        if (loc === 'planned' && plannedPt) {
+          node.style.transform = 'translate3d(' + plannedPt.x + 'px,' + plannedPt.y + 'px,0)';
+          node.style.setProperty('--pin-size', stopSize.toFixed(1) + 'px');
+          const tipSide = plannedPt.x > 268 ? 'left' : plannedPt.x < width - 268 ? 'right' : '';
+          let pos = firstScanPt && firstScanPt.y < plannedPt.y ? 'below' : 'above';
+          if (!tipSide) pos = plannedPt.x < 96 ? 'right' : 'left';
+          else if (pos === 'above' && plannedPt.y < 52) pos = 'below';
+          else if (pos === 'below' && plannedPt.y > height - 48) pos = 'above';
+          node.dataset.pos = pos;
+          continue;
+        }
+        if (loc?.startsWith('actual-')) {
+          const scan = currentScans[Number(loc.slice(7))];
+          if (!scan) continue;
+          const scanPt = scene.project([scan.point.longitude, scan.point.latitude]);
+          node.style.transform = 'translate3d(' + scanPt.x + 'px,' + scanPt.y + 'px,0)';
+          node.style.setProperty('--pin-size', '18px');
+          const dx = plannedPt ? scanPt.x - plannedPt.x : 0;
+          const dy = plannedPt ? scanPt.y - plannedPt.y : 1;
+          let pos: 'above' | 'below' | 'left' | 'right';
+          if (plannedPt && Math.abs(dx) > Math.abs(dy) * 1.35) {
+            pos =
+              dx >= 0
+                ? scanPt.x < width - 110
+                  ? 'right'
+                  : 'left'
+                : scanPt.x > 110
+                  ? 'left'
+                  : 'right';
+          } else {
+            pos = dy < 0 ? 'above' : 'below';
+            if (pos === 'below' && scanPt.y > height - 44) pos = 'above';
+            else if (pos === 'above' && scanPt.y < 44) pos = 'below';
+          }
+          node.dataset.pos = pos;
+        }
       }
     };
 
@@ -446,13 +567,21 @@ export const RouteMap = memo(function RouteMap({
       );
       if (sourceRef.current) {
         scene.setStyle(
-          streetStyle(darkTheme(), sourceRef.current, markersRef.current, activeData),
+          streetStyle(
+            darkTheme(),
+            sourceRef.current,
+            markersRef.current,
+            activeData,
+            deliveryRef.current,
+          ),
           {
             diff: true,
           },
         );
       } else {
-        scene.setStyle(emptyStyle(darkTheme(), markersRef.current, activeData));
+        scene.setStyle(
+          emptyStyle(darkTheme(), markersRef.current, activeData, deliveryRef.current),
+        );
       }
     });
     observer.observe(document.documentElement, {
@@ -493,7 +622,9 @@ export const RouteMap = memo(function RouteMap({
           stopIdRef.current,
           hoverRef.current.get(),
         );
-        scene.setStyle(streetStyle(darkTheme(), source, markersRef.current, activeData));
+        scene.setStyle(
+          streetStyle(darkTheme(), source, markersRef.current, activeData, deliveryRef.current),
+        );
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
@@ -509,6 +640,11 @@ export const RouteMap = memo(function RouteMap({
     setGeoJson(map.current, MARKERS_SOURCE, markersGeoJson);
     syncActiveRef.current();
   }, [markersGeoJson]);
+
+  // Push delivery scan overlay when the selected stop or its scans change.
+  useLayoutEffect(() => {
+    setGeoJson(map.current, DELIVERY_SOURCE, deliveryGeoJson);
+  }, [deliveryGeoJson]);
 
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   useLayoutEffect(() => {
@@ -576,7 +712,8 @@ export const RouteMap = memo(function RouteMap({
       <div className="lr-map-target" ref={target} tabIndex={0} aria-label="Map" />
       <MapTooltips
         hover={hover}
-        stopId={stop?.id}
+        stop={stop}
+        scans={scans}
         byId={byId}
         overlay={overlay}
         syncRef={syncTipsRef}

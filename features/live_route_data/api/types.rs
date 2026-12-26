@@ -106,5 +106,6 @@ pub struct LiveParcel {
     pub end_at: Option<i64>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub executed_at: Option<i64>,
+    pub position: Option<LivePoint>,
     pub task: Option<String>,
 }

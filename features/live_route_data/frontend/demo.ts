@@ -43,6 +43,12 @@ for (const road of streets) {
     starting.push(road);
 }
 const counts = (n: number) => 1 + Number(n % 3 === 1) + Number(n % 7 === 0) + Number(n % 13 === 0);
+function offsetFeet(origin: LivePoint, northFeet: number, eastFeet: number): LivePoint {
+  const lat = origin.latitude + northFeet / 364_000;
+  const lng = origin.longitude + eastFeet / (364_000 * Math.cos((origin.latitude * Math.PI) / 180));
+  return { latitude: lat, longitude: lng };
+}
+
 function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
   const nearby = streets
     .slice()
@@ -59,9 +65,14 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
     const onRoad = distance % 4;
     const issue = [40, 46, 69].includes(number);
     const when = now + (rank * 3 + 1) * minute;
+    const stopPoint = along(street, 0.15 + onRoad * 0.22, rank < 0 ? -1 : 1);
+    const angle = ((number * 53 + index * 17) % 360) * (Math.PI / 180);
+    const scanDist = issue || number % 19 === 0 ? 145 + (number % 35) : 26 + ((number * 11) % 32);
     const packages: LiveParcel[] = Array.from({ length: counts(number) }, (_, k) => {
       const id = String(550000000000 + index * 100000 + number * 197 + k);
       const failed = issue && k === 0;
+      const spread = number % 5 === 0 && k > 0 ? angle + 0.9 : angle;
+      const dist = number % 5 === 0 && k > 0 ? scanDist + 28 : scanDist;
       return {
         id,
         tracking: 'TBA' + id,
@@ -71,6 +82,8 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         startAt: when - 120 * minute,
         endAt: when + 120 * minute,
         executedAt: rank < 0 ? when : null,
+        position:
+          rank < 0 ? offsetFeet(stopPoint, Math.sin(spread) * dist, Math.cos(spread) * dist) : null,
         task: 'Delivery',
       };
     });
@@ -78,7 +91,7 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
       id: driver.id + '-' + number,
       number,
       address: 216 + number * 11 + ' ' + street.name,
-      position: along(street, 0.15 + onRoad * 0.22, rank < 0 ? -1 : 1),
+      position: stopPoint,
       plannedAt: when + Number(driver.delta ?? 0) * 3 * minute,
       expectedAt: rank < 0 ? null : when,
       packages,

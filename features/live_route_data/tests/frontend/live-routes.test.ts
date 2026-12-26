@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LiveDriver, LiveParcel, LiveStop } from '../../api/index.js';
-import { nextStop, pace, paceLabel, stopState, valid, visibleStops } from '../../frontend/model.js';
+import {
+  deliveryScans,
+  distanceFeet,
+  formatDistance,
+  nextStop,
+  pace,
+  paceLabel,
+  stopState,
+  valid,
+  visibleStops,
+} from '../../frontend/model.js';
 
 const driver: LiveDriver = {
   id: 'one',
@@ -45,6 +55,7 @@ test('a partially delivered stop stays in Issues and either tracking number find
     startAt: null,
     endAt: null,
     executedAt: null,
+    position: null,
     task: null,
   };
   const partial: LiveStop = {
@@ -85,4 +96,39 @@ test('a partially delivered stop stays in Issues and either tracking number find
   assert.deepEqual(visibleStops(stops, 'left', 'tba012'), [pickup, partial]);
   for (const query of ['tba345', '#7'])
     assert.deepEqual(visibleStops(stops, 'left', query), [partial]);
+});
+
+test('deliveryScans clusters nearby scan points and flags far or issue scans', () => {
+  const planned = { latitude: 43.62, longitude: -116.39 };
+  const closeA = { latitude: 43.6201, longitude: -116.39 };
+  const closeB = { latitude: 43.620105, longitude: -116.39 };
+  const far = { latitude: 43.6205, longitude: -116.39 };
+  const base: LiveParcel = {
+    id: 'p1',
+    tracking: 'TBA1',
+    status: 'delivered',
+    order: null,
+    reason: null,
+    startAt: null,
+    endAt: null,
+    executedAt: 1,
+    position: closeA,
+    task: 'Delivery',
+  };
+  const stop: LiveStop = {
+    id: 's1',
+    number: 10,
+    address: '100 Main St',
+    position: planned,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [base, { ...base, id: 'p2', position: closeB }, { ...base, id: 'p3', position: far }],
+  };
+  const scans = deliveryScans(stop);
+  assert.equal(scans.length, 2);
+  assert.equal(scans[0]!.far, false);
+  assert.equal(scans[1]!.far, true);
+  assert.ok(distanceFeet(planned, closeA) > 30 && distanceFeet(planned, closeA) < 45);
+  assert.equal(formatDistance(38.4), '38 ft');
+  assert.equal(formatDistance(1584), '0.3 mi');
 });

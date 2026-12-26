@@ -99,6 +99,60 @@
   left: auto;
   right: calc(100% + 10px);
 }
+.lr-loc-anchor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--pin-size, 22px);
+  height: var(--pin-size, 22px);
+  margin: calc(var(--pin-size, 22px) / -2) 0 0 calc(var(--pin-size, 22px) / -2);
+  pointer-events: none;
+  contain: layout style;
+}
+.lr-loc-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.2;
+  padding: 3px 8px;
+  border-radius: 999px;
+  box-shadow: var(--lr-shadow);
+  animation: lr-appear 0.17s var(--lr-ease);
+}
+.lr-loc-anchor[data-pos='above'] .lr-loc-pill {
+  bottom: calc(100% + 7px);
+}
+.lr-loc-anchor[data-pos='below'] .lr-loc-pill {
+  top: calc(100% + 7px);
+}
+.lr-loc-anchor[data-pos='left'] .lr-loc-pill {
+  top: 50%;
+  left: auto;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+.lr-loc-anchor[data-pos='right'] .lr-loc-pill {
+  top: 50%;
+  left: calc(100% + 8px);
+  transform: translateY(-50%);
+}
+.lr-loc-planned {
+  background: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+}
+.lr-loc-actual {
+  background: #088357;
+  color: #ffffff;
+  border: 1.5px solid var(--card);
+}
+.lr-loc-actual[data-far='true'] {
+  background: #d42f42;
+}
 @keyframes lr-appear {
   from {
     opacity: 0;

@@ -184,6 +184,10 @@ fn parcel(task: RouteTask) -> LiveParcel {
         start_at: task.window_start_at,
         end_at: task.window_end_at,
         executed_at: task.executed_at,
+        position: task
+            .latitude
+            .zip(task.longitude)
+            .and_then(|(lat, lng)| LivePoint::at(lat, lng)),
         task: task.task_type,
     }
 }

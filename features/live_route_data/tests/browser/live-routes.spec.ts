@@ -136,6 +136,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
                 startAt: null,
                 endAt: null,
                 executedAt: null,
+                position: null,
                 task: 'Delivery',
               },
             ],
@@ -246,6 +247,8 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     'aria-pressed',
     'true',
   );
+  await expect(map.getByText('Planned', { exact: true })).toBeVisible();
+  await expect(map.getByText(/^Actual · /).first()).toBeVisible();
   await list.getByRole('button', { name: /TBA.*Issue/ }).click();
   await expect(
     list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),

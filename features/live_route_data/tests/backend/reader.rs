@@ -744,6 +744,13 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
     let a1 = open(&first_id).await.unwrap();
     let b1 = open(&second_id).await.unwrap();
+    assert!(
+        a1.stops
+            .iter()
+            .flat_map(|s| &s.packages)
+            .any(|p| p.position.is_some()),
+        "executed packages project their Cortex executionGeocode onto LiveParcel.position"
+    );
     // Switching back to the first driver hits the per-roster cache without another Cortex read.
     let a2 = open(&first_id).await.unwrap();
     assert!(Arc::ptr_eq(&a1, &a2));

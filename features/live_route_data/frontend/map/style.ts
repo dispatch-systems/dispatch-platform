@@ -11,6 +11,7 @@ import { interFontUrl } from './tiles.js';
 const SOURCE = 'streets';
 export const MARKERS_SOURCE = 'markers';
 export const ACTIVE_MARKERS_SOURCE = 'markers-active';
+export const DELIVERY_SOURCE = 'delivery-locations';
 
 export const MARKER_HIT_LAYERS = [
   'markers-active-circle',
@@ -40,6 +41,28 @@ export type MarkerCollection = {
 };
 
 export const EMPTY_GEOJSON: MarkerCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+export type DeliveryFeature =
+  | {
+      type: 'Feature';
+      geometry: { type: 'LineString'; coordinates: [[number, number], [number, number]] };
+      properties: { color: string };
+    }
+  | {
+      type: 'Feature';
+      geometry: { type: 'Point'; coordinates: [number, number] };
+      properties: { color: string };
+    };
+
+export type DeliveryCollection = {
+  type: 'FeatureCollection';
+  features: DeliveryFeature[];
+};
+
+export const EMPTY_DELIVERY: DeliveryCollection = {
   type: 'FeatureCollection',
   features: [],
 };
@@ -269,6 +292,65 @@ function markerBand(
   return layers;
 }
 
+function deliveryLineLayers(dark: boolean): LayerSpecification[] {
+  return [
+    {
+      id: 'delivery-line-casing',
+      type: 'line',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': dark ? '#0f172a' : '#ffffff',
+        'line-width': 4.5,
+        'line-opacity': 0.85,
+      },
+    },
+    {
+      id: 'delivery-line',
+      type: 'line',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 2.2,
+        'line-dasharray': [2.4, 2],
+      },
+    },
+  ];
+}
+
+function deliveryPointLayers(dark: boolean): LayerSpecification[] {
+  const card = dark ? '#171c26' : '#ffffff';
+  return [
+    {
+      id: 'delivery-actual-dot',
+      type: 'circle',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 8.5,
+        'circle-color': ['get', 'color'],
+        'circle-stroke-color': card,
+        'circle-stroke-width': 2.2,
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+    {
+      id: 'delivery-actual-core',
+      type: 'circle',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 3,
+        'circle-color': '#ffffff',
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+  ];
+}
+
 function markerLayers(dark: boolean): LayerSpecification[] {
   return [
     ...markerBand('markers-b1', MARKERS_SOURCE, dark, ['<=', ['get', 'priority'], 2]),
@@ -276,7 +358,9 @@ function markerLayers(dark: boolean): LayerSpecification[] {
     ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 4]),
     ...markerBand('markers-next', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 5]),
     ...markerBand('markers-van', MARKERS_SOURCE, dark, ['>=', ['get', 'priority'], 6]),
+    ...deliveryLineLayers(dark),
     ...markerBand('markers-active', ACTIVE_MARKERS_SOURCE, dark, undefined, true),
+    ...deliveryPointLayers(dark),
   ];
 }
 
@@ -284,6 +368,7 @@ export function emptyStyle(
   dark: boolean,
   markers: MarkerCollection = EMPTY_GEOJSON,
   active: MarkerCollection = EMPTY_GEOJSON,
+  delivery: DeliveryCollection = EMPTY_DELIVERY,
 ): StyleSpecification {
   return {
     version: 8,
@@ -291,6 +376,7 @@ export function emptyStyle(
     sources: {
       [MARKERS_SOURCE]: { type: 'geojson', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+      [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
     },
     layers: [
       {
@@ -308,6 +394,7 @@ export function streetStyle(
   source: VectorSourceSpecification,
   markers: MarkerCollection = EMPTY_GEOJSON,
   active: MarkerCollection = EMPTY_GEOJSON,
+  delivery: DeliveryCollection = EMPTY_DELIVERY,
 ): StyleSpecification {
   const bg = dark ? '#1e2b3c' : '#eef2f6';
   const land = dark ? '#1b2535' : '#eceff3';
@@ -651,6 +738,7 @@ export function streetStyle(
       [SOURCE]: source,
       [MARKERS_SOURCE]: { type: 'geojson', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+      [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
     },
     layers,
   };

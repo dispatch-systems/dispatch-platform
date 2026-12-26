@@ -85,3 +85,69 @@ export function clockIn(timezone: string) {
   return (stamp: number | null) => (stamp == null ? '—' : fmt.format(stamp));
 }
 export type Clock = ReturnType<typeof clockIn>;
+
+const EARTH_RADIUS_FEET = 20_902_231;
+const SCAN_CLUSTER_FEET = 12;
+const FAR_SCAN_FEET = 100;
+
+export function distanceFeet(a: LivePoint, b: LivePoint): number {
+  const rad = Math.PI / 180;
+  const dLat = (b.latitude - a.latitude) * rad;
+  const dLng = (b.longitude - a.longitude) * rad;
+  const sinLat = Math.sin(dLat / 2);
+  const sinLng = Math.sin(dLng / 2);
+  const h =
+    sinLat * sinLat + Math.cos(a.latitude * rad) * Math.cos(b.latitude * rad) * sinLng * sinLng;
+  return 2 * EARTH_RADIUS_FEET * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function formatDistance(feet: number): string {
+  if (feet < 1000) return `${Math.round(feet)} ft`;
+  const miles = feet / 5280;
+  return `${miles >= 10 ? Math.round(miles) : miles.toFixed(1)} mi`;
+}
+
+export type DeliveryScan = {
+  point: LivePoint;
+  feet: number | null;
+  far: boolean;
+  issue: boolean;
+};
+
+/** Distinct actual scan points on a stop, clustering packages scanned at the same spot. */
+export function deliveryScans(stop: LiveStop): DeliveryScan[] {
+  const planned = valid(stop.position) ? stop.position : null;
+  const clusters: { lat: number; lng: number; count: number; allIssue: boolean }[] = [];
+  for (const parcel of stop.packages) {
+    if (!valid(parcel.position)) continue;
+    const { latitude, longitude } = parcel.position;
+    const existing = clusters.find(
+      (c) =>
+        distanceFeet({ latitude: c.lat / c.count, longitude: c.lng / c.count }, parcel.position!) <=
+        SCAN_CLUSTER_FEET,
+    );
+    if (existing) {
+      existing.lat += latitude;
+      existing.lng += longitude;
+      existing.count += 1;
+      existing.allIssue &&= parcel.status === 'issue';
+    } else {
+      clusters.push({
+        lat: latitude,
+        lng: longitude,
+        count: 1,
+        allIssue: parcel.status === 'issue',
+      });
+    }
+  }
+  return clusters.map((c) => {
+    const point: LivePoint = { latitude: c.lat / c.count, longitude: c.lng / c.count };
+    const feet = planned ? distanceFeet(planned, point) : null;
+    return {
+      point,
+      feet,
+      far: (feet != null && feet >= FAR_SCAN_FEET) || c.allIssue,
+      issue: c.allIssue,
+    };
+  });
+}
