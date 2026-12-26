@@ -181,6 +181,14 @@ pub(crate) fn day(
             params![station, date, date, query, vehicles],
         )?
         .unwrap();
+    // The minimum still describes all matches when the page is empty.
+    if total <= offset as i64 {
+        return Ok(DvicInspectionPage {
+            inspections: Vec::new(),
+            total: total as usize,
+            minimum: minimum as usize,
+        });
+    }
     let inspections = db
         .all(
             &format!(
