@@ -25,7 +25,7 @@ use crate::backend::{
     push::storage::{Address, PushStore, Subscription},
     support::{self, filed, migrate, phoned, phones, started, texted, texted_on, today},
 };
-use crate::{Communications, Conversation};
+use crate::{Communications, CommunicationsWaiting, Conversation};
 use dispatch_core::{
     Changes, State,
     db::{Store, now},
@@ -60,6 +60,14 @@ async fn listed(state: &Arc<State>, dsp: &str, line: Option<&'static str>) -> Co
     let (shared, dsp) = (state.clone(), dsp.to_owned());
     state
         .read(move |db| inbox::overview(db, &shared, &dsp, line, "me", None))
+        .await
+        .unwrap()
+}
+/// What the sidebar reads for the Front Desk.
+async fn desk_waiting(state: &Arc<State>, dsp: &str) -> CommunicationsWaiting {
+    let (shared, dsp) = (state.clone(), dsp.to_owned());
+    state
+        .read(move |db| inbox::waiting(db, &shared, &dsp, Some(DESK.id)))
         .await
         .unwrap()
 }
@@ -120,11 +128,7 @@ async fn a_number_texting_both_lines_has_a_conversation_on_each_and_each_line_re
     );
     assert_eq!(named(&front), ["Front Desk"]);
     assert!(front.workspaces.is_empty() && !front.routes);
-    let (shared, at) = (state.clone(), dsp.clone());
-    let waiting = state
-        .read(move |db| inbox::waiting(db, &shared, &at, Some(DESK.id)))
-        .await
-        .unwrap();
+    let waiting = desk_waiting(&state, &dsp).await;
     assert_eq!(waiting.count, 1);
     assert_eq!(waiting.latest[0].conversation_id, theirs.id);
 
@@ -306,7 +310,14 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
         })
         .await
         .unwrap();
-    assert_eq!(listed(&state, &dsp, Some(DESK.id)).await.waiting, 0);
+    let front = listed(&state, &dsp, Some(DESK.id)).await;
+    assert_eq!(front.waiting, 0);
+    let waiting = desk_waiting(&state, &dsp).await;
+    assert_eq!(waiting.count, 0);
+    assert!(waiting.since.is_empty() && waiting.latest.is_empty());
+    assert_eq!(waiting.revision, front.revision);
+    assert_eq!(waiting.phones.len(), 1);
+    assert_eq!(waiting.phones[0].id, phone);
     let dispatch = listed(&state, &dsp, None).await;
     assert_eq!(dispatch.waiting, 1);
     assert!(!one(&state, &dsp, None, &ours.id).await.unwrap().blocked);
