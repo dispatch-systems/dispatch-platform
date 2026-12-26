@@ -94,6 +94,13 @@ fn response(status: u16, delay: Option<u64>, body: &str) -> String {
 /// A session signed in to a stand-in for Cortex that answers `responses` in turn, and it, ended
 /// once each is sent.
 async fn stand_in(responses: Vec<String>) -> (SignedIn, tokio::task::JoinHandle<()>) {
+    stand_in_with(responses, || {}).await
+}
+
+async fn stand_in_with(
+    responses: Vec<String>,
+    mut before_reply: impl FnMut() + Send + 'static,
+) -> (SignedIn, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(async move {
@@ -103,6 +110,7 @@ async fn stand_in(responses: Vec<String>) -> (SignedIn, tokio::task::JoinHandle<
             while !headers.ends_with(b"\r\n\r\n") {
                 headers.push(stream.read_u8().await.unwrap());
             }
+            before_reply();
             stream.write_all(response.as_bytes()).await.unwrap();
         }
     });
@@ -487,7 +495,8 @@ async fn a_read_asked_for_a_person_opens_no_browser_and_leaves_its_connection_to
 }
 
 // The two list requests run concurrently, so both responses include both arrays.
-// The stand-in refuses a mismatched route, answers one selection, then challenges the next.
+// The stand-in can publish a new list after a selected route is requested, before
+// its answer arrives. No timing assumptions about either the gate or the server.
 #[tokio::test]
 async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_challenge() {
     use dispatch_core::{
@@ -525,14 +534,42 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let mut wrong: serde_json::Value =
         serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
     wrong["itineraryDetails"]["companyId"] = json!("another");
-    let (session, server) = stand_in(vec![
-        response(200, None, key),
-        lists.clone(),
-        lists,
-        json_response(&wrong.to_string()),
-        json_response(&capture.itineraries[0].detail.text().unwrap()),
-        response(428, None, ""),
-    ])
+    let mut detail: serde_json::Value =
+        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
+    let stops = detail["itineraryDetails"]["stops"].as_array_mut().unwrap();
+    let mut reassigned = stops[1].clone();
+    reassigned["stopId"] = json!("taken-over");
+    reassigned["sequenceNumber"] = json!(3);
+    for (i, task) in reassigned["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        task["transporterId"] = json!("other");
+        task["taskId"] = json!(format!("other-{i}"));
+    }
+    stops.push(reassigned);
+    let answer = json_response(&detail.to_string());
+    let (replace, mut replacements) = tokio::sync::mpsc::unbounded_channel::<map::Publication>();
+    let target = dsp.clone();
+    let (session, server) = stand_in_with(
+        vec![
+            response(200, None, key),
+            lists.clone(),
+            lists,
+            json_response(&wrong.to_string()),
+            answer.clone(), // The assignment changes during this read.
+            answer.clone(), // A routine list refresh during this read.
+            answer,         // The two callers share the retry on the new roster.
+            response(428, None, ""),
+        ],
+        move || {
+            if let Ok(next) = replacements.try_recv() {
+                next.publish(&target);
+            }
+        },
+    )
     .await;
     store.config.fixture_url = Some(session.origin.clone());
     let state = State::new(store.config.clone()).unwrap();
@@ -568,6 +605,22 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let roster = || map::routes(&store, &state, &member).unwrap();
     let read = READER.read(&reading, &mut held).await.unwrap();
     assert!(roster().drivers.is_empty());
+    let next = |offset, reassigned| {
+        let mut lists = read.lists.clone();
+        lists.finished_at += offset;
+        if reassigned {
+            lists.summaries["itinerarySummaries"][0]["transporterId"] = json!("replacement");
+        }
+        map::Publication::prepare(
+            &reading,
+            &held.map,
+            &lists,
+            revision,
+            request.clone(),
+            held.native.as_ref().map(|h| &h.native),
+        )
+    };
+    let (changed, restored, refreshed) = (next(1, true), next(2, false), next(3, false));
     READER.kept(&reading, read).await.unwrap();
     let routes = roster();
     assert!(!routes.fixture);
@@ -583,9 +636,15 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
         open(&first.id).await.err().unwrap().code,
         "live_routes_unavailable"
     );
+    replace.send(changed).unwrap();
+    assert_eq!(open(&first.id).await.err().unwrap().status, 404);
+    restored.publish(&dsp);
+    replace.send(refreshed).unwrap();
     let (one, two) = tokio::join!(open(&first.id), open(&first.id));
     let (one, two) = (one.unwrap(), two.unwrap());
     assert!(Arc::ptr_eq(&one, &two));
+    assert_eq!(one.stops.len(), 2); // No empty stop for the other driver's tasks.
+    assert_eq!(one.stops[0].packages[0].status, "picked_up");
     assert!(one.stops[0].position.is_none()); // A pickup has a scan but no address pin.
     assert_eq!(one.stops[1].position.as_ref().unwrap().latitude, 34.01);
     assert!(one.stops[1].expected_at.is_some());
