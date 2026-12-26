@@ -3,9 +3,7 @@
 //! driver gone from the day's list, once their conversation was written in today; and each work
 //! phone nobody had that texted today, as itself. At the stop it's empty, and the conversations
 //! stay. Offered while the DSP has live route data.
-use super::{
-    live_day::LiveDay, model::TextConversation, numbers::Numbers, reading, storage::TextStore,
-};
+use super::{live_day::LiveDay, model::TextConversation, numbers, storage::TextStore};
 use crate::{
     api::types::{RouteDriver, TodaysRoutes},
     backend::{changes::ChangeStore, people::People, today},
@@ -60,8 +58,7 @@ pub fn read(db: &Store, state: &State, dsp: &str) -> Result<TodaysRoutes> {
     let conversations = if kept.is_empty() {
         Vec::new()
     } else {
-        let numbers = Numbers::read(db, dsp, None)?;
-        reading::conversations(db, &people, &numbers, dsp, kept.into_values().collect())?
+        numbers::route_conversations(db, &people, dsp, kept.into_values().collect())?
     };
     let (mut theirs, mut phones) = (HashMap::new(), Vec::new());
     for conversation in conversations {

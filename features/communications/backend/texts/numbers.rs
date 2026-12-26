@@ -2,8 +2,15 @@
 //! how one reads (`shown`); the ten digits Routes keeps a work phone by (`ten_digits`), and back
 //! (`work_number`); and what one of the DSP's lines keeps of the numbers that text it, and what its
 //! phones are called, to read its texts by (`Numbers`).
-use super::storage::ContactStore;
-use crate::backend::phone::storage::{Device, DeviceStore};
+use super::{model::TextConversation, reading, storage::ContactStore};
+use crate::{
+    api::types::Conversation,
+    backend::{
+        model::ConversationKind,
+        people::People,
+        phone::storage::{Device, DeviceStore},
+    },
+};
 use dispatch_core::{Result, db::Store};
 use std::collections::{BTreeSet, HashMap};
 
@@ -17,11 +24,7 @@ pub struct Numbers {
 impl Numbers {
     /// The line `line`'s: Dispatch Phone's own for none.
     pub fn read(db: &Store, dsp: &str, line: Option<&str>) -> Result<Self> {
-        let phones = db
-            .phones_devices(dsp, line)?
-            .into_iter()
-            .map(|device| (device.id, device.name))
-            .collect();
+        let phones = phone_names(db, dsp, line)?;
         Self::with_phones(db, dsp, line, phones)
     }
     /// The inbox also lists these phones, in pairing order, with their health as of the answer.
@@ -64,6 +67,36 @@ impl Numbers {
     pub fn phone(&self, id: &str) -> Option<&str> {
         self.phones.get(id).map(String::as_str)
     }
+}
+
+fn phone_names(db: &Store, dsp: &str, line: Option<&str>) -> Result<HashMap<String, String>> {
+    Ok(db
+        .phones_devices(dsp, line)?
+        .into_iter()
+        .map(|device| (device.id, device.name))
+        .collect())
+}
+
+/// Today's Routes needs only the sending phones' names when every conversation is a driver's
+/// work conversation. A number conversation still uses contacts and blocks even with a driver ID.
+pub(super) fn route_conversations(
+    db: &Store,
+    people: &People,
+    dsp: &str,
+    kept: Vec<TextConversation>,
+) -> Result<Vec<Conversation>> {
+    let numbers = if kept.iter().all(|each| {
+        each.kind == ConversationKind::Work && each.driver.is_some() && each.line.is_none()
+    }) {
+        Numbers {
+            phones: phone_names(db, dsp, None)?,
+            contacts: HashMap::new(),
+            blocked: BTreeSet::new(),
+        }
+    } else {
+        Numbers::read(db, dsp, None)?
+    };
+    reading::conversations(db, people, &numbers, dsp, kept)
 }
 
 /// `number` as it reads: `(425) 555-0199` for a North American one, else as kept.
