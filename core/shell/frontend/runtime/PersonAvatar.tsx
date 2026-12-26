@@ -1,4 +1,5 @@
 import { initials, personTone } from '../lib/avatar.js';
+import { dataCache } from './data-cache.js';
 import { usePicture } from './usePicture.js';
 
 /** The address of the photo of the person `code` names, at its `version`, which it carries. */
@@ -23,6 +24,7 @@ export function PersonAvatar({
 }) {
   const [box, src, lost] = usePicture<HTMLSpanElement>(
     code && photo ? personPhoto(code, photo) : undefined,
+    dataCache.session,
   );
   return (
     <span

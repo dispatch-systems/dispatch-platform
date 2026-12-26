@@ -1,44 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
-import { picture } from './transfer.js';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { watchPicture, type ShownPicture } from './pictures.js';
 
 /**
  * The picture at `url`, fetched once its box nears the screen, as an address the page shows:
- * an image's own address can't send the DSP's view. None until it comes, and none if it can't
- * be fetched; `lost` gives up on one the browser couldn't show.
+ * an image's own address can't send the DSP's view. Only a person's versioned photo gives its
+ * `session` to share that address. `lost` gives up on one the browser couldn't show.
  */
-export function usePicture<T extends HTMLElement>(url: string | undefined) {
+export function usePicture<T extends HTMLElement>(url: string | undefined, session?: number) {
   const box = useRef<T>(null);
-  const [shown, setShown] = useState<{ url: string; src?: string }>();
+  // Coming back to the same URL after leaving it needs a new address, too.
+  const target = useMemo(() => ({ url, session }), [url, session]);
+  const [shown, setShown] = useState<{ target: typeof target; image: ShownPicture }>();
   useEffect(() => {
     const at = box.current;
-    if (!url || !at) return;
-    const stop = new AbortController();
-    let src: string | undefined;
-    const near = new IntersectionObserver(
-      (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        near.disconnect();
-        picture(url, stop.signal).then(
-          (blob) => {
-            if (stop.signal.aborted) return;
-            src = URL.createObjectURL(blob);
-            setShown({ url, src });
-          },
-          () => {},
-        );
-      },
-      { rootMargin: '200px' },
+    if (!target.url || !at) return;
+    return watchPicture(at, target.url, target.session, (image) =>
+      setShown(image && { target, image }),
     );
-    near.observe(at);
-    return () => {
-      near.disconnect();
-      stop.abort();
-      if (src) URL.revokeObjectURL(src);
-    };
-  }, [url]);
-  const lost = () => {
-    if (shown?.src) URL.revokeObjectURL(shown.src);
-    setShown(shown && { url: shown.url });
-  };
-  return [box, shown && shown.url === url ? shown.src : undefined, lost] as const;
+  }, [target]);
+  const image = shown?.target === target ? shown.image : undefined;
+  return [box, image?.src, image?.lost] as const;
 }
