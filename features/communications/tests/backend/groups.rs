@@ -366,6 +366,51 @@ async fn answers_are_the_groups_until_the_dsp_writes_to_them_alone() {
 }
 
 #[tokio::test]
+async fn a_group_summary_keeps_a_tied_send_and_checks_its_photo_even_off_the_page() {
+    support::install();
+    let (_root, store, dsp) = testing::bootstrapped();
+    let state = State::new(store.config.clone()).unwrap();
+    let db = store.dsp(&dsp).unwrap();
+    let read = || {
+        let _held = state.transition.read().unwrap();
+        latest(&store, &state, &dsp, "g")
+    };
+    // The two tables can hold the same ID. With even the Slack place tied, the
+    // send wins the summary although the answer comes last on the page.
+    db.0.execute_batch(
+        "INSERT INTO communications_groups(id,name,created_by,created_at,last_at)
+         VALUES ('g','Drivers','owner',1,1);
+         INSERT INTO communications_group_messages(id,group_id,text,sent_by,sender_name,at)
+         VALUES ('same','g','Send','owner','Owner',1);
+         INSERT INTO communications_conversations(id,team_id,user_id,channel_id,name)
+         VALUES ('c','T1','U1','D1','Driver');
+         INSERT INTO communications_messages(id,conversation_id,ts,direction,text,at,group_id)
+         VALUES ('same','c','','in','Answer',1,'g');",
+    )
+    .unwrap();
+    let page = read().unwrap();
+    assert_eq!(page.entries.last().unwrap().text, "Answer");
+    assert_eq!(page.group.last.unwrap().text, "Send");
+
+    // Even the extra row read for pagination is now an answer. Only the
+    // independent summary can encounter the send's damaged photo.
+    db.0.execute_batch(
+        "WITH RECURSIVE replies(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM replies WHERE n<51)
+         INSERT INTO communications_messages(id,conversation_id,ts,direction,text,at,group_id)
+         SELECT 'reply'||n,'c',n,'in','Later',n+1,'g' FROM replies;",
+    )
+    .unwrap();
+    assert_eq!(read().unwrap().group.last.unwrap().id, "reply51");
+    db.exec(
+        "INSERT INTO communications_files(id,group_message_id,name,mime,size,status,added_at)
+         VALUES ('photo','same','photo.png','image/png',x'ff','kept',1)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(read().unwrap_err().code, "invalid_stored_record");
+}
+
+#[tokio::test]
 async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks_order() {
     let (_root, state, bot) = support::connected(DRIVERS_TEAM).await;
     let dsp = bot.dsp.clone();
