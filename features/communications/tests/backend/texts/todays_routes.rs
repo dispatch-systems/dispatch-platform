@@ -166,7 +166,7 @@ async fn todays_routes_lists_the_live_days_drivers_with_their_route_phone_and_te
 }
 
 #[tokio::test]
-async fn todays_routes_names_every_van_without_scanning_contacts_when_nobody_has_a_conversation() {
+async fn todays_routes_names_every_van_and_skips_contacts_until_an_unassigned_phone_texts() {
     support::install();
     let (_root, store, dsp) = dispatch_core::testing::bootstrapped();
     support::pair_own(&store, &dsp, "+12065550100");
@@ -192,7 +192,8 @@ async fn todays_routes_names_every_van_without_scanning_contacts_when_nobody_has
             .collect(),
     );
     let live = phones(&[("D100", "2065550101")]);
-    phoned(&state, &dsp, Some(&today), live, Vec::new()).await;
+    let earlier = vec![saved(day.yesterday().unwrap(), &[("D000", "5550000001")])];
+    phoned(&state, &dsp, Some(&today), live, earlier).await;
 
     // With no work conversations, the read stays bounded even with a large address book.
     let db = store.dsp(&dsp).unwrap();
@@ -203,8 +204,11 @@ async fn todays_routes_names_every_van_without_scanning_contacts_when_nobody_has
         [],
     )
     .unwrap();
-    let _budget = support::ReadBudget::new(&db.0);
-    let shown = read(&store, &state, &dsp).unwrap();
+    let bounded = || {
+        let _budget = support::ReadBudget::new(&db.0);
+        read(&store, &state, &dsp).unwrap()
+    };
+    let shown = bounded();
     assert_eq!(shown.day.as_deref(), Some(today.as_str()));
     assert!(shown.phones.is_empty());
     assert_eq!(shown.drivers.len(), 101);
@@ -218,4 +222,16 @@ async fn todays_routes_names_every_van_without_scanning_contacts_when_nobody_has
             .iter()
             .all(|each| each.today.van.as_deref() == Some(each.person.name.as_str()))
     );
+
+    // A driver's first text still needs no address book.
+    let id = texted(&state, &dsp, "+12065550101", "Ready", wave).await;
+    let assigned = bounded();
+    let conversation = assigned.drivers[100].conversation.as_ref().unwrap();
+    assert_eq!(conversation.last.as_ref().unwrap().id, id);
+
+    // Yesterday's work phone has nobody today, so show its saved name.
+    texted(&state, &dsp, "+15550000001", "Spare", wave).await;
+    let mixed = read(&store, &state, &dsp).unwrap();
+    assert_eq!(mixed.phones[0].with.name, "Contact 1");
+    assert!(mixed.phones[0].contact);
 }
