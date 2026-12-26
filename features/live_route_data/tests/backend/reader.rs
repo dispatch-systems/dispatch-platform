@@ -519,7 +519,9 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
         "transporterId":"other", "lastLocation":{"latitude":42,"longitude":181}
     }));
     let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
-    let lists = response(200, None, &list.to_string());
+    let json_response =
+        |body: &str| response(200, None, body).replace("text/html", "application/json");
+    let lists = json_response(&list.to_string());
     let mut wrong: serde_json::Value =
         serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
     wrong["itineraryDetails"]["companyId"] = json!("another");
@@ -527,8 +529,8 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
         response(200, None, key),
         lists.clone(),
         lists,
-        response(200, None, &wrong.to_string()),
-        response(200, None, &capture.itineraries[0].detail.text().unwrap()),
+        json_response(&wrong.to_string()),
+        json_response(&capture.itineraries[0].detail.text().unwrap()),
         response(428, None, ""),
     ])
     .await;

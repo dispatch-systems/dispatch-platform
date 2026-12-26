@@ -95,7 +95,10 @@ test('add merges a piece into a feature that exists: its slot entries, fields an
 
   // An API on Vans: its routes, its permission, its types' export, and the ts Cargo
   // feature.
-  const api = await add('api', '--to', 'vans');
+  // Give its collector test a name distinct from the test the API will add.
+  const tests = path.join(copy, 'features/vans/tests/api');
+  fs.renameSync(path.join(tests, 'vans.test.ts'), path.join(tests, 'fleet.test.ts'));
+  const { plan: api } = await planAdd(copy, ['api', '--to', 'vans']);
   const apiManifest = changed(api, 'features/vans/feature.rs');
   assert.match(apiManifest, /^mod api;$/m);
   assert.match(apiManifest, /routes: api::routes::routes,/);

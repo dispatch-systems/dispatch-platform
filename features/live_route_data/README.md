@@ -111,8 +111,7 @@ the dashboard read cache or browser.
   a provider URL returns `fixture: true`, for the page's local demo.
 - `GET /api/dsp/live-routes/{id}` opens one listed itinerary. Its native read shares the
   account gate and checks the session, member, switches, connection revision, scope and current
-  roster after admission and before returning data. A missing, stale or foreign route returns
-  404. The reader allows one selection at a time per DSP and shares its most recent answer
+  roster after admission and before returning data. A missing, stale or foreign route returns 404. The reader allows one selection at a time per DSP and shares its most recent answer
   until another selection or the next poll. Waiting and reading together have a twelve-second
   limit. Throttling slows the account's reads. A person challenge leaves the connection to
   its owner as on a list read. No browser opens for a selection.

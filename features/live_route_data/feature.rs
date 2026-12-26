@@ -33,9 +33,11 @@ pub const FEATURE: Feature = Feature {
     ..feature("live_route_data")
 };
 
+const PAGE: &str = FEATURE.switch.id;
+
 /// Whether this feature's background reader still has authority to run.
 pub(crate) fn enabled(db: &dispatch_core::db::Store, dsp: &str) -> dispatch_core::Result<bool> {
-    db.feature_enabled(dsp, FEATURE.switch.id)
+    db.feature_enabled(dsp, PAGE)
 }
 
 #[cfg(feature = "ts")]

@@ -143,11 +143,7 @@ fn current(
     {
         return Ok(None);
     }
-    for switch in [
-        crate::FEATURE.switch.id,
-        SWITCH,
-        dispatch_routes::FEATURE.switch.id,
-    ] {
+    for switch in [crate::PAGE, SWITCH, dispatch_routes::FEATURE.switch.id] {
         if db
             .feature_on_since(dsp, switch)?
             .is_some_and(|at| at > roster.started)
