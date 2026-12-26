@@ -190,6 +190,9 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
 }) => {
   const map = await openMap(page, dispatch);
   const fleetList = page.getByRole('region', { name: 'Drivers' });
+  await fleetList.getByRole('button', { name: 'Sort drivers' }).click();
+  await fleetList.getByRole('menuitemradio', { name: 'Route' }).click();
+  await expect(fleetList.locator('.lr-driver').first()).toContainText('CX101');
   const devonRow = fleetList.getByRole('button', { name: /Devon Whitaker/ });
   const tip = (name: RegExp) => map.locator('.lr-tip-anchor', { hasText: name });
   await devonRow.hover();

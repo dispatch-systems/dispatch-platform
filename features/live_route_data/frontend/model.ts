@@ -8,6 +8,24 @@ export const paces = {
   unknown: 'No pace',
 };
 export type Pace = keyof typeof paces;
+export const driverSorts = {
+  pace: 'Pace',
+  route: 'Route',
+  name: 'Name',
+  finish: 'Finish',
+  left: 'Stops left',
+  issues: 'Issues',
+} as const;
+export type DriverSort = keyof typeof driverSorts;
+export type SortDir = 'asc' | 'desc';
+export const defaultSortDir: Record<DriverSort, SortDir> = {
+  pace: 'asc',
+  route: 'asc',
+  name: 'asc',
+  finish: 'asc',
+  left: 'desc',
+  issues: 'desc',
+};
 export const states = { left: 'Left', completed: 'Done', issue: 'Issues' };
 export type StopState = keyof typeof states;
 export const stopTabs = { all: 'All', ...states };
@@ -62,6 +80,42 @@ export function valid(point: LivePoint | null): point is LivePoint {
 }
 export function matchesDriver(d: LiveDriver, query: string) {
   return [d.name, d.route, d.phone, d.van].some((value) => value?.toLowerCase().includes(query));
+}
+const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const paceOrder: Record<Pace, number> = {
+  late: 0,
+  behind: 1,
+  ahead: 2,
+  done: 3,
+  unknown: 4,
+};
+export function sortDrivers(drivers: LiveDriver[], by: DriverSort, dir: SortDir): LiveDriver[] {
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...drivers].sort((a, b) => {
+    let cmp = 0;
+    if (by === 'pace') {
+      const pa = pace(a);
+      const pb = pace(b);
+      if (pa === 'unknown' || pb === 'unknown') return pa === pb ? 0 : pa === 'unknown' ? 1 : -1;
+      cmp = (paceOrder[pa] - paceOrder[pb] || (a.delta ?? 0) - (b.delta ?? 0)) * sign;
+    } else if (by === 'route') {
+      if (!a.route || !b.route) cmp = a.route === b.route ? 0 : a.route ? -1 : 1;
+      else cmp = naturalCompare.compare(a.route, b.route) * sign;
+    } else if (by === 'name') {
+      cmp = naturalCompare.compare(a.name, b.name) * sign;
+    } else if (by === 'finish') {
+      if (a.finishAt == null || b.finishAt == null)
+        cmp = a.finishAt === b.finishAt ? 0 : a.finishAt != null ? -1 : 1;
+      else cmp = (a.finishAt - b.finishAt) * sign;
+    } else if (by === 'left') {
+      const leftA = Math.max(0, a.total - a.completed);
+      const leftB = Math.max(0, b.total - b.completed);
+      cmp = (leftA - leftB) * sign;
+    } else if (by === 'issues') {
+      cmp = (a.issues - b.issues) * sign;
+    }
+    return cmp || naturalCompare.compare(a.name, b.name);
+  });
 }
 export function matchesStop(s: LiveStop, query: string) {
   return (

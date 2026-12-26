@@ -8,6 +8,7 @@ import {
   nextStop,
   pace,
   paceLabel,
+  sortDrivers,
   stopState,
   valid,
   visibleStops,
@@ -131,4 +132,50 @@ test('deliveryScans clusters nearby scan points and flags far or issue scans', (
   assert.ok(distanceFeet(planned, closeA) > 30 && distanceFeet(planned, closeA) < 45);
   assert.equal(formatDistance(38.4), '38 ft');
   assert.equal(formatDistance(1584), '0.3 mi');
+});
+
+test('sortDrivers orders by pace, natural route code, name, finish time, stops left and issues', () => {
+  const a: LiveDriver = {
+    ...driver,
+    id: 'a',
+    name: 'Zoe Ray',
+    route: 'CX10',
+    delta: 5,
+    completed: 12,
+    total: 20,
+    finishAt: 300,
+    issues: 0,
+  };
+  const b: LiveDriver = {
+    ...driver,
+    id: 'b',
+    name: 'Amy Lin',
+    route: 'CX2',
+    delta: -12,
+    completed: 5,
+    total: 25,
+    finishAt: 500,
+    issues: 3,
+  };
+  const c: LiveDriver = {
+    ...driver,
+    id: 'c',
+    name: 'Max Cole',
+    route: null,
+    delta: null,
+    pace: null,
+    completed: 10,
+    total: 15,
+    finishAt: null,
+    issues: 1,
+  };
+  const ids = (list: LiveDriver[]) => list.map((d) => d.id);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'asc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'desc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'route', 'asc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'route', 'desc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'name', 'asc')), ['b', 'c', 'a']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'finish', 'asc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'left', 'desc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'issues', 'desc')), ['b', 'c', 'a']);
 });
