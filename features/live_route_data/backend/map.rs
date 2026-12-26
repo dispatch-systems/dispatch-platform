@@ -21,7 +21,7 @@ use dispatch_cortex::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 use tokio::{sync::Mutex as AsyncMutex, time::timeout_at};
@@ -184,12 +184,40 @@ fn selected(db: &Store, state: &State, member: &Context, id: &str) -> Result<Arc
     let dsp = &member.dsp.id;
     let schedule = READER.schedule(db, dsp)?.ok_or_else(missing)?;
     let roster = current(db, state, dsp, schedule)?.ok_or_else(missing)?;
-    ensure(
-        roster.drivers.iter().any(|d| d.id() == id),
-        "not_found",
-        404,
-    )?;
+    ensure(roster.driver(id).is_some(), "not_found", 404)?;
     Ok(roster)
+}
+
+/// The authorization gate can stop a read but does not return a roster. Keep
+/// the replacement only when that very check admitted the same assignment.
+struct Attempt {
+    state: Arc<State>,
+    access: Dsp,
+    member: Context,
+    id: String,
+    roster: Arc<Roster>,
+    replacement: OnceLock<Arc<Roster>>,
+}
+
+impl Attempt {
+    fn check(&self, db: &Store) -> Result<()> {
+        let member = self.access.revalidate(db, &self.member)?;
+        let current = selected(db, &self.state, &member, &self.id)?;
+        if Arc::ptr_eq(&current, &self.roster) {
+            return Ok(());
+        }
+        if self.roster.same_assignment(&current, &self.id) {
+            let _ = self.replacement.set(current);
+        }
+        Err(missing())
+    }
+
+    fn revalidate(self: Arc<Self>) -> Pending<'static, ()> {
+        Box::pin(async move {
+            let state = self.state.clone();
+            state.read(move |db| self.check(db)).await
+        })
+    }
 }
 
 pub(crate) async fn detail(
@@ -199,34 +227,38 @@ pub(crate) async fn detail(
     id: String,
 ) -> Result<Arc<LiveRouteDetail>> {
     let (server, who, asked) = (state.clone(), member.clone(), id.clone());
-    let roster = state
+    let mut roster = state
         .read(move |db| selected(db, &server, &who, &asked))
         .await?;
     let dsp = member.dsp.id.clone();
-    let check = {
-        let (server, expected, id) = (state.clone(), roster.clone(), id.clone());
-        move || -> Pending<'static, ()> {
-            let (state, expected, id, member) =
-                (server.clone(), expected.clone(), id.clone(), member.clone());
-            let server = state.clone();
-            Box::pin(async move {
-                state
-                    .read(move |db| {
-                        let member = access.revalidate(db, &member)?;
-                        let current = selected(db, &server, &member, &id)?;
-                        ensure(Arc::ptr_eq(&current, &expected), "not_found", 404)
-                    })
-                    .await
-            })
+    let until = tokio::time::Instant::now() + DEADLINE;
+    let _turn = timeout_at(until, roster.turn.clone().lock_owned())
+        .await
+        .map_err(|_| unavailable())?;
+    // A poll may finish during admission or while the route is in flight. Stop
+    // the old read, then use the new poll's reader and shared answer, keeping
+    // the same turn and deadline. Only an equivalent assignment can continue.
+    let answer = loop {
+        let attempt = Arc::new(Attempt {
+            state: state.clone(),
+            access,
+            member: member.clone(),
+            id: id.clone(),
+            roster: roster.clone(),
+            replacement: OnceLock::new(),
+        });
+        let gate = attempt.clone();
+        let check = move || gate.clone().revalidate();
+        let answer = timeout_at(until, roster.open(&id, &check))
+            .await
+            .map_err(|_| unavailable())?;
+        match attempt.replacement.get() {
+            Some(next) if matches!(&answer, Err(error) if error.code == "not_found") => {
+                roster = next.clone();
+            }
+            _ => break answer,
         }
     };
-    let until = tokio::time::Instant::now() + DEADLINE;
-    let _turn = timeout_at(until, roster.turn.lock())
-        .await
-        .map_err(|_| unavailable())?;
-    let answer = timeout_at(until, roster.open(&id, &check))
-        .await
-        .map_err(|_| unavailable())?;
     match answer {
         Err(error) if error.is(Code::CaptchaRequired) => {
             let (state, revision) = (state.clone(), roster.revision);
@@ -242,6 +274,21 @@ pub(crate) async fn detail(
 }
 
 impl Roster {
+    fn driver(&self, id: &str) -> Option<&shape::Driver> {
+        self.drivers.iter().find(|driver| driver.id() == id)
+    }
+
+    fn same_assignment(&self, next: &Self, id: &str) -> bool {
+        Arc::ptr_eq(&self.turn, &next.turn)
+            && self.revision == next.revision
+            && self.request == next.request
+            && self.scope == next.scope
+            && self
+                .driver(id)
+                .zip(next.driver(id))
+                .is_some_and(|(old, new)| old.transporter == new.transporter)
+    }
+
     async fn open(&self, id: &str, check: &routes::Authority) -> Result<Arc<LiveRouteDetail>> {
         let mut selected = self.selected.lock().await;
         if let Some(detail) = &selected.detail
@@ -250,11 +297,7 @@ impl Roster {
             check().await?;
             return Ok(detail.clone());
         }
-        let driver = self
-            .drivers
-            .iter()
-            .find(|d| d.id() == id)
-            .ok_or_else(missing)?;
+        let driver = self.driver(id).ok_or_else(missing)?;
         let server = self.server.upgrade().ok_or_else(missing)?;
         let capture = if demo(&server.config) {
             let request = self.request.clone();

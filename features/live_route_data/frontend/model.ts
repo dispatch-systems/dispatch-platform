@@ -8,7 +8,7 @@ export const paces = {
   unknown: 'No pace',
 };
 export type Pace = keyof typeof paces;
-export const states = { left: 'Left', delivered: 'Delivered', issue: 'Issues' };
+export const states = { left: 'Left', completed: 'Completed', issue: 'Issues' };
 export type StopState = keyof typeof states;
 
 /** A count from the current plan takes precedence over a broad risk flag. */
@@ -39,9 +39,7 @@ export function initials(name: string) {
 }
 export function stopState(s: LiveStop): StopState {
   if (s.packages.some((p) => p.status === 'issue')) return 'issue';
-  return s.packages.length && s.packages.every((p) => p.status === 'delivered')
-    ? 'delivered'
-    : 'left';
+  return s.packages.some((p) => p.status === 'left') ? 'left' : 'completed';
 }
 export function valid(point: LivePoint | null): point is LivePoint {
   return (

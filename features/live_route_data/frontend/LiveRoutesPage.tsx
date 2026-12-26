@@ -32,7 +32,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const matching = drivers.filter((d) => matchesDriver(d, query.trim().toLowerCase()));
   const visible = matching.filter((d) => !group || pace(d) === group);
-  const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'delivered');
+  const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
 
   function filter(value: StopState | undefined, text: string) {
     setTab(value);

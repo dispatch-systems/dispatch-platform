@@ -202,6 +202,8 @@
   --lr-ink: var(--primary);
 }
 .lr-board [data-pace='unknown'],
+.lr-board [data-state='completed'],
+.lr-board [data-state='picked_up'],
 .lr-board [data-state='delivered'] {
   --lr-color: #687280;
   --lr-ink: var(--muted-foreground);

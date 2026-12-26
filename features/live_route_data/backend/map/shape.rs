@@ -159,7 +159,8 @@ pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<Liv
 
 fn parcel(task: RouteTask) -> LiveParcel {
     let status = match task.task_state.as_deref() {
-        Some("DELIVERED" | "PICKED_UP") => "delivered",
+        Some("DELIVERED") => "delivered",
+        Some("PICKED_UP") => "picked_up",
         Some(
             "UNDELIVERABLE" | "DELIVERY_ATTEMPTED" | "REJECTED" | "RETURNED" | "LOST" | "DAMAGED",
         ) => "issue",
@@ -183,6 +184,9 @@ pub(super) fn detail(capture: ItineraryCapture, at: i64) -> Result<LiveRouteDeta
     let stops = live_stops(&capture)?
         .into_iter()
         .enumerate()
+        // Routes removes tasks belonging to another driver. Leave the original
+        // numbering intact, but do not advertise an empty stop as upcoming work.
+        .filter(|(_, (stop, _))| !stop.tasks.is_empty())
         .map(|(index, (stop, expected_at))| {
             let position = stop
                 .address

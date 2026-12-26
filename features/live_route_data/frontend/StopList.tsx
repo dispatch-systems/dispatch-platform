@@ -4,6 +4,13 @@ import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import { states, stopState, visibleStops, type Clock, type StopState } from './model.js';
 
+const packageLabels: Record<string, string> = {
+  picked_up: 'Picked up',
+  delivered: 'Delivered',
+  issue: 'Issue',
+  left: 'On van',
+};
+
 const count = (s: LiveStop) =>
   s.packages.length + (s.packages.length === 1 ? ' package' : ' packages');
 
@@ -23,9 +30,7 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
             </small>
           )}
         </span>
-        <span data-state={p.status}>
-          {p.status === 'issue' ? 'Issue' : p.status === 'delivered' ? 'Delivered' : 'On van'}
-        </span>
+        <span data-state={p.status}>{packageLabels[p.status] ?? p.status}</span>
         <ChevronDown size={14} />
       </button>
       <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
