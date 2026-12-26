@@ -11,7 +11,7 @@ use dispatch_cortex::{self as cortex, discovery::Scope, meals::Writer};
 use dispatch_paycom::{self as paycom, fixtures, timecards::Checkpoint};
 use dispatch_timecard::TimecardStore;
 use serde_json::json;
-use std::os::unix::fs::PermissionsExt;
+use std::{os::unix::fs::PermissionsExt, sync::Arc};
 
 #[tokio::test]
 async fn driver_results_overlay_both_views_without_publishing_and_revert_on_failure() -> Result<()>
@@ -103,10 +103,13 @@ async fn driver_results_overlay_both_views_without_publishing_and_revert_on_fail
             let range =
                 db.live_results_range(&tenant, paycom::PROVIDER, "2026-01-18", "2026-01-20")?;
             assert_eq!(range.len(), 2);
+            let metadata = &range["2026-01-18"][0].0;
+            assert!(Arc::ptr_eq(metadata, &range["2026-01-19"][0].0));
             // Read a day at a time, each day holds what the wider read did.
             for day in ["2026-01-18", "2026-01-19"] {
                 let alone = db.live_results_range(&tenant, paycom::PROVIDER, day, day)?;
                 assert_eq!(range[day], alone[day]);
+                assert!(!Arc::ptr_eq(metadata, &alone[day][0].0));
                 assert_eq!(range[day][0].1.len(), 1);
             }
             let comparison = db

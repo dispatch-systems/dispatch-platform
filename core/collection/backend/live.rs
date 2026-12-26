@@ -8,9 +8,9 @@ use crate::{
 };
 use rusqlite::params;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
-pub type LiveResults = Vec<(Value, Vec<Value>)>;
+pub type LiveResults = Vec<(Arc<Value>, Vec<Value>)>;
 
 // No collection survives a restart, so neither do its live rows.
 pub fn reset(db: &Db) -> Result<()> {
@@ -71,6 +71,7 @@ impl Store {
                         .or_default()
                         .push(serde_json::from_str(&data)?);
                 }
+                let metadata = Arc::new(metadata);
                 let mut date = start;
                 while date <= end {
                     let day = date.to_string();
