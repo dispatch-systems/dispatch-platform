@@ -31,6 +31,7 @@ use dispatch_core::{
     db::{Store, now},
     server::http::input::Reply,
 };
+use jiff::tz::TimeZone;
 use serde_json::json;
 use std::{collections::HashMap, sync::Arc};
 
@@ -383,6 +384,7 @@ pub fn opened(
             more,
             includes_latest: false,
         },
+        None,
     )
 }
 /// The window of the conversation `id` of the line `line` around `anchor`, a text's place and how
@@ -393,9 +395,9 @@ pub(crate) fn window(
     people: &People,
     numbers: &Numbers,
     dsp: &str,
-    line: Option<&str>,
-    id: &str,
+    (line, id): (Option<&str>, &str),
     anchor: Option<(&str, usize)>,
+    workday_zone: Option<&TimeZone>,
 ) -> Result<Window> {
     let kept = found(db, dsp, line, id)?;
     let parsed = anchor
@@ -413,7 +415,7 @@ pub(crate) fn window(
     let start = rows.messages.len().saturating_sub(PAGE);
     let latest = separate.as_deref().unwrap_or(&rows.messages[start..]);
     let latest_workdays = match &kept.driver {
-        Some((source, driver)) => workdays::of(db, dsp, source, driver, latest)?,
+        Some((source, driver)) => workdays::of(db, dsp, source, driver, latest, workday_zone)?,
         None => Vec::new(),
     };
     let page = assembled(
@@ -427,6 +429,7 @@ pub(crate) fn window(
             more: rows.has_before,
             includes_latest: !rows.has_after,
         },
+        workday_zone,
     )?;
     let latest = match separate {
         Some(texts) => messages(people, numbers, texts),
@@ -459,6 +462,7 @@ fn assembled(
     dsp: &str,
     kept: TextConversation,
     selection: Selection,
+    workday_zone: Option<&TimeZone>,
 ) -> Result<ConversationMessages> {
     let person = whose(people, &kept).filter(|_| kept.line.is_none());
     let (today, working, workdays) = match &kept.driver {
@@ -489,7 +493,7 @@ fn assembled(
             (
                 today,
                 working,
-                workdays::of(db, dsp, source, driver, &selection.texts)?,
+                workdays::of(db, dsp, source, driver, &selection.texts, workday_zone)?,
             )
         }
         // Someone texting from their own number: the route they drive today, for its van.

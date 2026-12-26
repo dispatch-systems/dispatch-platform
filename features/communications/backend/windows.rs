@@ -209,7 +209,12 @@ fn read_inner(
                 let numbers = numbers
                     .as_ref()
                     .ok_or_else(|| Error::new("communications_origins_invariant", 500))?;
-                texts::reading::window(db, &people, numbers, dsp, line, id, anchor)?
+                // Only the GET holds the DSP stable across both workday reads.
+                let workday_zone = match origins {
+                    Origins::Admitted(_) => zone.as_ref(),
+                    _ => None,
+                };
+                texts::reading::window(db, &people, numbers, dsp, (line, id), anchor, workday_zone)?
             }
         };
         let context = context::read(
