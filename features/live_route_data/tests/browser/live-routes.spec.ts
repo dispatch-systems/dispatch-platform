@@ -15,7 +15,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   }
   await login(page);
   await openDsp(page, 'Northline Logistics');
-  await page.getByRole('button', { name: 'Live Routes', exact: true }).click();
+  await page.getByRole('link', { name: 'Live Routes', exact: true }).click();
   const map = page.getByRole('region', { name: 'Route map' });
   const driver = map.getByRole('button', { name: /Devon Whitaker/ });
   await expect(driver).toBeVisible();
@@ -26,7 +26,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   const list = page.getByRole('region', { name: 'Driver stops' });
   const issue = map.getByRole('button', { name: /^Stop 40 ·/ });
   const done = map.getByRole('button', { name: /^Stop 41 ·/ });
-  await expect(done).toHaveText('41');
+  await expect(done.getByText('41', { exact: true })).toBeVisible();
   // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
   const aligned = async () => {
     const [a, b] = await Promise.all([issue.boundingBox(), done.boundingBox()]);
@@ -49,13 +49,16 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     'true',
   );
   await map.getByRole('button', { name: 'Fit map' }).click();
+  await expect(issue).toBeInViewport();
   await issue.click();
   await expect(list.getByRole('button', { name: /Issues/ })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
   await list.getByRole('button', { name: /TBA.*Issue/ }).click();
-  await expect(list.getByText('Customer unavailable')).toBeVisible();
+  await expect(
+    list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),
+  ).toBeVisible();
   await expect(list.getByRole('button', { name: /TBA.*Delivered/ })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let seed = 6721;
