@@ -37,17 +37,19 @@ fn prefix(key: &str) -> String {
 
 fn batch_jobs(store: &Store, id: &str, key: &str) -> Result<Vec<JobRow>> {
     let prefix = prefix(key);
-    Ok(store
-        .jobs_keyed(id, &prefix, paycom::timecards::JOB_KIND)?
-        .into_iter()
-        .filter(|row| {
-            let suffix = row.idempotency_key.strip_prefix(&prefix).unwrap_or("");
-            suffix == "paycom"
-                || suffix
-                    .strip_prefix("cortex:")
-                    .is_some_and(|date| dispatch_core::foundation::validate::date(date).is_ok())
-        })
-        .collect())
+    let rows = store.jobs_keyed(id, &prefix, paycom::timecards::JOB_KIND)?;
+    Ok(batch_rows(rows, &prefix))
+}
+
+fn batch_rows(mut rows: Vec<JobRow>, prefix: &str) -> Vec<JobRow> {
+    rows.retain(|row| {
+        let suffix = row.idempotency_key.strip_prefix(prefix).unwrap_or("");
+        suffix == "paycom"
+            || suffix
+                .strip_prefix("cortex:")
+                .is_some_and(|date| dispatch_core::foundation::validate::date(date).is_ok())
+    });
+    rows
 }
 
 fn batch_period(rows: &[JobRow]) -> Result<Option<EmployeeTimecardPeriod>> {
@@ -221,14 +223,14 @@ pub(crate) fn employee_sync_status(
     request_id: Option<&str>,
 ) -> Result<EmployeeSyncStatus> {
     store.timecard_period(id, None, None, Some(period))?;
-    let key = if let Some(key) = request_id {
-        Some(key.to_owned())
+    let (key, rows) = if let Some(key) = request_id {
+        (Some(key.to_owned()), batch_jobs(store, id, key)?)
     } else {
         // Do not use the recent-jobs listing: another busy owner can push a date's job
         // outside its 200-row window while the batch is still relevant.
-        store
-            .jobs_keyed(id, "employees:", paycom::timecards::JOB_KIND)?
-            .into_iter()
+        let history = store.jobs_keyed(id, "employees:", paycom::timecards::JOB_KIND)?;
+        let key = history
+            .iter()
             .filter(|row| {
                 if row.kind.as_str() != paycom::timecards::JOB_KIND {
                     return false;
@@ -244,13 +246,16 @@ pub(crate) fn employee_sync_status(
                     .strip_prefix("employees:")?
                     .strip_suffix(":paycom")
                     .map(str::to_owned)
-            })
+            });
+        // jobs_keyed already sorted these rows by Paycom first, then by key.
+        let mut rows = key
+            .as_deref()
+            .map(|key| batch_rows(history, &prefix(key)))
+            .unwrap_or_default();
+        // Release the rest of the history's capacity before parsing the day requests.
+        rows.shrink_to_fit();
+        (key, rows)
     };
-    let rows = key
-        .as_deref()
-        .map(|key| batch_jobs(store, id, key))
-        .transpose()?
-        .unwrap_or_default();
     status(store, id, period, key.as_deref(), rows)
 }
 
