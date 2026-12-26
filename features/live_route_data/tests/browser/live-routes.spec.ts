@@ -10,7 +10,7 @@ import {
   openDsp,
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import type { LiveDriver, LiveRoutes } from '../../api/index.js';
+import type { LiveDriver, LiveRouteDetail, LiveRoutes } from '../../api/index.js';
 
 async function openMap(page: Page, dispatch: Dispatch) {
   const owner = await dispatch.client();
@@ -86,7 +86,8 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     issues: 0,
     finishAt: null,
   });
-  const drivers = [driver('Alex Gray', -116.39), driver('Casey Lee', -116.38)];
+  const alex = driver('Alex Gray', -116.39);
+  const drivers = [alex, driver('Casey Lee', -116.38)];
   async function refresh(rows: LiveDriver[]) {
     fleet.drivers = rows;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -94,6 +95,47 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   const west = map.getByRole('button', { name: /Alex Gray/ });
   const east = map.getByRole('button', { name: /Casey Lee/ });
   const separation = async () => (await east.boundingBox())!.x - (await west.boundingBox())!.x;
+  // A route can already have mapped stops before the first driver reports a position.
+  await page.route('**/api/dsp/live-routes/*', (route) =>
+    route.fulfill({
+      json: {
+        id: alex.id,
+        updatedAt: null,
+        stops: [
+          {
+            id: 'stop',
+            number: 2,
+            address: '200 Example St',
+            position: alex.position,
+            expectedAt: null,
+            plannedAt: null,
+            packages: [
+              {
+                id: 'parcel',
+                status: 'left',
+                tracking: null,
+                order: null,
+                reason: null,
+                startAt: null,
+                endAt: null,
+                executedAt: null,
+                task: 'Delivery',
+              },
+            ],
+          },
+        ],
+      } satisfies LiveRouteDetail,
+    }),
+  );
+  await refresh([{ ...alex, position: null }]);
+  await page
+    .getByRole('region', { name: 'Drivers' })
+    .getByRole('button', { name: /Alex Gray/ })
+    .click();
+  const stop = map.getByRole('button', { name: /^Stop 2 ·/ });
+  await expect(stop).toBeInViewport();
+  await map.getByRole('button', { name: 'All drivers' }).click();
+  await expect(stop).toHaveCount(0);
   await refresh(drivers);
   await expect(west).toBeInViewport();
   await expect(east).toBeInViewport();
