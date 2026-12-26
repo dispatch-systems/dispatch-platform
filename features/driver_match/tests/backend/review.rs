@@ -121,14 +121,24 @@ fn a_contact_only_two_share_pairs_them_even_within_one_source() {
 }
 #[test]
 fn days_worked_count_only_where_both_sources_were_collected() {
-    let [first, second, third, fourth, ninth] =
-        [1, 2, 3, 4, 9].map(|day| format!("2026-09-{day:02}"));
-    let clocked = BTreeSet::from([&first, &second, &fourth]);
-    let drove = BTreeSet::from([&first, &second, &third, &fourth, &ninth]);
-    let paycom = BTreeSet::from([&first, &second, &third, &fourth]);
-    let amazon = BTreeSet::from([&first, &second, &third, &fourth, &ninth]);
+    let [first, second, third, fourth, fifth, ninth] =
+        [1, 2, 3, 4, 5, 9].map(|day| format!("2026-09-{day:02}"));
+    // An inspection shows the driver at work on the second, outside Amazon's coverage.
+    let clocked = BTreeSet::from([&first, &second, &fourth, &fifth]);
+    let drove = BTreeSet::from([&first, &second, &third, &fourth, &fifth, &ninth]);
+    let paycom = BTreeSet::from([&first, &second, &third, &fourth, &fifth]);
+    let amazon = BTreeSet::from([&first, &third, &fourth, &fifth, &ninth]);
     let days = worked_days(&drove, &clocked, &amazon, &paycom).unwrap();
     assert_eq!((days.same, days.of), (Some(3), Some(4)));
+
+    let one_day = BTreeSet::from([&second, &fourth]);
+    assert!(worked_days(&drove, &clocked, &amazon, &one_day).is_none());
+    let two_days = BTreeSet::from([&third, &fourth]);
+    let days = worked_days(&drove, &clocked, &amazon, &two_days).unwrap();
+    assert_eq!(
+        (days.same, days.of, days.supports),
+        (Some(1), Some(2), true)
+    );
 }
 #[test]
 fn strong_needs_the_last_name_and_a_short_form_or_every_day() {
