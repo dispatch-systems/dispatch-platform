@@ -163,10 +163,12 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   the days collected, a driver's itineraries over some days at the DSP's station, and every driver's
   on one day (`day`), each with its route, van, wave, times, stops, packages delivered, not
   delivered and taken off, and every package not delivered by tracking ID, with which of those days
-  were collected and which were read while under way. Today, read by a Today so far schedule or a
-  snapshot asked for, is there as its last read left it, not complete, until the day's final read
-  replaces it. A driver without a route didn't drive only on a complete day: one read while under
-  way may be read before dispatch. Never addresses, locations or order IDs, nor a phone number but a
+  were collected and which were read while under way. `itineraries` reads the same driver's routes
+  in the same order with package counts alone, omitting collection coverage and individual packages.
+  Today, read by a Today so far schedule or a snapshot asked for, is there as its last read left
+  it, not complete, until the day's final read replaces it. A driver without a route didn't drive
+  only on a complete day: one read while under way may be read before dispatch.
+  Never addresses, locations or order IDs, nor a phone number but a
   work phone's. IDs are matched exactly, and none reads the days alone. It refuses a day that isn't
   YYYY-MM-DD (`invalid_date`); and `from` after `to`, more than 366 days (`MOST_DAYS`), more than 16
   IDs (`MOST_IDS`), or an ID that's empty or over 128 characters (`MOST_ID_LENGTH`,

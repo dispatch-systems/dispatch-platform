@@ -33,6 +33,22 @@ pub trait DriverRoutes: Send + Sync {
     /// IDs, or an ID that's empty or over `MOST_ID_LENGTH` characters.
     fn routes(&self, db: &Store, dsp: &str, ids: &[String], from: &str, to: &str)
     -> Result<Driven>;
+    /// The itineraries from `routes`, in the same order and with the same limits, without the
+    /// days collected or individual package details. Counts remain, but `undelivered` is empty.
+    fn itineraries(
+        &self,
+        db: &Store,
+        dsp: &str,
+        ids: &[String],
+        from: &str,
+        to: &str,
+    ) -> Result<Vec<RouteDay>> {
+        let mut routes = self.routes(db, dsp, ids, from, to)?.routes;
+        for route in &mut routes {
+            route.undelivered.clear();
+        }
+        Ok(routes)
+    }
     /// What every driver drove on `day`, YYYY-MM-DD in the DSP's own time, each itinerary by
     /// the ID that drove it, and whether the day was collected. Routes refuses a day that isn't
     /// YYYY-MM-DD with `invalid_date`.
@@ -111,7 +127,7 @@ pub struct RouteDay {
     pub breaks_secs: Option<i64>,
     pub overtime_secs: Option<i64>,
     /// Every package to drop off that wasn't delivered, in the order they were attempted: none in
-    /// live route data, which only counts them.
+    /// live route data or from `DriverRoutes::itineraries`, which only count them.
     pub undelivered: Vec<Undelivered>,
 }
 

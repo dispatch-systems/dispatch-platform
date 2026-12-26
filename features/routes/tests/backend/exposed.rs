@@ -76,6 +76,19 @@ async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
     assert_eq!(package.reason, None);
     assert!(package.attempted_at.is_some());
 
+    // A workday label needs the same itinerary even on a partial day, without package details.
+    let itineraries = offered
+        .itineraries(&db, &dsp, &driver, &day(3), &day(0))
+        .unwrap();
+    assert_eq!(itineraries.len(), 2);
+    for (route, expected) in itineraries.iter().zip([day(2), day(0)]) {
+        assert_eq!(route.day, expected);
+        assert_eq!(route.route_code.as_deref(), Some("CX102"));
+        assert_eq!(route.vin.as_deref(), Some("1FTFIXTURE00000"));
+        assert_eq!((route.stops, route.not_delivered), (2, 1));
+        assert!(route.undelivered.is_empty());
+    }
+
     // Every ID a person holds is read; a driver who wasn't out has collected days and no routes.
     let both = offered
         .routes(&db, &dsp, &ids(&["driver-1", "driver-2"]), &day(3), &day(0))
@@ -141,6 +154,10 @@ async fn driver_routes_reads_a_drivers_days_only_while_routes_is_on() {
         (longer, day(3), day(0), "invalid_input"),
     ] {
         let refused = offered.routes(&db, &dsp, &asked, &from, &to).unwrap_err();
+        assert_eq!(refused.code, code, "{asked:?} {from} {to}");
+        let refused = offered
+            .itineraries(&db, &dsp, &asked, &from, &to)
+            .unwrap_err();
         assert_eq!(refused.code, code, "{asked:?} {from} {to}");
     }
 
