@@ -229,15 +229,15 @@ pub fn answered(
 /// The work conversations not waiting on the live day before `before`, of any day, the latest
 /// first, a page of them, and whether there are more: one waiting since a day before it, as
 /// waiting counts only on the live day, among them, done. Those waiting on the live day are
-/// listed as waiting, so it reads past as many as wait, for a page of the rest.
+/// listed as waiting, so it reads past as many as wait (`waiting`), for a page of the rest.
 pub fn answered_work(
     db: &Store,
     people: &People,
     numbers: &Numbers,
     dsp: &str,
     before: Option<(i64, &str)>,
+    waiting: usize,
 ) -> Result<(Vec<Conversation>, bool)> {
-    let waiting = live_day::waiting(db, dsp)?.len();
     let kept = db.latest_communications_work(dsp, before, PAGE + 1 + waiting)?;
     let mut answered: Vec<_> = live_day::slated(db, dsp, kept)?
         .into_iter()
@@ -261,7 +261,10 @@ pub fn older(
     let people = People::read(db, state, dsp)?;
     let numbers = Numbers::read(db, dsp, line)?;
     let (conversations, more) = match kind {
-        ConversationKind::Work => answered_work(db, &people, &numbers, dsp, Some(before))?,
+        ConversationKind::Work => {
+            let waiting = live_day::waiting(db, dsp)?.len();
+            answered_work(db, &people, &numbers, dsp, Some(before), waiting)?
+        }
         _ => answered(db, &people, &numbers, dsp, line, Some(before))?,
     };
     Ok(Conversations {

@@ -26,6 +26,8 @@ static HELD: Known<Held> = Known::new();
 #[derive(Default)]
 struct Held {
     day: Option<String>,
+    /// When the day changes during a read, what the first observation sees.
+    first_day: Option<Option<String>>,
     routes: Vec<RouteDay>,
     phones: Vec<DriverPhone>,
 }
@@ -59,7 +61,9 @@ impl LiveRouteData for Live {
         DRIVERS
     }
     fn live_day(&self, _: &Store, dsp: &str) -> Result<Option<String>> {
-        Ok(HELD.of(dsp, |held| held.day.clone()))
+        Ok(HELD.of(dsp, |held| {
+            held.first_day.take().unwrap_or_else(|| held.day.clone())
+        }))
     }
     /// The live day's routes, while it holds one.
     fn day(&self, _: &Store, dsp: &str) -> Result<Driven> {
@@ -84,4 +88,65 @@ impl LiveRouteData for Live {
             false => DayPhones::Uncollected,
         })
     }
+}
+
+#[tokio::test]
+async fn the_overview_sizes_the_answered_page_by_who_waits_when_it_reads_that_page() {
+    use crate::backend::{inbox, model::PAGE};
+    use dispatch_core::{State, testing};
+    use rusqlite::params;
+
+    super::install();
+    let (_root, db, dsp) = testing::bootstrapped();
+    let phone = super::pair_own(&db, &dsp, "+12065550100");
+    let state = State::new(db.config.clone()).unwrap();
+    let day = "2026-03-08";
+    let at = dispatch_core::db::millis("2026-03-08T18:00:00Z").unwrap();
+    let data = db.dsp(&dsp).unwrap();
+    // One unanswered text, newer than a page and one more answered conversation.
+    data.exec(
+        "INSERT INTO communications_text_conversations(id,kind,source,driver_id,state,last_at) \
+         VALUES ('new','work','drivers','A1','waiting',?)",
+        [at],
+    )
+    .unwrap();
+    data.exec(
+        "INSERT INTO phones_texts \
+         (id,device_id,direction,origin,number,body,at,change,conversation_id) \
+         VALUES ('ask',?,'in','phone','+12065550101','Which van?',?,1,'new')",
+        params![phone, at],
+    )
+    .unwrap();
+    for i in 0..=PAGE {
+        data.exec(
+            "INSERT INTO communications_text_conversations(id,kind,source,driver_id,last_at) \
+             VALUES (?1,'work','drivers',?1,?2)",
+            params![format!("answered-{i}"), at - 1 - i as i64],
+        )
+        .unwrap();
+    }
+    let overview = || inbox::overview(&db, &state, &dsp, None, "me", None).unwrap();
+    // Nothing waits at first. By the answered read the new text waits, so it takes one
+    // more row to see that there is a second page.
+    HELD.of(&dsp, |held| {
+        held.first_day = Some(None);
+        held.day = Some(day.into());
+    });
+    let listed = overview();
+    assert_eq!((listed.waiting, listed.conversations.len()), (0, PAGE));
+    assert!(listed.more_work);
+
+    // When the day ends instead, the new text counts toward the page. Reading one extra
+    // row would reach the malformed conversation beyond the lookahead.
+    data.exec(
+        "UPDATE communications_text_conversations SET waiting_since='bad' WHERE id=?",
+        [format!("answered-{PAGE}")],
+    )
+    .unwrap();
+    HELD.of(&dsp, |held| {
+        held.first_day = Some(held.day.take());
+    });
+    let listed = overview();
+    assert_eq!(listed.waiting, 1);
+    assert!(listed.more_work);
 }

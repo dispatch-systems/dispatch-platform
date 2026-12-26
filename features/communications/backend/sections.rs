@@ -42,8 +42,9 @@ pub const TODAYS_ROUTES: Section = Section {
     offered: todays_routes::offered,
     waiting: |db, dsp, _| Ok(live_day::waiting(db, dsp)?.len()),
     listed: |r| {
-        let waiting = live_day::waiting(r.db, r.dsp)?;
-        let (answered, more) = reading::answered_work(r.db, r.people, r.numbers, r.dsp, None)?;
+        let (waiting, count) = live_day::waiting_for_page(r.db, r.dsp)?;
+        let (answered, more) =
+            reading::answered_work(r.db, r.people, r.numbers, r.dsp, None, count)?;
         Ok(Listed {
             waiting: reading::conversations(r.db, r.people, r.numbers, r.dsp, waiting)?,
             answered,
