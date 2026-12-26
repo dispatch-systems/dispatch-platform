@@ -206,20 +206,27 @@ pub fn waiting(
             phones: texts::held_phones(db, dsp, line)?,
         })
     };
-    if waiting.is_empty() && texted.is_empty() {
-        return answer(Vec::new(), Vec::new());
-    }
-    let ids: Vec<String> = waiting.iter().map(|each| each.id.clone()).collect();
-    let written = db.latest_communications_written(dsp, &ids)?;
-    let of: Vec<String> = written
-        .iter()
-        .map(|each| each.conversation.clone())
-        .collect();
+    let slack = if waiting.is_empty() {
+        if texted.is_empty() {
+            return answer(Vec::new(), Vec::new());
+        }
+        None
+    } else {
+        let ids: Vec<String> = waiting.iter().map(|each| each.id.clone()).collect();
+        Some(db.latest_communications_written(dsp, &ids)?)
+    };
     let people = People::read(db, state, dsp)?;
-    let mut written: HashMap<String, Message> = of
-        .into_iter()
-        .zip(conversations::messages(db, &people, dsp, written)?)
-        .collect();
+    let mut written: HashMap<String, Message> = if let Some(written) = slack {
+        let of: Vec<String> = written
+            .iter()
+            .map(|each| each.conversation.clone())
+            .collect();
+        of.into_iter()
+            .zip(conversations::messages(db, &people, dsp, written)?)
+            .collect()
+    } else {
+        HashMap::new()
+    };
     let mut latest: Vec<(Option<i64>, WaitingMessage)> = waiting
         .iter()
         .filter_map(|conversation| {
