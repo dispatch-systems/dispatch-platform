@@ -57,11 +57,14 @@ pub fn read(db: &Store, state: &State, dsp: &str) -> Result<TodaysRoutes> {
         }
     }
     let people = People::read(db, state, dsp)?;
-    let numbers = Numbers::read(db, dsp, None)?;
-    let (mut theirs, mut phones) = (HashMap::new(), Vec::new());
-    for conversation in
+    let conversations = if kept.is_empty() {
+        Vec::new()
+    } else {
+        let numbers = Numbers::read(db, dsp, None)?;
         reading::conversations(db, &people, &numbers, dsp, kept.into_values().collect())?
-    {
+    };
+    let (mut theirs, mut phones) = (HashMap::new(), Vec::new());
+    for conversation in conversations {
         match conversation.driver_id.clone() {
             Some(driver) => {
                 theirs.insert(driver, conversation);
