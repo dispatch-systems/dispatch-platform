@@ -1,7 +1,7 @@
 import { useSettled } from '../../../../../core/shell/frontend/runtime/useSettled.js';
 import { performancePolicy } from '../../../../../core/shell/frontend/lib/performance-policy.js';
 import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
-import { useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, Download, Globe, Info, RefreshCw } from 'lucide-react';
 import {
   mealPageUrl,
@@ -134,6 +134,10 @@ export function MealBreaksPage({
     pageSize: 100,
     subRows: (line) => line.more,
   });
+  const renderDetail = useCallback(
+    (line: MealLine) => <MealDetail line={line} refreshKey={refreshKey} />,
+    [refreshKey],
+  );
   // Each day starts closed on its first page, whether someone chose it or midnight moved on to it:
   // the day is kept as long as the page number, as another tab opens.
   const [pagedDay, setPagedDay] = useUpdateState('meal-day', date);
@@ -288,7 +292,7 @@ export function MealBreaksPage({
                   className="meal-table"
                   caption={`Meal breaks for ${shownDate}. Paycom local clock times and Flex station-local times, compared to the minute.`}
                   rowClassName={rowClassName}
-                  renderDetail={(line) => <MealDetail line={line} refreshKey={refreshKey} />}
+                  renderDetail={renderDetail}
                   detailClassName="meal-detail"
                 />
               </div>
