@@ -262,6 +262,28 @@ fn route_data_is_read_through_the_indexes_made_for_each_read() {
     );
 }
 
+#[test]
+fn live_routes_use_the_last_exact_column_name_and_only_text_or_integer_values() {
+    let db = Db(rusqlite::Connection::open_in_memory().unwrap());
+    let mut routes = Vec::new();
+    live_rows(
+        &db,
+        "SELECT 'old' transporter_id,CAST(x'41ff' AS TEXT) transporter_id,'other' TRANSPORTER_ID,\
+         'R' route_code,x'52' route_code,9 stops_total,2.5 stops_total,'12' wave_start_at,\
+         -1 overtime_secs, NULL day",
+        [],
+        |row| routes.push(route_day(row)),
+    )
+    .unwrap();
+    let route = &routes[0];
+    assert_eq!(route.driver_id, "A\u{fffd}");
+    assert_eq!(route.day, "");
+    assert_eq!(route.route_code, None);
+    assert_eq!(route.stops, 0);
+    assert_eq!(route.wave_start_at, None);
+    assert_eq!(route.overtime_secs, Some(-1));
+}
+
 #[tokio::test]
 async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_while_routes_is_on() {
     testing::install(&[&dispatch_cortex::COLLECTOR], &[&crate::FEATURE]);
