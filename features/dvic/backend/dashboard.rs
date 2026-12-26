@@ -147,13 +147,17 @@ pub(crate) fn summary(
             driver.cells.push(serde_json::from_value::<DvicCell>(row)?);
         }
     }
-    for (date, name) in db.query_as::<(String, String)>(
-        &format!("{MATCHED}{DRIVERS} SELECT m.startDate,d.driverName FROM matched m
+    // At offset zero the first driver's inspection count is the maximum across all pages.
+    let no_repeats = offset == 0 && drivers.first().is_some_and(|driver| driver.count < 3);
+    if !no_repeats {
+        for (date, name) in db.query_as::<(String, String)>(
+            &format!("{MATCHED}{DRIVERS} SELECT m.startDate,d.driverName FROM matched m
             JOIN driver_totals d USING(driverId) WHERE d.count>=3 GROUP BY m.startDate,m.driverId
             ORDER BY d.count DESC,d.driverName COLLATE dispatch_unicode,d.driverId COLLATE dispatch_unicode"),
-        params![station, from, to, query, vehicles],
-    )? {
-        days.iter_mut().find(|day| day.date == date).unwrap().repeat_drivers.push(name);
+            params![station, from, to, query, vehicles],
+        )? {
+            days.iter_mut().find(|day| day.date == date).unwrap().repeat_drivers.push(name);
+        }
     }
     Ok(DvicSummary {
         days,
