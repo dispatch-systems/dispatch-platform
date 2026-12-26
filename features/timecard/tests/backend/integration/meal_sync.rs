@@ -272,13 +272,15 @@ fn employee_period_batches_all_proven_scopes_without_an_employee_or_station_job_
             .code,
         "idempotency_conflict"
     );
-    assert_eq!(
-        db.employee_sync_status(&id, &period, None)
-            .unwrap()
-            .request_id
-            .as_deref(),
-        Some(key)
-    );
+    // A new batch whose key extends this one holds the sync lock, but its jobs
+    // don't belong to the earlier period.
+    db.enqueue_employee_sync(&id, actor, &format!("{key}:next"), &latest)
+        .unwrap();
+    let found = db.employee_sync_status(&id, &period, None).unwrap();
+    assert_eq!(found.request_id.as_deref(), Some(key));
+    assert!(found.active && !found.paycom.active && !found.cortex.active);
+    assert_eq!(found.paycom.total, 1);
+    assert_eq!(found.cortex.total, 14);
 }
 
 #[test]
