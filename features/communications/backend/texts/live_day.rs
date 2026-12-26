@@ -47,13 +47,25 @@ pub struct LiveDay {
 impl LiveDay {
     /// The DSP's live day, while live route data holds today.
     pub fn read(db: &Store, dsp: &str) -> Result<Option<Self>> {
+        Self::read_with_zone(db, dsp, None)
+    }
+    /// Use the DSP's zone if already read in this turn, otherwise read it only for a live day.
+    pub(super) fn read_with_zone(
+        db: &Store,
+        dsp: &str,
+        known: Option<TimeZone>,
+    ) -> Result<Option<Self>> {
         let Some(reader) = routes::live_for_dsp(db, dsp)? else {
             return Ok(None);
         };
         let Some(day) = reader.live_day(db, dsp)? else {
             return Ok(None);
         };
-        let from = began(&zone(db, dsp)?, date(&day)?)?;
+        let zone = match known {
+            Some(zone) => zone,
+            None => zone(db, dsp)?,
+        };
+        let from = began(&zone, date(&day)?)?;
         Ok(Some(Self {
             reader,
             source: reader.source().as_str().to_owned(),

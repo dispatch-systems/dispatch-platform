@@ -4,11 +4,25 @@ use crate::api::types::Workday;
 use crate::backend::{
     model::Reference,
     support::{self, at, driver, filed, phoned, route, saved, started, texted, today, van},
-    texts::reading,
+    texts::{reading, storage::TextStore},
     windows::{self, Request},
 };
-use dispatch_core::Changes;
+use dispatch_core::{Changes, testing};
 use jiff::{ToSpan, civil::Date};
+
+#[test]
+fn workdays_validate_the_live_date_even_for_another_source_and_the_zone_even_without_texts() {
+    let (_root, db, _state, dsp, _, conversation) = support::windows::fixture(1);
+    let texts = db
+        .communications_texts(&dsp, conversation.id(), None, 1)
+        .unwrap();
+    support::read_live(&dsp, Some("2026-02-30"), Vec::new());
+    let read = |texts: &[_]| super::of(&db, &dsp, "other", "A1", texts);
+    assert_eq!(read(&texts).unwrap_err().code, "invalid_date");
+
+    testing::set_dsp(&db, &dsp, "Fixture Delivery", "america/los_angeles").unwrap();
+    assert_eq!(read(&[]).unwrap_err().code, "invalid_timezone");
+}
 
 #[tokio::test]
 async fn each_workday_shows_its_route_and_van_however_far_apart_and_however_many_days_between() {
