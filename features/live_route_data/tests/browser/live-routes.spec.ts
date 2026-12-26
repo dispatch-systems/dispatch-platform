@@ -211,6 +211,10 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     const box = (await tip(new RegExp(`^${num} ·`)).boundingBox())!;
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   };
+  const allTab = list.getByRole('button', { name: /^All / });
+  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+  // Opening a driver defaults to All scrolled straight to their current stop.
+  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
   // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
   const aligned = async () => {
     const a = await stopCenter(40);
@@ -220,6 +224,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await expect.poll(aligned).toBe(true);
   await stopSearch.fill('');
   await list.getByRole('button', { name: /^103 / }).click();
+  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
   await list.getByRole('button', { name: 'Next stop' }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
@@ -234,7 +239,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
       return settled;
     })
     .toBe(true);
-  await stopSearch.fill('');
+  await list.getByRole('button', { name: /^Left / }).click();
   // Click directly on the WebGL canvas stop dot to open Issues in the linked list.
   await page.mouse.click(issuePoint.x, issuePoint.y);
   await expect(list.getByRole('button', { name: /Issues/ })).toHaveAttribute(
@@ -246,13 +251,6 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
     list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),
   ).toBeVisible();
   await expect(list.getByRole('button', { name: /TBA.*Delivered/ })).toBeVisible();
-  const allTab = list.getByRole('button', { name: /^All / });
-  await allTab.click();
-  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
-  await list.getByRole('button', { name: /^1 / }).click();
-  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
-  await list.getByRole('button', { name: 'Next stop' }).click();
-  await expect(tip(/^2 ·/)).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });

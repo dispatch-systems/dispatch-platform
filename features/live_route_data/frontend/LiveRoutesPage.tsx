@@ -40,7 +40,7 @@ function Board({ data }: { data: LiveRoutes }) {
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const state: StopTab = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
+  const state: StopTab = tab ?? 'all';
 
   const filter = useCallback(
     (value: StopTab | undefined, text: string) => {
@@ -68,7 +68,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const fromMap = useCallback(
     (s: LiveStop) => {
       setSearch('');
-      setTab((current) => (current === 'all' ? 'all' : stopState(s)));
+      setTab((current) => ((current ?? 'all') === 'all' ? 'all' : stopState(s)));
       chooseStop(s);
     },
     [chooseStop],

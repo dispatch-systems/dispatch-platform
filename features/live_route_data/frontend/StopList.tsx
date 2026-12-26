@@ -90,6 +90,7 @@ const StopRow = memo(function StopRow({
   row: s,
   active,
   next,
+  anchor,
   time,
   hover,
   select,
@@ -99,6 +100,7 @@ const StopRow = memo(function StopRow({
   row: LiveStop;
   active: boolean;
   next: boolean;
+  anchor: boolean;
   previous?: LiveStop;
   following?: LiveStop;
 } & Pick<Props, 'time' | 'hover' | 'select'>) {
@@ -128,7 +130,13 @@ const StopRow = memo(function StopRow({
     scroller.scrollTo({ top: top - 6, behavior: reduce ? 'instant' : 'smooth' });
   }, [active]);
   return (
-    <div ref={ref} className="lr-stop" data-active={active} data-highlight={hot}>
+    <div
+      ref={ref}
+      className="lr-stop"
+      data-active={active}
+      data-highlight={hot}
+      data-anchor={anchor || undefined}
+    >
       <button
         className="lr-stop-row"
         aria-expanded={active}
@@ -202,7 +210,29 @@ export const StopList = memo(function StopList({
 }: Props) {
   const query = search.trim().toLowerCase();
   const rows = useMemo(() => visibleStops(stops, tab, query), [stops, tab, query]);
-  const next = useMemo(() => stops.find((s) => stopState(s) === 'left'), [stops]);
+  const next = useMemo(() => {
+    const ordered = [...stops].sort((a, b) => a.number - b.number);
+    return ordered.find((s) => stopState(s) === 'left');
+  }, [stops]);
+  const anchor = tab === 'all' && !query ? (next ?? rows.at(-1)) : undefined;
+  const listRef = useRef<HTMLDivElement>(null);
+  const anchored = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (tab !== 'all' || query) {
+      anchored.current = undefined;
+      return;
+    }
+    const list = listRef.current;
+    const key = `${tab}\0${query}`;
+    if (!list || !rows.length || selected || anchored.current === key) return;
+    const target = list.querySelector<HTMLElement>('[data-anchor="true"]');
+    if (!target) return;
+    anchored.current = key;
+    const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    const top = target.offsetTop + (list === scroller ? 0 : list.offsetTop);
+    const context = Math.min(target.offsetHeight, 56);
+    scroller.scrollTo({ top: Math.max(0, top - context), behavior: 'instant' });
+  }, [tab, query, selected, rows.length]);
   const counts = useMemo(() => {
     const totals: Record<StopTab, number> = { all: stops.length, left: 0, completed: 0, issue: 0 };
     for (const s of stops) totals[stopState(s)]++;
@@ -232,13 +262,14 @@ export const StopList = memo(function StopList({
           onChange={(text) => filter(tab, text)}
         />
       </div>
-      <div className="lr-scroll lr-stops" key={tab + query}>
+      <div ref={listRef} className="lr-scroll lr-stops" key={tab + query}>
         {rows.map((s, i) => (
           <StopRow
             {...other}
             key={s.id}
             row={s}
             next={s === next}
+            anchor={s === anchor}
             active={selected === s}
             previous={rows[i - 1]}
             following={rows[i + 1]}
