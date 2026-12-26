@@ -22,7 +22,7 @@ pub fn of(db: &Store, dsp: &str, source: &str, id: &str, texts: &[Text]) -> Resu
     let ids = [id.to_owned()];
     let mut driven: Vec<RouteDay> = Vec::new();
     // Today's as read live; the days before as Routes kept them.
-    let live = LiveDay::read(db, dsp)?.filter(|live| live.source == source);
+    let live = LiveDay::read_with_zone(db, dsp, Some(zone))?.filter(|live| live.source == source);
     if let Some(live) = &live {
         driven.extend(live.reader.routes(db, dsp, &ids)?.routes);
     }
