@@ -97,9 +97,12 @@ fn display_daily(
         (if desc { ord.reverse() } else { ord })
             .then_with(|| compare(s(a, "employeeCode"), s(b, "employeeCode")))
     });
-    Ok(serde_json::from_value(
-        json!({"rows":rows,"collectedAt":publication.map(|p|p["collected_at"].clone()),"available":available}),
-    )?)
+    let collected_at = publication.map_or(Value::Null, |p| p["collected_at"].clone());
+    Ok(serde_json::from_value(Value::from_iter([
+        ("rows", Value::Array(rows)),
+        ("collectedAt", collected_at),
+        ("available", Value::Bool(available)),
+    ]))?)
 }
 fn sort_key<'a>(row: &'a Value, sort: &str) -> &'a Value {
     let p = row["punches"].as_array();
