@@ -11,7 +11,7 @@ import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
-import { stopState, stopTabs, visibleStops, type Clock, type StopTab } from './model.js';
+import { nextStop, stopState, stopTabs, visibleStops, type Clock, type StopTab } from './model.js';
 
 const packageLabels: Record<string, string> = {
   picked_up: 'Picked up',
@@ -144,7 +144,7 @@ const StopRow = memo(function StopRow({
         onPointerEnter={() => hover.set(s.id)}
         onPointerLeave={() => hover.clear(s.id)}
       >
-        <span className="lr-face" data-state={state}>
+        <span className="lr-face" data-state={state} data-next={next || undefined}>
           {s.number}
         </span>
         <span className="lr-grow">
@@ -210,10 +210,7 @@ export const StopList = memo(function StopList({
 }: Props) {
   const query = search.trim().toLowerCase();
   const rows = useMemo(() => visibleStops(stops, tab, query), [stops, tab, query]);
-  const next = useMemo(() => {
-    const ordered = [...stops].sort((a, b) => a.number - b.number);
-    return ordered.find((s) => stopState(s) === 'left');
-  }, [stops]);
+  const next = useMemo(() => nextStop(stops), [stops]);
   const anchor = tab === 'all' && !query ? (next ?? rows.at(-1)) : undefined;
   const listRef = useRef<HTMLDivElement>(null);
   const anchored = useRef<string>(undefined);

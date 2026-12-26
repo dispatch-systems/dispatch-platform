@@ -20,6 +20,7 @@ import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
 import type { HoverStore } from '../hover.js';
 import {
   initials,
+  nextStop,
   pace,
   paceLabel,
   stopState,
@@ -82,6 +83,7 @@ const STATE_COLORS: Record<StopState, string> = {
   issue: '#d42f42',
   completed: '#687280',
 };
+const NEXT_STOP_COLOR = '#2563eb';
 
 const darkTheme = () => document.documentElement.dataset.theme === 'dark';
 
@@ -213,6 +215,7 @@ export const RouteMap = memo(function RouteMap({
   const { markersGeoJson, byId } = useMemo(() => {
     const features: MarkerFeature[] = [];
     const lookup = new Map<string, MarkerRecord>();
+    const nextId = nextStop(stops)?.id;
     for (const d of driver ? [driver] : drivers) {
       if (!valid(d.position)) continue;
       const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
@@ -228,7 +231,7 @@ export const RouteMap = memo(function RouteMap({
           label: initials(d.name),
           color: palette.color,
           textColor: palette.textColor,
-          priority: kind === 'van' ? 5 : 1,
+          priority: kind === 'van' ? 6 : 1,
         },
       };
       features.push(feature);
@@ -238,6 +241,7 @@ export const RouteMap = memo(function RouteMap({
       if (!valid(s.position)) continue;
       const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
       const state = stopState(s);
+      const isNext = s.id === nextId;
       const title = [s.number, s.address].filter(Boolean).join(' · ');
       const feature: MarkerFeature = {
         type: 'Feature',
@@ -246,9 +250,10 @@ export const RouteMap = memo(function RouteMap({
           id: s.id,
           kind: 'stop',
           label: String(s.number),
-          color: STATE_COLORS[state],
+          color: isNext ? NEXT_STOP_COLOR : STATE_COLORS[state],
           textColor: '#ffffff',
-          priority: state === 'issue' ? 4 : state === 'left' ? 3 : 2,
+          priority: isNext ? 5 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
+          next: isNext || undefined,
         },
       };
       features.push(feature);

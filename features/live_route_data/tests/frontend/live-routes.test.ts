@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LiveDriver, LiveParcel, LiveStop } from '../../api/index.js';
-import { pace, paceLabel, stopState, valid, visibleStops } from '../../frontend/model.js';
+import { nextStop, pace, paceLabel, stopState, valid, visibleStops } from '../../frontend/model.js';
 
 const driver: LiveDriver = {
   id: 'one',
@@ -77,6 +77,8 @@ test('a partially delivered stop stays in Issues and either tracking number find
   const stops = [left, pickup, delivered, partial];
   assert.equal(stopState(pickup), 'completed');
   assert.equal(stopState(partial), 'issue');
+  assert.equal(nextStop(stops), left);
+  assert.equal(nextStop([pickup, delivered, partial]), undefined);
   assert.deepEqual(visibleStops(stops, 'all', ''), [pickup, partial, delivered, left]);
   assert.deepEqual(visibleStops(stops, 'completed', ''), [delivered, pickup]);
   assert.deepEqual(visibleStops(stops, 'left', ''), [left]);

@@ -14,6 +14,7 @@ export const ACTIVE_MARKERS_SOURCE = 'markers-active';
 
 export const MARKER_HIT_LAYERS = [
   'markers-active-circle',
+  'markers-next-circle',
   'markers-b3-circle',
   'markers-b2-circle',
   'markers-b1-circle',
@@ -29,6 +30,7 @@ export type MarkerFeature = {
     color: string;
     textColor: string;
     priority: number;
+    next?: boolean;
   };
 };
 
@@ -63,13 +65,13 @@ const dotRadius: ExpressionSpecification = [
   ['linear'],
   ['zoom'],
   12.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 8.5, 15],
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 10, 8.5], 15],
   14.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 10.5, 15],
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 12, 10.5], 15],
   16.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 12.5, 15],
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 14, 12.5], 15],
   18,
-  ['case', ['==', ['get', 'kind'], 'stop'], 13.5, 15],
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 15, 13.5], 15],
 ];
 
 const ringRadius: ExpressionSpecification = [
@@ -77,13 +79,61 @@ const ringRadius: ExpressionSpecification = [
   ['linear'],
   ['zoom'],
   12.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 10.5, 17],
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 12.5, 10.5],
+    17,
+  ],
   14.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 12.5, 17],
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 14.5, 12.5],
+    17,
+  ],
   16.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 14.5, 17],
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 16.5, 14.5],
+    17,
+  ],
   18,
-  ['case', ['==', ['get', 'kind'], 'stop'], 15.5, 17],
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 17.5, 15.5],
+    17,
+  ],
+];
+
+const nextHaloRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  16.5,
+  14.5,
+  19,
+  16.5,
+  21.5,
+  18,
+  23,
+];
+
+const nextRingRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  12.5,
+  14.5,
+  15,
+  16.5,
+  17,
+  18,
+  18,
 ];
 
 const labelSize: DataDrivenPropertyValueSpecification<number> = [
@@ -139,12 +189,41 @@ function markerBand(
         'circle-pitch-alignment': 'viewport',
       },
     });
-  } else if (prefix === 'markers-b3') {
+  } else if (prefix === 'markers-next') {
+    layers.push(
+      {
+        id: `${prefix}-halo`,
+        type: 'circle',
+        source,
+        ...base,
+        paint: {
+          'circle-radius': nextHaloRadius,
+          'circle-color': '#2563eb',
+          'circle-opacity': dark ? 0.28 : 0.22,
+          'circle-pitch-alignment': 'viewport',
+        },
+      },
+      {
+        id: `${prefix}-ring`,
+        type: 'circle',
+        source,
+        ...base,
+        paint: {
+          'circle-radius': nextRingRadius,
+          'circle-color': 'rgba(0, 0, 0, 0)',
+          'circle-stroke-color': dark ? '#93c5fd' : '#2563eb',
+          'circle-stroke-width': 2,
+          'circle-stroke-opacity': 0.92,
+          'circle-pitch-alignment': 'viewport',
+        },
+      },
+    );
+  } else if (prefix === 'markers-van') {
     layers.push({
-      id: `${prefix}-van-ring`,
+      id: `${prefix}-ring`,
       type: 'circle',
       source,
-      filter: ['==', ['get', 'kind'], 'van'],
+      ...base,
       paint: {
         'circle-radius': 17,
         'circle-color': 'rgba(0, 0, 0, 0)',
@@ -154,6 +233,7 @@ function markerBand(
       },
     });
   }
+  const prominent = highlighted || prefix === 'markers-next' || prefix === 'markers-van';
   layers.push(
     {
       id: `${prefix}-circle`,
@@ -164,7 +244,7 @@ function markerBand(
         'circle-radius': dotRadius,
         'circle-color': ['get', 'color'],
         'circle-stroke-color': card,
-        'circle-stroke-width': highlighted ? 2 : 1.7,
+        'circle-stroke-width': prominent ? 2.1 : 1.7,
         'circle-pitch-alignment': 'viewport',
       },
     },
@@ -177,8 +257,8 @@ function markerBand(
         'text-field': ['get', 'label'],
         'text-font': ['Inter'],
         'text-size': labelSize,
-        'text-allow-overlap': highlighted,
-        'text-ignore-placement': highlighted,
+        'text-allow-overlap': prominent,
+        'text-ignore-placement': prominent,
         'text-padding': 0,
       },
       paint: {
@@ -193,7 +273,9 @@ function markerLayers(dark: boolean): LayerSpecification[] {
   return [
     ...markerBand('markers-b1', MARKERS_SOURCE, dark, ['<=', ['get', 'priority'], 2]),
     ...markerBand('markers-b2', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 3]),
-    ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['>=', ['get', 'priority'], 4]),
+    ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 4]),
+    ...markerBand('markers-next', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 5]),
+    ...markerBand('markers-van', MARKERS_SOURCE, dark, ['>=', ['get', 'priority'], 6]),
     ...markerBand('markers-active', ACTIVE_MARKERS_SOURCE, dark, undefined, true),
   ];
 }

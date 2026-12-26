@@ -460,6 +460,9 @@
   font-size: 11px;
   color: white;
 }
+.lr-stop-row .lr-face[data-next='true'] {
+  background: #2563eb;
+}
 .lr-stop-row b {
   font-weight: 600;
   font-size: 13px;

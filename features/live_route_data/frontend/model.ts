@@ -43,6 +43,13 @@ export function stopState(s: LiveStop): StopState {
   if (s.packages.some((p) => p.status === 'issue')) return 'issue';
   return s.packages.some((p) => p.status === 'left') ? 'left' : 'completed';
 }
+export function nextStop(stops: LiveStop[]): LiveStop | undefined {
+  let best: LiveStop | undefined;
+  for (const s of stops) {
+    if (stopState(s) === 'left' && (!best || s.number < best.number)) best = s;
+  }
+  return best;
+}
 export function valid(point: LivePoint | null): point is LivePoint {
   return (
     !!point &&
