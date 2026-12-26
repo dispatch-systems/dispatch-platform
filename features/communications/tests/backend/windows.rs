@@ -1296,17 +1296,19 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
             .unwrap(),
     )
     .unwrap();
-    for (reference, latest, numbers, first_day) in [
+    for (reference, latest, numbers, origin, first_day) in [
         (
             Reference::Slack(slack),
             &latest_slack,
             None,
+            "1700000000.009951",
             "1700000000.000000",
         ),
         (
             Reference::Text(text),
             &latest_text,
             Some(&numbers),
+            "1700000000000:text-009951",
             "1700000000000:text-000000",
         ),
     ] {
@@ -1316,8 +1318,10 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
             origins::read(&db, &reference, &zone, latest, latest, &people, numbers).unwrap();
         drop(budget);
         assert!(exact.ready);
-        let facts = exact.selected.unwrap();
-        assert!(facts.sent_before_origin.is_none());
-        assert_eq!(facts.first_day.ts, first_day);
+        for facts in [exact.selected.unwrap(), exact.latest.unwrap()] {
+            assert_eq!(facts.origin.ts, origin);
+            assert!(facts.sent_before_origin.is_none());
+            assert_eq!(facts.first_day.ts, first_day);
+        }
     }
 }
