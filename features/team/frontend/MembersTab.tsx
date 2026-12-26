@@ -55,50 +55,53 @@ export function MembersTab({
       searchable.filter(({ text }) => text.includes(deferredSearch)).map(({ member }) => member),
     [searchable, deferredSearch],
   );
-  const memberColumns: TableColumn<Membership>[] = [
-    {
-      id: 'member',
-      header: 'Member',
-      headerClassName: 'team-member-column',
-      value: (member) => member.name,
-      cell: (member) => (
-        <div className="member-identity">
-          <PersonAvatar name={member.name} className="avatar" />
-          <div>
-            <strong>{member.name}</strong>
-            <small>{member.email}</small>
+  const memberColumns = useMemo<TableColumn<Membership>[]>(
+    () => [
+      {
+        id: 'member',
+        header: 'Member',
+        headerClassName: 'team-member-column',
+        value: (member) => member.name,
+        cell: (member) => (
+          <div className="member-identity">
+            <PersonAvatar name={member.name} className="avatar" />
+            <div>
+              <strong>{member.name}</strong>
+              <small>{member.email}</small>
+            </div>
           </div>
-        </div>
-      ),
-    },
-    { id: 'role', header: 'Role', value: (member) => member.role, cell: (member) => member.role },
-    {
-      id: 'status',
-      header: 'Status',
-      value: (member) => member.status,
-      cell: (member) => <Badge value={member.status} />,
-    },
-    {
-      id: 'actions',
-      header: actions,
-      className: 'cell-end',
-      cell: (member) =>
-        canManage &&
-        grantable.some((role) => role.id === member.roleId) && (
-          <Popover
-            className="row-menu"
-            label={`Actions for ${member.name}`}
-            trigger={<Ellipsis size={18} />}
-            anchored
-          >
-            <button onClick={() => edit(member)}>Change role</button>
-            <button className="danger" onClick={() => remove(member)}>
-              Remove member
-            </button>
-          </Popover>
         ),
-    },
-  ];
+      },
+      { id: 'role', header: 'Role', value: (member) => member.role, cell: (member) => member.role },
+      {
+        id: 'status',
+        header: 'Status',
+        value: (member) => member.status,
+        cell: (member) => <Badge value={member.status} />,
+      },
+      {
+        id: 'actions',
+        header: actions,
+        className: 'cell-end',
+        cell: (member) =>
+          canManage &&
+          grantable.some((role) => role.id === member.roleId) && (
+            <Popover
+              className="row-menu"
+              label={`Actions for ${member.name}`}
+              trigger={<Ellipsis size={18} />}
+              anchored
+            >
+              <button onClick={() => edit(member)}>Change role</button>
+              <button className="danger" onClick={() => remove(member)}>
+                Remove member
+              </button>
+            </Popover>
+          ),
+      },
+    ],
+    [canManage, grantable, edit, remove],
+  );
   const memberTable = useDataTable({
     columns: memberColumns,
     rows: members,
