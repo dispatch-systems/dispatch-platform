@@ -194,6 +194,16 @@ pub fn slated(
     dsp: &str,
     mut kept: Vec<TextConversation>,
 ) -> Result<Vec<TextConversation>> {
+    slate(db, dsp, &mut kept)?;
+    Ok(kept)
+}
+
+/// Apply the day's waiting times and return the candidates and cutoff used to decide them.
+fn slate(
+    db: &Store,
+    dsp: &str,
+    kept: &mut [TextConversation],
+) -> Result<(Vec<String>, Option<i64>)> {
     let waits = |each: &TextConversation| {
         each.kind == ConversationKind::Work && each.state == ConversationState::Waiting
     };
@@ -203,9 +213,10 @@ pub fn slated(
         .map(|each| each.id.clone())
         .collect();
     if ids.is_empty() {
-        return Ok(kept);
+        return Ok((ids, None));
     }
-    let since: HashMap<String, i64> = match waits_from(db, dsp, now())? {
+    let from = waits_from(db, dsp, now())?;
+    let since: HashMap<String, i64> = match from {
         Some(from) => db
             .communications_waiting_from(dsp, &ids, from)?
             .into_iter()
@@ -218,7 +229,7 @@ pub fn slated(
             None => (each.state, each.waiting_since) = (ConversationState::Done, None),
         }
     }
-    Ok(kept)
+    Ok((ids, from))
 }
 
 /// Since when the DSP's work conversations wait at `at`, as it began where the DSP is: the live
@@ -323,7 +334,29 @@ fn ended(zone: &TimeZone, day: Date, ended_at: Option<i64>, at: i64) -> Result<i
 /// The work conversations waiting on the live day, or in the two hours after it, the longest
 /// waiting first: none else.
 pub fn waiting(db: &Store, dsp: &str) -> Result<Vec<TextConversation>> {
-    let mut waiting: Vec<TextConversation> = slated(db, dsp, db.waiting_communications_work(dsp)?)?
+    let kept = slated(db, dsp, db.waiting_communications_work(dsp)?)?;
+    Ok(longest_first(kept))
+}
+
+/// The overview lists who waits, then sizes the answered page. The read lock keeps the texts
+/// and conversations unchanged, but the live day or its grace period can change between reads.
+pub fn waiting_for_page(db: &Store, dsp: &str) -> Result<(Vec<TextConversation>, usize)> {
+    let mut kept = db.waiting_communications_work(dsp)?;
+    let (ids, from) = slate(db, dsp, &mut kept)?;
+    let waiting = longest_first(kept);
+    if ids.is_empty() {
+        return Ok((waiting, 0));
+    }
+    let count = match waits_from(db, dsp, now())? {
+        None => 0,
+        Some(start) if Some(start) == from => waiting.len(),
+        Some(start) => db.communications_waiting_from(dsp, &ids, start)?.len(),
+    };
+    Ok((waiting, count))
+}
+
+fn longest_first(kept: Vec<TextConversation>) -> Vec<TextConversation> {
+    let mut waiting: Vec<_> = kept
         .into_iter()
         .filter(|each| each.state == ConversationState::Waiting)
         .collect();
@@ -332,7 +365,7 @@ pub fn waiting(db: &Store, dsp: &str) -> Result<Vec<TextConversation>> {
             .cmp(&b.waiting_since)
             .then_with(|| a.id.cmp(&b.id))
     });
-    Ok(waiting)
+    waiting
 }
 
 #[cfg(test)]
