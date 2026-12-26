@@ -201,20 +201,30 @@ pub(crate) fn worked_days(
     one_collected: &BTreeSet<&String>,
     other_collected: &BTreeSet<&String>,
 ) -> Option<Evidence> {
-    let window: BTreeSet<&String> = one_collected
-        .intersection(other_collected)
-        .copied()
-        .collect();
-    let days: Vec<&String> = one.iter().copied().filter(|d| window.contains(d)).collect();
-    if days.len() < 2 {
+    if one.len() < 2 || one_collected.len() < 2 || other_collected.len() < 2 {
         return None;
     }
-    let same = days.iter().filter(|d| other.contains(**d)).count();
+    let mut days = 0;
+    let mut same = 0;
+    // Both iterators are ordered. Skip workdays before the next common date.
+    let mut worked = one.iter().copied().peekable();
+    for day in one_collected.intersection(other_collected) {
+        while worked.peek().is_some_and(|d| d < day) {
+            worked.next();
+        }
+        if worked.next_if_eq(day).is_some() {
+            days += 1;
+            same += usize::from(other.contains(day));
+        }
+    }
+    if days < 2 {
+        return None;
+    }
     // Working fewer than half of them together argues against.
     Some(Evidence {
         same: Some(same),
-        of: Some(days.len()),
-        supports: same * 2 >= days.len(),
+        of: Some(days),
+        supports: same * 2 >= days,
         ..evidence(EvidenceKind::WorkedDays)
     })
 }
