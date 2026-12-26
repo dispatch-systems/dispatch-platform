@@ -268,6 +268,8 @@ impl DvicStore for Store {
         } else {
             "?4 IS NULL"
         };
+        // Seek from the cursor's day (YYYY-MM-DD) within the requested range. The full
+        // cursor still decides which inspections on that day belong to the next page.
         let sql = format!(
             "SELECT company_id||':'||inspection_key AS id,start_date AS startDate,\
              transporter_id AS driverId,transporter_name AS driverName,vin,fleet_type AS fleetType,\
@@ -275,7 +277,7 @@ impl DvicStore for Store {
              end_time AS endTime,duration_seconds AS durationSeconds,minimum_seconds AS minimumSeconds,\
              minimum_seconds-duration_seconds AS shortBySeconds,report_date AS sourceReportDate \
              FROM dvic_inspections WHERE station=?1 AND short=1 AND scope_verified=1 \
-             AND start_date>=?2 AND start_date<=?3 AND {driver_filter} \
+             AND start_date>=max(?2,substr(?5,1,10)) AND start_date<=?3 AND {driver_filter} \
              AND start_date||':'||company_id||':'||inspection_key>?5 \
              ORDER BY start_date,company_id,inspection_key LIMIT ?6"
         );

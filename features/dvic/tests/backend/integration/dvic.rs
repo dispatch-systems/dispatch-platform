@@ -290,7 +290,7 @@ fn publication_rejects_wrong_scope_and_reads_are_paginated_and_isolated() {
 fn driver_filter_pages_same_day_inspections_in_key_order() {
     install();
     let (_root, db, id) = ready();
-    let mut capture = dvic::fixture(&request(&["2026-W39"])).unwrap();
+    let mut capture = dvic::fixture(&request(&["2026-W39", "2026-W38"])).unwrap();
     let rows = capture.reports[0].rows.as_mut().unwrap();
     let mut another = rows[0].clone();
     another.vin = "1FIXTURE000000002".into();
