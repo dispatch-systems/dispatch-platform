@@ -23,6 +23,7 @@ pub use turn::{aside, together};
 
 use crate::{
     Result, State,
+    accounts::api::types::Dsp,
     collection::{
         browser::{ProviderBrowser, http::SignedIn},
         registry::Provider,
@@ -276,7 +277,7 @@ fn plans(
     let mut planned = Vec::new();
     for dsp in db.served_dsps()? {
         for (index, (feature, reader)) in readers.iter().enumerate() {
-            let plan = plan(db, &dsp.id, &dsp.timezone, feature, *reader);
+            let plan = plan(db, &dsp, feature, *reader);
             planned.push(((index, dsp.id.clone()), plan));
         }
     }
@@ -284,19 +285,23 @@ fn plans(
 }
 /// The DSP's plan for `reader`, where it is: none while the reader's feature is off there or its
 /// schedule isn't set.
-fn plan(
+fn plan(db: &db::Store, dsp: &Dsp, feature: &Feature, reader: &dyn Reads) -> Result<Option<Plan>> {
+    let enabled = db.feature_enabled(&dsp.id, feature.switch.id)?;
+    plan_with_switch(db, dsp, reader, enabled)
+}
+/// Diagnostics already has the reader's switch for this DSP in the same database read.
+fn plan_with_switch(
     db: &db::Store,
-    dsp: &str,
-    timezone: &str,
-    feature: &Feature,
+    dsp: &Dsp,
     reader: &dyn Reads,
+    enabled: bool,
 ) -> Result<Option<Plan>> {
-    let schedule = if db.feature_enabled(dsp, feature.switch.id)? {
-        reader.schedule(db, dsp)?
+    let schedule = if enabled {
+        reader.schedule(db, &dsp.id)?
     } else {
         None
     };
-    let timezone = crate::foundation::clock::zone(timezone)?;
+    let timezone = crate::foundation::clock::zone(&dsp.timezone)?;
     Ok(schedule.map(|schedule| Plan { schedule, timezone }))
 }
 
