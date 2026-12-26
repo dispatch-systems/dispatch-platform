@@ -56,7 +56,6 @@ export function moveCamera(
 export function focus(
   map: MapLibreMap,
   points: (LivePoint | null)[],
-  single: boolean,
   animate: boolean,
 ): CameraTarget | undefined {
   const container = map.getContainer();
@@ -67,13 +66,6 @@ export function focus(
   const places = points.filter(valid);
   const compact = width < 580 || height < 470;
   const top = compact ? 66 : 86;
-
-  if (single && places[0]) {
-    const zoom = Math.max(map.getZoom(), 17);
-    const target: CameraTarget = { center: [places[0].longitude, places[0].latitude], zoom };
-    return moveCamera(map, target, animate ? 400 : 0, easeOut);
-  }
-
   const [right, bottom, left] = compact ? ([48, 36, 25] as const) : ([74, 54, 54] as const);
   let target: CameraTarget;
   if (places.length === 1) {
@@ -96,4 +88,26 @@ export function focus(
 
   const far = Math.abs(target.zoom - map.getZoom()) > 3;
   return moveCamera(map, target, animate ? (far ? 900 : 550) : 0, far ? easeInOut : easeOut);
+}
+
+/** Pans to an off-screen stop without changing zoom; leaves on-screen stops alone. */
+export function reveal(map: MapLibreMap, point: LivePoint): CameraTarget | undefined {
+  const container = map.getContainer();
+  const width = container.clientWidth;
+  const height = container.clientHeight;
+  if (!width || !height) return undefined;
+  const lngLat: [number, number] = [point.longitude, point.latitude];
+  const pixel = map.project(lngLat);
+  const marginX = Math.min(48, width * 0.15);
+  const marginTop = Math.min(86, height * 0.2);
+  const marginBottom = Math.min(48, height * 0.15);
+  if (
+    pixel.x >= marginX &&
+    pixel.x <= width - marginX &&
+    pixel.y >= marginTop &&
+    pixel.y <= height - marginBottom
+  ) {
+    return undefined;
+  }
+  return moveCamera(map, { center: lngLat, zoom: map.getZoom() }, 350, easeOut);
 }

@@ -27,7 +27,7 @@ import {
   type Pace,
   type StopState,
 } from '../model.js';
-import { focus, moveCamera, type CameraTarget } from './camera.js';
+import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
 import {
   ACTIVE_MARKERS_SOURCE,
   EMPTY_GEOJSON,
@@ -505,14 +505,19 @@ export const RouteMap = memo(function RouteMap({
     syncActiveRef.current();
   }, [markersGeoJson]);
 
-  // Update the 0-2 feature highlight ring when selected stop changes.
+  // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   useLayoutEffect(() => {
     syncActiveRef.current();
-  }, [stop?.id]);
+    const scene = map.current;
+    if (scene && stop?.position && valid(stop.position)) {
+      const target = reveal(scene, stop.position);
+      if (target) pendingCamera.current = target;
+    }
+  }, [stop?.id, stop?.position]);
 
   useLayoutEffect(() => {
-    // Fit once per navigation, leaving the dispatcher's camera alone on refresh.
-    const key = driver ? JSON.stringify([driver.id, stop?.id, !!stops.length]) : 'fleet';
+    // Fit once per navigation, leaving the dispatcher's camera alone on refresh or stop selection.
+    const key = driver ? JSON.stringify([driver.id, !!stops.length]) : 'fleet';
     const scene = map.current;
     if (!scene) return;
     const container = scene.getContainer();
@@ -545,16 +550,9 @@ export const RouteMap = memo(function RouteMap({
       };
       fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    const selected = stop?.position;
-    const single = !!selected && valid(selected);
-    pendingCamera.current = focus(
-      scene,
-      single ? [selected] : fitted,
-      single,
-      last.current !== undefined,
-    );
+    pendingCamera.current = focus(scene, fitted, last.current !== undefined);
     last.current = hasPoints ? key : 'overview';
-  }, [drivers.length, driver, stop, stops, fitted, loading]);
+  }, [drivers.length, driver, stops, fitted, loading]);
 
   function zoom(by: number) {
     const scene = map.current;
@@ -604,7 +602,7 @@ export const RouteMap = memo(function RouteMap({
           title="Fit map"
           aria-label="Fit map"
           onClick={() => {
-            if (map.current) pendingCamera.current = focus(map.current, fitted, false, true);
+            if (map.current) pendingCamera.current = focus(map.current, fitted, true);
           }}
         >
           <Scan />
