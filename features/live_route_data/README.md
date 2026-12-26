@@ -118,3 +118,13 @@ the dashboard read cache or browser.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
   No map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.
+
+The dashboard uses OpenLayers to draw OpenFreeMap streets. A live page requests TileJSON and
+vector tiles from `tiles.openfreemap.org` without cookies or a referrer. The tile indexes disclose
+the area in view. Driver and stop markers, addresses and package details stay in Dispatch.
+The local demo uses public zoom-14 OpenFreeMap tiles from the `20261220_080001_pt` snapshot,
+columns 2893 through 2896 and rows 5980 through 5982. The street segments in
+`frontend/map/streets.json` come from those tiles. Only fictional drivers, stops and packages
+are placed on them. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+under the Open Database License, via [OpenMapTiles](https://openmaptiles.org/) and
+[OpenFreeMap](https://openfreemap.org/).

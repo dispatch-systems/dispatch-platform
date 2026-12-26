@@ -216,7 +216,7 @@ export function RouteMap(props: Props) {
           y = pixel[1]!;
         node.style.transform = 'translate(' + x + 'px,' + y + 'px)';
         if (!dots[i]?.tip) return;
-        node.dataset.below = String(y < 94);
+        node.dataset.below = String(y < 94 || (size[0]! < 540 && y < size[1]! - 82));
         node.dataset.side = x > 268 ? 'left' : x < size[0]! - 268 ? 'right' : '';
         node.style.setProperty(
           '--tip-offset',
