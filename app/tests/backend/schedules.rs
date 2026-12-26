@@ -2,7 +2,7 @@
 //! from Paycom and Cortex: their rules saved together, switched on and off, what they queue
 //! and when, and what stops them.
 #[cfg(feature = "timecard")]
-use dispatch_core::testing::schedule;
+use dispatch_core::testing::{finished_jobs, schedule};
 use dispatch_core::{
     collection::{metrics::Metrics, schedules::Scheduled},
     db::{Store, iso, now, s},
@@ -259,6 +259,38 @@ fn rules_due_together_queue_one_batch_once() {
         )
         .unwrap();
     assert_eq!(waiting, 0);
+}
+
+/// A run left due after a restart advances on any part of it, even a finished job from
+/// a newer release. Only keys for this DSP and this run count.
+#[cfg(feature = "timecard")]
+#[test]
+fn a_recorded_run_is_not_queued_again_after_rollback() {
+    crate::install();
+    let (_root, db, id) = setup();
+    let timecards = schedule(&db, &id, "paycom", json!([daily("paycom", &["06:00"])])).unwrap();
+    let rule = timecards.rules[0].id.as_deref().unwrap();
+    let record = |dsp: &str, key: String| {
+        finished_jobs(&db, dsp, "newer.collect", &[(key, iso())]).unwrap();
+    };
+    for (due, suffix) in [
+        ("2026-01-01T00:00:00.000Z", ""),
+        ("2026-01-02T00:00:00.000Z", "part"),
+    ] {
+        record(&id, format!("schedule:{rule}:{due}:{suffix}"));
+        schedule_due_at(&db, &id, rule, due).unwrap();
+        db.schedule_due(&id).unwrap();
+        assert!(next_run(&db, &id, "paycom").is_some_and(|next| next.as_str() > due));
+        assert!(db.recent_jobs(Some(&id)).unwrap().is_empty());
+    }
+
+    let due = "2026-01-03T00:00:00.000Z";
+    let other = crypto::id("dsp").unwrap();
+    record(&other, format!("schedule:{rule}:{due}:part"));
+    record(&id, format!("schedule:{rule}:{due};"));
+    schedule_due_at(&db, &id, rule, due).unwrap();
+    db.schedule_due(&id).unwrap();
+    assert_eq!(db.recent_jobs(Some(&id)).unwrap().len(), 1);
 }
 
 /// A rule that can't run yet waits, saying why, without holding back the others due with it;

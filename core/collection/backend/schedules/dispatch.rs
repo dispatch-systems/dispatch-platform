@@ -16,7 +16,6 @@ use crate::{
     job_statuses,
     manifest::registry,
 };
-use rusqlite::params;
 use serde_json::Value;
 
 // Each query that reads, retimes or runs a schedule takes `ScheduleCollection::known()`,
@@ -112,14 +111,7 @@ impl Store {
     fn due_requests(&self, id: &str, row: &ScheduleRow) -> Result<Vec<(String, Provider, Value)>> {
         let pending = row.next_run.as_deref().unwrap_or("");
         let key = run_key(&row.id, pending);
-        if self
-            .jobs
-            .one(
-                "SELECT id FROM jobs WHERE dsp_id=? AND substr(idempotency_key,1,?)=? LIMIT 1",
-                params![id, key.len() as i64, key],
-            )?
-            .is_some()
-        {
+        if self.any_job_keyed(id, &key)? {
             return Ok(vec![]);
         }
         self.check_schedule_sources(id, row.collection)?;
