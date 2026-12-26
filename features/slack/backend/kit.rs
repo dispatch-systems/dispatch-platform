@@ -46,8 +46,8 @@ pub fn logo(db: &Store, dsp: &str, team: &str) -> Result<Option<Photo>> {
 pub fn members(db: &Store, dsp: &str) -> Result<Vec<(String, Member)>> {
     db.slack_members(dsp)
 }
-/// The DSP's workspaces the integration `integration` works in: each working workspace it's on
-/// in, by its team ID.
+/// The team IDs of the DSP's working workspaces where `integration` is on, in `workspaces`
+/// order, by Slack name (SQLite `NOCASE`), then team ID.
 pub fn workspaces_on(db: &Store, dsp: &str, integration: &str) -> Result<Vec<String>> {
     work::workspaces_on(db, dsp, integration)
 }
