@@ -202,7 +202,7 @@ fn comparisons(
             }
             Some(
                 context
-                    .day(&date, source, &publications, &live)
+                    .day(&date, source, &publications, live)
                     .map(|comparison| (date, comparison)),
             )
         })
@@ -224,7 +224,7 @@ impl ComparisonContext<'_> {
         date: &str,
         source: punches::DailySource,
         publications: &[Value],
-        live: &dispatch_core::collection::live::LiveResults,
+        mut live: dispatch_core::collection::live::LiveResults,
     ) -> Result<MealComparison> {
         let publication = source.publication;
         let roster = source.roster;
@@ -248,13 +248,12 @@ impl ComparisonContext<'_> {
         let mut itineraries = HashSet::new();
         let mut drivers = BTreeMap::new();
         let mut observations = vec![];
-        for (metadata, captures) in live {
+        for (metadata, captures) in &mut live {
             for driver in metadata["drivers"].as_array().into_iter().flatten() {
                 drivers.insert(s(driver, "id").to_owned(), driver.clone());
             }
-            for capture in captures {
-                let capture: dispatch_cortex::meals::Capture =
-                    serde_json::from_value(capture.clone())?;
+            for capture in std::mem::take(captures) {
+                let capture: dispatch_cortex::meals::Capture = serde_json::from_value(capture)?;
                 let p = json!({"station":capture.scope.station,"serviceAreaId":capture.scope.service_area_id,
                     "timezone":capture.scope.timezone,"collectedAt":dispatch_core::db::at(capture.finished_at)});
                 for route in capture.itineraries {
