@@ -207,7 +207,7 @@ pub(super) fn driven(
             let planned = routes.all(ASSIGNED[by], params![station, from, to, ids])?;
             driven.extend(planned.iter().map(planned_day));
             driven.sort_by(|a, b| (&a.day, &a.route_code).cmp(&(&b.day, &b.route_code)));
-        } else {
+        } else if !rows.is_empty() {
             let found: HashMap<_, usize> = rows.iter().map(itinerary).zip(0..).collect();
             for row in routes.all(UNDELIVERED[by], params![station, from, to, ids])? {
                 if let Some(&at) = found.get(&itinerary(&row)) {
