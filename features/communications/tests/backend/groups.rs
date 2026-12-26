@@ -399,7 +399,9 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                 "UPDATE communications_group_messages SET at=100123 WHERE group_id=?",
                 [&group.id],
             )?;
-            for due in db.due_communications_deliveries(&at, DRIVERS_TEAM, i64::MAX, 0, 10)? {
+            let deliveries =
+                db.due_communications_deliveries(&at, DRIVERS_TEAM, i64::MAX, 0, 10)?;
+            let deliver = |due: &delivery::Due| {
                 let channel = format!("D{}", &due.user[1..]);
                 let delivered = Delivered {
                     channel: &channel,
@@ -407,8 +409,9 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                     at: 100_123,
                     photos: &[],
                 };
-                db.deliver_communications_message(&at, &due, "Driver", &delivered)?;
-            }
+                db.deliver_communications_message(&at, due, "Driver", &delivered)
+            };
+            deliver(&deliveries[0])?;
             let answers = [
                 ("U0FIXCASEY", "Casey Rivera", "100.123100", "Copy", "f"),
                 ("U0FIXJORDAN", "Jordan Ellis", "100.123900", "On it", "0"),
@@ -432,6 +435,8 @@ async fn a_groups_answers_of_one_millisecond_are_shown_and_marked_done_in_slacks
                     rusqlite::params![format!("msg_{}", id.repeat(32)), ts],
                 )?;
             }
+            // The second answer arrived before we kept its delivery. It still answers the group.
+            deliver(&deliveries[1])?;
             Ok(group.id)
         })
         .await
