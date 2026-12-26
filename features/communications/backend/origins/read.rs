@@ -2,7 +2,7 @@
 //! their exact place, and the rows beside any window's selection, each as the one projection of
 //! a source row names who sent it.
 use super::{
-    super::{model::Reference, people::People, texts::numbers::Numbers},
+    super::{model::Reference, people::People, texts::numbers::Numbers, windows::OriginSelection},
     algorithm, invariant,
     source::{Place, Topology, Transport, adjacent, by_id, neighbor},
     state,
@@ -298,11 +298,11 @@ fn selection(
     transport: Transport,
     conversation: &str,
     generation: &str,
-    messages: &[Message],
+    selected: OriginSelection<'_>,
     people: &People,
     numbers: Option<&Numbers>,
 ) -> Result<Option<SelectionOrigins>> {
-    let Some(first) = messages.first() else {
+    let Some(first) = selected.messages.first() else {
         return Ok(None);
     };
     let key = Topology {
@@ -355,9 +355,13 @@ fn selection(
         .transpose()?
         .and_then(|row| row.sender)
         .map(|sender| identity(&sender));
-    // A verified earlier day boundary guarantees a predecessor. At a day start
-    // the run may be the first ever, so keep the cheaper narrow seek on a miss.
-    let before_origin = if starts_day {
+    let at_run_start =
+        run.id == key.id && run.ts == key.ts && run.at == key.at && run.direction == key.direction;
+    // Only the verified first message of the conversation rules out a predecessor.
+    // Other day starts can miss, so keep their narrow seek.
+    let before_origin = if starts_day && at_run_start && selected.starts_conversation {
+        None
+    } else if starts_day {
         neighbor(db, transport, conversation, &run, false)?
             .map(|key| project(db, transport, conversation, &key, people, numbers))
             .transpose()?
@@ -381,13 +385,7 @@ fn selection(
     .map(compact);
     // A text hydrated at the verified run start already has its sender, even
     // when absent. Outside the snapshot a name alone could have changed.
-    let origin = if transport == Transport::Text
-        && run.id == key.id
-        && run.ts == key.ts
-        && run.at == key.at
-        && run.direction == key.direction
-        && !db.0.is_autocommit()
-    {
+    let origin = if transport == Transport::Text && at_run_start && !db.0.is_autocommit() {
         RunOrigin {
             id: key.id,
             ts: key.ts,
@@ -420,7 +418,7 @@ pub(crate) fn read(
     db: &Db,
     reference: &Reference,
     zone: &TimeZone,
-    selected: &[Message],
+    selected: OriginSelection<'_>,
     latest: &[Message],
     people: &People,
     numbers: Option<&Numbers>,
@@ -452,15 +450,19 @@ pub(crate) fn read(
         )
     };
     // In this snapshot only the first message determines a selection's origins.
-    let same_start = selected.first().zip(latest.first()).is_some_and(|(a, b)| {
-        a.id == b.id && a.ts == b.ts && a.at == b.at && a.direction == b.direction
-    });
+    let same_start = selected
+        .messages
+        .first()
+        .zip(latest.first())
+        .is_some_and(|(a, b)| {
+            a.id == b.id && a.ts == b.ts && a.at == b.at && a.direction == b.direction
+        });
     let facts = || -> Result<_> {
         let selected = lookup(selected)?;
         let latest = if same_start {
             selected.clone()
         } else {
-            lookup(latest)?
+            lookup(OriginSelection::preloaded(latest))?
         };
         Ok((selected, latest))
     };

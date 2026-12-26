@@ -14,7 +14,7 @@ use crate::backend::{
         written,
     },
     texts::{self, model::Filed, storage::TextStore},
-    windows::{Request, read, read_origins},
+    windows::{OriginSelection, Request, read, read_origins},
 };
 use dispatch_core::{
     Error, Result,
@@ -549,7 +549,7 @@ async fn known_inserts_placement_moves_and_retry_preserve_readiness_but_unknown_
         &connection,
         &text,
         &texts::zone(&db, &dsp).unwrap(),
-        &exact.messages,
+        OriginSelection::preloaded(&exact.messages),
         &exact.latest,
         &crate::backend::people::People::read(&db, &state, &dsp).unwrap(),
         Some(&texts::numbers::Numbers::read(&db, &dsp, None).unwrap()),
