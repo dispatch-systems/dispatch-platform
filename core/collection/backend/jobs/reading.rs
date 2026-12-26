@@ -165,6 +165,17 @@ impl Store {
             .chain(fields.iter().map(|(_, value)| *value));
         self.jobs.one_as(&sql, rusqlite::params_from_iter(values))
     }
+    /// Whether a DSP has any key beginning with `prefix`. Even a finished job or one of
+    /// a kind this release doesn't know means its schedule already queued that run.
+    pub(in crate::collection) fn any_job_keyed(&self, id: &str, prefix: &str) -> Result<bool> {
+        Ok(self
+            .jobs
+            .one_as::<(i64,)>(
+                &format!("SELECT 1 FROM jobs WHERE dsp_id=?1 AND {KEYED} LIMIT 1"),
+                params![id, prefix, keys_end(prefix)],
+            )?
+            .is_some())
+    }
     /// The jobs a DSP queued under keys that begin with `prefix`, as one request queues a
     /// batch: those of the `first` kind first, then by key.
     pub fn jobs_keyed(&self, id: &str, prefix: &str, first: &str) -> Result<Vec<JobRow>> {
