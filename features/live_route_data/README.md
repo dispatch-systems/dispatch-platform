@@ -109,6 +109,9 @@ the dashboard read cache or browser.
   marker. The pace difference is stops completed minus planned when both counts are available.
   Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
   a provider URL returns `fixture: true`, for the page's local demo.
+- On a fresh visit without positions, the map opens on a U.S. overview. The first
+  available positions bring the fleet into view. An empty poll clears the markers
+  while keeping the map, its controls and the dispatcher's chosen view.
 - `GET /api/dsp/live-routes/{id}` opens one listed itinerary. Its native read shares the
   account gate and checks the session, member, switches, connection revision, scope and current
   roster after admission and before returning data. A missing, stale or foreign route returns 404. The reader allows one selection at a time per DSP and shares its most recent answer

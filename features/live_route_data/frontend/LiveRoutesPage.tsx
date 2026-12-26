@@ -53,13 +53,13 @@ function Board({ data }: { data: LiveRoutes }) {
     setTab(stopState(s));
     chooseStop(s);
   }
-  if (!drivers.length) return <div className="lr-empty">No live routes</div>;
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
         <section className="lr-fleet" aria-label="Drivers" inert={!!driver} aria-hidden={!!driver}>
           <Fleet
             drivers={visible}
+            empty={!drivers.length}
             time={time}
             search={query}
             onSearch={setQuery}

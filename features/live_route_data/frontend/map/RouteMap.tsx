@@ -235,7 +235,16 @@ export function RouteMap(props: Props) {
     const scene = map.current!;
     const view = scene.getView();
     const size = scene.getSize();
-    if (!size || loading || last.current === key) return;
+    if (!size?.[0] || !size[1] || loading || last.current === key) return;
+    if (!fitted.some(valid)) {
+      // Only a fresh map needs the overview. An empty poll must not move the
+      // camera or consume the first fit when actual positions arrive.
+      if (last.current === undefined) {
+        focus(scene, [], false, false);
+        last.current = 'overview';
+      }
+      return;
+    }
     const saved = fleetCamera.current;
     if (!driver && saved) {
       fleetCamera.current = undefined;
@@ -251,13 +260,12 @@ export function RouteMap(props: Props) {
         return;
       }
     }
-    if (!fitted.some(valid)) return;
     if (driver && !saved && last.current !== undefined) {
       fleetCamera.current = { center: view.getCenter()!, zoom: view.getZoom()!, size };
     }
     const selected = stop?.position;
     const single = !!selected && valid(selected);
-    focus(map.current!, single ? [selected] : fitted, single, last.current !== undefined);
+    focus(scene, single ? [selected] : fitted, single, last.current !== undefined);
     last.current = key;
   }, [driver, stop, stops, fitted, loading]);
 
