@@ -203,14 +203,18 @@ impl Store {
                 soonest(now() + 60000);
                 continue;
             }
-            let deadline = match &row.next_run {
-                Some(pending) if !moved.contains(&row.id.as_str()) => pending.clone(),
-                _ => next_run(&row.rule, &tz, now())?,
+            let (deadline, write) = match &row.next_run {
+                Some(pending) if !moved.contains(&row.id.as_str()) => {
+                    (pending.clone(), row.last_error.is_some())
+                }
+                _ => (next_run(&row.rule, &tz, now())?, true),
             };
-            db.exec(
-                "UPDATE collection_schedules SET next_run=?,last_error=NULL WHERE id=?",
-                [&deadline, &row.id],
-            )?;
+            if write {
+                db.exec(
+                    "UPDATE collection_schedules SET next_run=?,last_error=NULL WHERE id=?",
+                    [&deadline, &row.id],
+                )?;
+            }
             let ms =
                 crate::db::millis(&deadline).ok_or_else(|| Error::new("invalid_schedule", 500))?;
             soonest(ms);
