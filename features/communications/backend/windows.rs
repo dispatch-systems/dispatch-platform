@@ -235,17 +235,22 @@ fn read_inner(
         {
             context.clone()
         } else {
-            // Without an anchor, texts::reading::window copies the last page
-            // from one uninterrupted selection ordered by (at, id).
-            let probes = if matches!(reference, Reference::Text(_))
-                && anchor.is_none()
+            // Without an anchor, both transports copy the last page from one
+            // uninterrupted selection. Slack still needs the predecessor's group join.
+            let probes = if anchor.is_none()
                 && !has_after
                 && latest.len() == PAGE
                 && page.messages.len() > PAGE
             {
-                context::Probes::TextTail {
-                    prefix: &page.messages[..page.messages.len() - PAGE],
-                    has_before,
+                match reference {
+                    Reference::Slack(_) => context::Probes::Edges {
+                        before: true,
+                        after: false,
+                    },
+                    Reference::Text(_) => context::Probes::TextTail {
+                        prefix: &page.messages[..page.messages.len() - PAGE],
+                        has_before,
+                    },
                 }
             } else {
                 context::ALL

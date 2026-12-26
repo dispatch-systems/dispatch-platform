@@ -264,6 +264,24 @@ async fn a_slack_predecessor_with_no_group_name_keeps_its_group_only_in_context(
 }
 
 #[tokio::test]
+async fn a_slack_tail_still_checks_the_group_its_incoming_predecessor_answers() {
+    let (_root, db, state, dsp, slack, _) = fixture(52);
+    // Hydration hides the group on an incoming reply. Its neighbor lookup still
+    // reads the group's name, even when the reply is in the selected window.
+    db.dsp(&dsp)
+        .unwrap()
+        .0
+        .execute_batch(
+            "INSERT INTO communications_groups(id,name,created_by,created_at,last_at)
+             VALUES ('group',x'FF','user_1',0,0);
+             UPDATE communications_messages SET group_id='group' WHERE ts='1700000000.000001'",
+        )
+        .unwrap();
+    let error = read(&db, &state, &dsp, None, &slack, Request::Latest).unwrap_err();
+    assert_eq!(error.code, "invalid_stored_record");
+}
+
+#[tokio::test]
 async fn an_anchored_text_window_still_rejects_a_malformed_predecessor_at_the_pivot() {
     let (_root, db, state, dsp, _slack, text) = fixture(1);
     build_origins(&db, &dsp, &text, 1);
