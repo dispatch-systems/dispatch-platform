@@ -62,6 +62,20 @@ pub(crate) struct Window {
     pub has_after: bool,
 }
 
+/// Only a window's own selection can prove that its first message starts the conversation.
+pub(crate) struct OriginSelection<'a> {
+    pub messages: &'a [Message],
+    pub starts_conversation: bool,
+}
+impl<'a> OriginSelection<'a> {
+    pub(crate) fn preloaded(messages: &'a [Message]) -> Self {
+        Self {
+            messages,
+            starts_conversation: false,
+        }
+    }
+}
+
 fn same_position(selected: Option<&Message>, latest: Option<&Message>) -> bool {
     selected
         .zip(latest)
@@ -206,7 +220,13 @@ fn read_inner(
                     &connection,
                     reference,
                     &zone,
-                    &page.messages,
+                    OriginSelection {
+                        messages: &page.messages,
+                        // At a text anchor's timestamp a damaged NULL id falls outside
+                        // both tuple ranges. Slack splits on its non-null ts alone.
+                        starts_conversation: !has_before
+                            && (anchor.is_none() || matches!(reference, Reference::Slack(_))),
+                    },
                     &latest,
                     &people,
                     numbers.as_ref(),

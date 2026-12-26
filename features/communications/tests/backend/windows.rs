@@ -167,6 +167,55 @@ async fn empty_exact_and_short_sides_keep_authoritative_flags_and_the_legacy_fif
 }
 
 #[tokio::test]
+async fn a_complete_window_can_have_a_previous_day_before_its_latest_fifty() {
+    let (_root, db, state, dsp, slack, text) = fixture(51);
+    let connection = db.dsp(&dsp).unwrap();
+    for (reference, table, body) in [
+        (&slack, "communications_messages", "text"),
+        (&text, "phones_texts", "body"),
+    ] {
+        connection
+            .exec(
+                &format!("UPDATE {table} SET at=at-86400000 WHERE {body}='0'"),
+                [],
+            )
+            .unwrap();
+        build_origins(&db, &dsp, reference, 51);
+        let page = read_origins(&db, &state, &dsp, None, reference, Request::Latest).unwrap();
+        let origins = page.origins.unwrap();
+        assert!(origins.selected.unwrap().before_origin.is_none());
+        assert_eq!(
+            origins.latest.unwrap().before_origin.unwrap().id,
+            page.messages[0].id
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_anchored_text_window_still_rejects_a_malformed_predecessor_at_the_pivot() {
+    let (_root, db, state, dsp, _slack, text) = fixture(1);
+    build_origins(&db, &dsp, &text, 1);
+    // Neither anchor range sees the NULL id. Simulate a stale but ready index so
+    // only the origin's predecessor lookup can discover the damaged row.
+    let connection = db.dsp(&dsp).unwrap();
+    connection.exec(
+        "INSERT INTO phones_texts(id,device_id,direction,origin,number,body,at,change,conversation_id) \
+         SELECT NULL,device_id,direction,origin,number,body,at-1,change,conversation_id FROM phones_texts",
+        [],
+    ).unwrap();
+    connection.exec(
+        "UPDATE communications_origin_state SET indexed_epoch=source_epoch WHERE transport='text'",
+        [],
+    ).unwrap();
+    let request = Request::Anchor {
+        place: format!("{}:pivot", AT - 1),
+        leading: 0,
+    };
+    let error = read_origins(&db, &state, &dsp, None, &text, request).unwrap_err();
+    assert_eq!(error.code, "invalid_stored_record");
+}
+
+#[tokio::test]
 async fn a_complete_window_still_rejects_a_malformed_text_position_at_either_end() {
     let (_root, db, state, dsp, _slack, text) = fixture(2);
     let connection = db.dsp(&dsp).unwrap();
@@ -1297,8 +1346,16 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
         )
         .unwrap();
         render(&store, &dsp, &reference, latest, numbers, Some(&zone), ALL).unwrap();
-        let exact =
-            origins::read(&db, &reference, &zone, selected, latest, &people, numbers).unwrap();
+        let exact = origins::read(
+            &db,
+            &reference,
+            &zone,
+            OriginSelection::preloaded(selected),
+            latest,
+            &people,
+            numbers,
+        )
+        .unwrap();
         drop(budget);
         assert!(exact.ready);
         for facts in [exact.selected.unwrap(), exact.latest.unwrap()] {
@@ -1380,8 +1437,16 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
     ] {
         let budget = ReadBudget::new(&db.0);
         render(&store, &dsp, &reference, latest, numbers, Some(&zone), ALL).unwrap();
-        let exact =
-            origins::read(&db, &reference, &zone, latest, latest, &people, numbers).unwrap();
+        let exact = origins::read(
+            &db,
+            &reference,
+            &zone,
+            OriginSelection::preloaded(latest),
+            latest,
+            &people,
+            numbers,
+        )
+        .unwrap();
         drop(budget);
         assert!(exact.ready);
         for facts in [exact.selected.unwrap(), exact.latest.unwrap()] {
