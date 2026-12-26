@@ -76,7 +76,7 @@ fn pairs_kept_apart_are_not_suggested_again() {
         side(&PAYCOM_IDS, "P1", "REYES, ANTONIO"),
         side(&AMAZON_IDS, "A1", "Tony Reyes"),
     ];
-    let apart = BTreeSet::from([("A1".to_owned(), "P1".to_owned())]);
+    let apart = BTreeSet::from([("A1".into(), "P1".into())]);
     assert!(suggest(&people, &apart).is_empty());
 }
 #[test]
@@ -197,6 +197,10 @@ fn a_returning_driver_needs_a_decision_before_their_old_id_joins_them() {
     assert_eq!((&*found[0].first, &*found[0].second), ("OLD", "NEW"));
     assert!(kinds(&found[0].evidence).contains(&EvidenceKind::SamePhone));
     let apart = BTreeSet::from([("NEW".into(), "OLD".into())]);
+    assert!(suggest(&records, &apart).is_empty());
+    // The old code can also sort before the current one.
+    records[0].code = "BEFORE";
+    let apart = BTreeSet::from([("BEFORE".into(), "NEW".into())]);
     assert!(suggest(&records, &apart).is_empty());
     records.push(roster("OTHER", "Jo Carter", false));
     assert!(suggest(&records, &BTreeSet::new()).is_empty());
