@@ -179,6 +179,10 @@ fn read_inner(
             &page.messages,
             numbers.as_ref(),
             zone.as_ref(),
+            context::Probes {
+                before: has_before,
+                after: has_after,
+            },
         )?;
         // The first position determines previous and sent_before. The last determines next.
         let latest_context = if same_position(page.messages.first(), latest.first())
@@ -186,7 +190,15 @@ fn read_inner(
         {
             context.clone()
         } else {
-            context::read(db, dsp, reference, &latest, numbers.as_ref(), zone.as_ref())?
+            context::read(
+                db,
+                dsp,
+                reference,
+                &latest,
+                numbers.as_ref(),
+                zone.as_ref(),
+                context::ALL,
+            )?
         };
         let origins = zone
             .map(|zone| {
