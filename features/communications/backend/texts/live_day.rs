@@ -216,20 +216,32 @@ fn slate(
         return Ok((ids, None));
     }
     let from = waits_from(db, dsp, now())?;
+    let waiting = kept.iter_mut().filter(|each| waits(each));
+    apply_waits(db, dsp, &ids, from, waiting)?;
+    Ok((ids, from))
+}
+
+fn apply_waits<'a>(
+    db: &Store,
+    dsp: &str,
+    ids: &[String],
+    from: Option<i64>,
+    waiting: impl Iterator<Item = &'a mut TextConversation>,
+) -> Result<()> {
     let since: HashMap<String, i64> = match from {
         Some(from) => db
-            .communications_waiting_from(dsp, &ids, from)?
+            .communications_waiting_from(dsp, ids, from)?
             .into_iter()
             .collect(),
         None => HashMap::new(),
     };
-    for each in kept.iter_mut().filter(|each| waits(each)) {
+    for each in waiting {
         match since.get(&each.id) {
             Some(&at) => each.waiting_since = Some(at),
             None => (each.state, each.waiting_since) = (ConversationState::Done, None),
         }
     }
-    Ok((ids, from))
+    Ok(())
 }
 
 /// Since when the DSP's work conversations wait at `at`, as it began where the DSP is: the live
@@ -338,18 +350,41 @@ pub fn waiting(db: &Store, dsp: &str) -> Result<Vec<TextConversation>> {
     Ok(longest_first(kept))
 }
 
-/// The overview lists who waits, then sizes the answered page. The read lock keeps the texts
-/// and conversations unchanged, but the live day or its grace period can change between reads.
-pub fn waiting_for_page(db: &Store, dsp: &str) -> Result<(Vec<TextConversation>, usize)> {
+/// Who the overview selected, in order, and the cutoff that gave them their waiting times.
+pub struct Waiting {
+    kept: Vec<TextConversation>,
+    from: Option<i64>,
+}
+impl Waiting {
+    /// Refresh the headers after reading the answered page, without changing who was listed.
+    /// The same read lock still holds the texts and conversations fixed, but not the clock.
+    pub fn current(mut self, db: &Store, dsp: &str) -> Result<Vec<TextConversation>> {
+        if self.kept.is_empty() {
+            return Ok(self.kept);
+        }
+        let from = waits_from(db, dsp, now())?;
+        if from.is_none() || from != self.from {
+            let ids: Vec<_> = self.kept.iter().map(|each| each.id.clone()).collect();
+            apply_waits(db, dsp, &ids, from, self.kept.iter_mut())?;
+        }
+        Ok(self.kept)
+    }
+}
+
+/// The overview lists who waits, then sizes the answered page against all original candidates.
+pub fn waiting_for_page(db: &Store, dsp: &str) -> Result<(Waiting, usize)> {
     let mut kept = db.waiting_communications_work(dsp)?;
     let (ids, from) = slate(db, dsp, &mut kept)?;
-    let waiting = longest_first(kept);
+    let waiting = Waiting {
+        kept: longest_first(kept),
+        from,
+    };
     if ids.is_empty() {
         return Ok((waiting, 0));
     }
     let count = match waits_from(db, dsp, now())? {
         None => 0,
-        Some(start) if Some(start) == from => waiting.len(),
+        Some(start) if Some(start) == from => waiting.kept.len(),
         Some(start) => db.communications_waiting_from(dsp, &ids, start)?.len(),
     };
     Ok((waiting, count))
