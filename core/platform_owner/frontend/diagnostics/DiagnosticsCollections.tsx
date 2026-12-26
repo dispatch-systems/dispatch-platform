@@ -24,7 +24,7 @@ import { TrendChart } from './TrendChart.js';
 
 const finished = (run: Run) => run.job.completedAt ?? run.job.createdAt;
 
-const columns: TableColumn<Run>[] = [
+const runColumns = (zone: string): TableColumn<Run>[] => [
   {
     id: 'finished',
     header: 'Finished',
@@ -34,7 +34,7 @@ const columns: TableColumn<Run>[] = [
       <button className="run-toggle" aria-expanded={expanded} onClick={toggle}>
         {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         <span>
-          {time(finished(run), deviceTimezone())}
+          {time(finished(run), zone)}
           {!run.job.completedAt && <small>Requested</small>}
         </span>
       </button>
@@ -93,12 +93,13 @@ export function DiagnosticsCollections({
   run?: string;
   onSelect: (key: string) => void;
 }) {
+  const zone = deviceTimezone();
   const source = sources.find((s) => s.key === selected) ?? sources[0];
   const runs = useMemo(() => source?.runs ?? [], [source]);
   // A collection still underway leads the list; the charts and statistics leave it out.
   const rows = useMemo(() => [...(source?.underway ?? []), ...runs], [source, runs]);
   const table = useDataTable({
-    columns,
+    columns: runColumns(zone),
     rows,
     rowId: (row) => row.job.id,
     pageSize: 20,
@@ -110,7 +111,7 @@ export function DiagnosticsCollections({
     .filter((run) => run.job.status === 'succeeded' && run.collectionMs !== null)
     .slice(0, 10)
     .reverse();
-  const label = (run: Run) => time(run.job.completedAt, deviceTimezone());
+  const label = (run: Run) => time(run.job.completedAt, zone);
   const memoryTrend = trend.filter((run) => run.peakBytes !== null);
   // Fixture and cached collections finish in milliseconds; real ones take minutes.
   const longest = Math.max(0, ...trend.map((run) => run.collectionMs!));
@@ -136,7 +137,7 @@ export function DiagnosticsCollections({
                 <span>
                   {isUnderway(newest.status)
                     ? `${newest.progress}%`
-                    : time(newest.completedAt, deviceTimezone(), '—')}
+                    : time(newest.completedAt, zone, '—')}
                 </span>
               </small>
             </span>

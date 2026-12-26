@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { runnerImport } from 'vite';
 import type { Job, JobMetrics } from '../../../collection/api/index.js';
 import {
   collected,
@@ -15,7 +18,7 @@ function job(
   values: Partial<Job> = {},
   measurements: Partial<JobMetrics> = {},
 ): Job {
-  const at = new Date(Date.UTC(2026, 8, 1 + index)).toISOString();
+  const at = values.completedAt ?? new Date(Date.UTC(2026, 8, 1 + index)).toISOString();
   return {
     id: `job-${index}`,
     dspId: 'one',
@@ -65,6 +68,32 @@ function job(
     ...values,
   };
 }
+test('collection history follows the device clock across the spring jump and a change of zone', async (t) => {
+  // Load the table's styles as text for the server render.
+  const { module } = await runnerImport<
+    typeof import('../../frontend/diagnostics/DiagnosticsCollections.js')
+  >(import.meta.resolve('../../frontend/diagnostics/DiagnosticsCollections.tsx'), {
+    resolve: { alias: [{ find: /\.css$/, replacement: '.css?raw' }] },
+  });
+  const sources = collectionHistory([
+    job(1, { completedAt: '2026-03-08T09:59:00Z', metrics: [] }),
+    job(2, { completedAt: '2026-03-08T10:00:00Z' }),
+  ]);
+  const original = process.env.TZ;
+  t.after(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
+  });
+  const times = (zone: string) => {
+    process.env.TZ = zone;
+    const html = renderToStaticMarkup(
+      createElement(module.DiagnosticsCollections, { sources, selected: '', onSelect: () => {} }),
+    );
+    return new Set(html.match(/\d{1,2}:\d{2} [AP]M/g));
+  };
+  assert.deepEqual(times('America/Los_Angeles'), new Set(['1:59 AM', '3:00 AM']));
+  assert.deepEqual(times('UTC'), new Set(['9:59 AM', '10:00 AM']));
+});
 test('history isolates DSPs and providers and requires five comparable baselines for warnings', () => {
   const jobs = [0, 1, 2, 3, 4].map((i) => job(i));
   jobs.push(job(5, {}, { collectionMs: 20000, peakPssBytes: 160 * 1024 ** 2 }));

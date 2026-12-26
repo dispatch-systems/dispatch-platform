@@ -65,6 +65,7 @@ export function DiagnosticsOverview({
   openEmail: () => void;
 }) {
   const { browsers, mail } = health;
+  const zone = deviceTimezone();
   const running = jobs.filter((job) => isUnderway(job.status));
   const attention = issues(health, sources, troubles);
   const columns: TableColumn<Source>[] = [
@@ -83,7 +84,7 @@ export function DiagnosticsOverview({
     {
       id: 'finished',
       header: 'Finished',
-      cell: ({ newest }) => time(newest.completedAt, deviceTimezone(), '—'),
+      cell: ({ newest }) => time(newest.completedAt, zone, '—'),
     },
     {
       id: 'time',
@@ -157,7 +158,7 @@ export function DiagnosticsOverview({
         >
           <small>
             {mail.lastSuccessAt
-              ? `Last delivered ${time(mail.lastSuccessAt, deviceTimezone())}`
+              ? `Last delivered ${time(mail.lastSuccessAt, zone)}`
               : 'Nothing delivered yet'}
           </small>
         </Tile>
