@@ -5,7 +5,7 @@ import {
   type VectorSourceSpecification,
 } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import streetLines from './streets.json';
+import { mergeDemoChildren } from './demo-tiles.js';
 
 setWorkerUrl(workerUrl);
 
@@ -15,13 +15,19 @@ const files = import.meta.glob<string>('./tiles/*.pbf', {
   import: 'default',
 });
 
+const MIN_X = 2893;
+const MAX_X = 2896;
+const MIN_Y = 5980;
+const MAX_Y = 5982;
+const DEMO_MIN_ZOOM = 10;
+
 const tileLon = (x: number, z: number) => (x / 2 ** z) * 360 - 180;
 const tileLat = (y: number, z: number) =>
   (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) * 180) / Math.PI;
 
 export const sampleBounds: [[number, number], [number, number]] = [
-  [tileLon(2893, 14), tileLat(5983, 14)],
-  [tileLon(2897, 14), tileLat(5980, 14)],
+  [tileLon(MIN_X, 14), tileLat(MAX_Y + 1, 14)],
+  [tileLon(MAX_X + 1, 14), tileLat(MIN_Y, 14)],
 ];
 
 const demoCache = new Map<string, Promise<ArrayBuffer>>();
@@ -37,23 +43,63 @@ async function decodeDemoTile(url: string) {
   ).arrayBuffer();
 }
 
+function loadDemoZ14(x: number, y: number): Promise<ArrayBuffer> | undefined {
+  const asset = files['./tiles/' + x + '_' + y + '.pbf'];
+  if (!asset) return undefined;
+  let pending = demoCache.get(asset);
+  if (!pending) {
+    pending = decodeDemoTile(asset).catch((error) => {
+      demoCache.delete(asset);
+      throw error;
+    });
+    demoCache.set(asset, pending);
+  }
+  return pending;
+}
+
+function loadDemoTile(z: number, x: number, y: number): Promise<ArrayBuffer> {
+  if (z === 14) {
+    return loadDemoZ14(x, y) ?? Promise.resolve(new ArrayBuffer(0));
+  }
+  const key = `${z}/${x}/${y}`;
+  let pending = demoCache.get(key);
+  if (pending) return pending;
+  const scale = 2 ** (14 - z);
+  const startX = Math.max(MIN_X, x * scale);
+  const endX = Math.min(MAX_X, (x + 1) * scale - 1);
+  const startY = Math.max(MIN_Y, y * scale);
+  const endY = Math.min(MAX_Y, (y + 1) * scale - 1);
+  if (startX > endX || startY > endY) return Promise.resolve(new ArrayBuffer(0));
+  const jobs: Array<Promise<{ x: number; y: number; data: ArrayBuffer }>> = [];
+  for (let cx = startX; cx <= endX; cx++) {
+    for (let cy = startY; cy <= endY; cy++) {
+      const tile = loadDemoZ14(cx, cy);
+      if (tile) jobs.push(tile.then((data) => ({ x: cx, y: cy, data })));
+    }
+  }
+  pending = Promise.all(jobs)
+    .then((children) => mergeDemoChildren(z, x, y, children))
+    .catch((error) => {
+      demoCache.delete(key);
+      throw error;
+    });
+  demoCache.set(key, pending);
+  return pending;
+}
+
 let protocolRegistered = false;
 function registerDemoProtocol() {
   if (protocolRegistered) return;
   protocolRegistered = true;
   addProtocol('demo', async (params) => {
     const match = /^demo:\/\/(\d+)\/(\d+)\/(\d+)\.pbf$/.exec(params.url);
-    const asset = match ? files['./tiles/' + match[2] + '_' + match[3] + '.pbf'] : undefined;
-    if (!asset) return { data: new ArrayBuffer(0) };
-    let pending = demoCache.get(asset);
-    if (!pending) {
-      pending = decodeDemoTile(asset).catch((error) => {
-        demoCache.delete(asset);
-        throw error;
-      });
-      demoCache.set(asset, pending);
-    }
-    return { data: (await pending).slice(0) };
+    if (!match) return { data: new ArrayBuffer(0) };
+    const z = Number(match[1]);
+    const x = Number(match[2]);
+    const y = Number(match[3]);
+    if (z < DEMO_MIN_ZOOM || z > 14) return { data: new ArrayBuffer(0) };
+    const buffer = await loadDemoTile(z, x, y);
+    return { data: buffer.slice(0) };
   });
 }
 
@@ -100,7 +146,7 @@ export async function tileSource(
     return {
       type: 'vector',
       tiles: ['demo://{z}/{x}/{y}.pbf'],
-      minzoom: 14,
+      minzoom: DEMO_MIN_ZOOM,
       maxzoom: 14,
       bounds: [sampleBounds[0][0], sampleBounds[0][1], sampleBounds[1][0], sampleBounds[1][1]],
     };
@@ -118,36 +164,4 @@ export async function tileSource(
 export function interFontUrl() {
   const link = document.querySelector<HTMLLinkElement>('link[rel="preload"][as="font"]');
   return link?.href || new URL('/fonts/inter.woff2', location.href).href;
-}
-
-let cachedDemoRoads:
-  | {
-      type: 'FeatureCollection';
-      features: Array<{
-        type: 'Feature';
-        geometry: { type: 'LineString'; coordinates: [[number, number], [number, number]] };
-        properties: Record<string, never>;
-      }>;
-    }
-  | undefined;
-
-/** Low-zoom fallback roads for the offline demo when zoomed below its bundled z14 tiles. */
-export function demoOverviewRoads() {
-  if (!cachedDemoRoads) {
-    cachedDemoRoads = {
-      type: 'FeatureCollection',
-      features: streetLines.map(([, x, y, u, v]) => ({
-        type: 'Feature',
-        geometry: {
-          type: 'LineString',
-          coordinates: [
-            [tileLon(Number(x), 14), tileLat(Number(y), 14)],
-            [tileLon(Number(u), 14), tileLat(Number(v), 14)],
-          ],
-        },
-        properties: {},
-      })),
-    };
-  }
-  return cachedDemoRoads;
 }

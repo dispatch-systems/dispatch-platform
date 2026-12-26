@@ -441,8 +441,10 @@ export const RouteMap = memo(function RouteMap({
       );
       if (sourceRef.current) {
         scene.setStyle(
-          streetStyle(darkTheme(), sourceRef.current, markersRef.current, activeData, fixture),
-          { diff: true },
+          streetStyle(darkTheme(), sourceRef.current, markersRef.current, activeData),
+          {
+            diff: true,
+          },
         );
       } else {
         scene.setStyle(emptyStyle(darkTheme(), markersRef.current, activeData));
@@ -486,7 +488,7 @@ export const RouteMap = memo(function RouteMap({
           stopIdRef.current,
           hoverRef.current.get(),
         );
-        scene.setStyle(streetStyle(darkTheme(), source, markersRef.current, activeData, fixture));
+        scene.setStyle(streetStyle(darkTheme(), source, markersRef.current, activeData));
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);

@@ -6,7 +6,7 @@ import type {
   StyleSpecification,
   VectorSourceSpecification,
 } from 'maplibre-gl';
-import { demoOverviewRoads, interFontUrl } from './tiles.js';
+import { interFontUrl } from './tiles.js';
 
 const SOURCE = 'streets';
 export const MARKERS_SOURCE = 'markers';
@@ -226,7 +226,6 @@ export function streetStyle(
   source: VectorSourceSpecification,
   markers: MarkerCollection = EMPTY_GEOJSON,
   active: MarkerCollection = EMPTY_GEOJSON,
-  fixture = false,
 ): StyleSpecification {
   const bg = dark ? '#1e2b3c' : '#eef2f6';
   const land = dark ? '#1b2535' : '#eceff3';
@@ -241,26 +240,6 @@ export function streetStyle(
 
   const layers: LayerSpecification[] = [
     { id: 'background', type: 'background', paint: { 'background-color': bg } },
-    ...(fixture
-      ? ([
-          {
-            id: 'demo-roads-casing',
-            type: 'line',
-            source: 'demo-roads',
-            maxzoom: 13,
-            layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': outline, 'line-width': 3.2 },
-          },
-          {
-            id: 'demo-roads',
-            type: 'line',
-            source: 'demo-roads',
-            maxzoom: 13,
-            layout: { 'line-cap': 'round', 'line-join': 'round' },
-            paint: { 'line-color': roadColor, 'line-width': 1.8 },
-          },
-        ] satisfies LayerSpecification[])
-      : []),
     {
       id: 'landcover-land',
       type: 'fill',
@@ -588,7 +567,6 @@ export function streetStyle(
     'font-faces': { Inter: interFontUrl() },
     sources: {
       [SOURCE]: source,
-      ...(fixture ? { 'demo-roads': { type: 'geojson' as const, data: demoOverviewRoads() } } : {}),
       [MARKERS_SOURCE]: { type: 'geojson', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
     },
