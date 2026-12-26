@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
+import { jobSucceeded } from '../../../../core/collection/tests/support/collect.js';
 import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 import type { LiveRoutes } from '../../api/generated/LiveRoutes.js';
 import type { LiveRouteDetail } from '../../api/generated/LiveRouteDetail.js';
@@ -14,6 +15,10 @@ test('the live map and a selected route require the separate part and permission
   const ahead = 11 - new Date().getUTCHours();
   const timezone = `Etc/GMT${ahead > 0 ? '-' : '+'}${Math.abs(ahead)}`;
   const dsp = await connectCortex(owner, timezone);
+  // A completed day establishes the scope and releases the fixture's sign-in session.
+  const queued = await owner.post('/api/dsp/routes/collect', { requestId: 'scope' });
+  assert.equal(queued.status, 202, queued.body);
+  await jobSucceeded(owner, '/api/dsp/routes/jobs', queued.value[0].id);
   const path = '/api/dsp/live-routes';
   const switches = `/api/platform/dsps/${dsp.id}/features`;
   const set = async (feature: string, enabled: boolean) => {
