@@ -184,7 +184,12 @@ impl Workdays {
     /// Data collected for each day it holds, as a day's routes are: whoever it names on a
     /// day worked it, and every day it holds was collected.
     pub fn daily(worked: Vec<(String, String)>) -> Self {
-        let collected = worked.iter().map(|(_, day)| day.clone()).collect();
+        // Driver Match takes the set of these days. Adjacent rows can share
+        // one copy, but a query can return the same day again later.
+        let mut collected = Vec::with_capacity(worked.len());
+        for run in worked.chunk_by(|a, b| a.1 == b.1) {
+            collected.push(run[0].1.clone());
+        }
         Self { worked, collected }
     }
 }
