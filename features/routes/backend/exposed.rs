@@ -137,13 +137,7 @@ impl LiveRouteData for Live {
         dispatch_cortex::SOURCE
     }
     fn live_day(&self, db: &Store, dsp: &str) -> Result<Option<String>> {
-        let station = db.profile(dsp)?.station_code;
-        let today = routes_today(db, dsp)?.to_string();
-        let held = db.routes_live_db(dsp)?.one(
-            "SELECT 1 FROM route_publications WHERE station=? AND day=? AND active=1",
-            [&station, &today],
-        )?;
-        Ok(held.map(|_| today))
+        Ok(self.station_and_day(db, dsp)?.map(|(_, day)| day))
     }
     fn day(&self, db: &Store, dsp: &str) -> Result<Driven> {
         self.driven(db, dsp, None)
@@ -153,24 +147,32 @@ impl LiveRouteData for Live {
         self.driven(db, dsp, Some(ids))
     }
     fn day_phones(&self, db: &Store, dsp: &str) -> Result<DayPhones> {
-        let Some(day) = self.live_day(db, dsp)? else {
+        let Some((station, day)) = self.station_and_day(db, dsp)? else {
             return Ok(DayPhones::Uncollected);
         };
-        let station = db.profile(dsp)?.station_code;
         work_phones::of_day(&*db.routes_live_db(dsp)?, &station, &day)
     }
 }
 impl Live {
+    /// The DSP's station and today there, if live route data holds a read of it.
+    fn station_and_day(&self, db: &Store, dsp: &str) -> Result<Option<(String, String)>> {
+        let station = db.profile(dsp)?.station_code;
+        let today = routes_today(db, dsp)?.to_string();
+        let held = db.routes_live_db(dsp)?.one(
+            "SELECT 1 FROM route_publications WHERE station=? AND day=? AND active=1",
+            [&station, &today],
+        )?;
+        Ok(held.map(|_| (station, today)))
+    }
     /// What the drivers holding `ids`, or every driver, drive today as live route data holds it,
     /// the routes they're assigned to with it; nothing when it holds no read of today.
     fn driven(&self, db: &Store, dsp: &str, ids: Option<&[String]>) -> Result<Driven> {
-        let Some(day) = self.live_day(db, dsp)? else {
+        let Some((station, day)) = self.station_and_day(db, dsp)? else {
             return Ok(Driven {
                 days: Vec::new(),
                 routes: Vec::new(),
             });
         };
-        let station = db.profile(dsp)?.station_code;
         driven(&*db.routes_live_db(dsp)?, &station, ids, &day, &day, true)
     }
 }
