@@ -93,6 +93,9 @@ pub fn listed(
     dsp: &str,
     kept: Vec<storage::groups::Group>,
 ) -> Result<Vec<Group>> {
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<String> = kept.iter().map(|group| group.id.clone()).collect();
     let mut outlines: HashMap<String, Outline> = db
         .communications_group_outlines(dsp, &ids, FACES)?
