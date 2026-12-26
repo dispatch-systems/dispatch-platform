@@ -43,13 +43,15 @@ async fn what_dispatch_didnt_hear_is_caught_up_once_from_when_it_was_on() {
             ("Never mind, Tyler took it", 0, true),
         ]
     );
-    // Caught up again, nothing is kept twice.
+    // Catching up again keeps nothing twice and leaves the DSP's cached Settings in place.
     let at = dsp.clone();
     let before = state
         .read(move |db| db.communications_revision(&at, None))
         .await
         .unwrap();
+    let settings_cached = support::cached(&state, &dsp);
     catch_up(&state, &dsp).await.unwrap();
+    assert!(settings_cached());
     let at = dsp.clone();
     let after = state
         .read(move |db| db.communications_revision(&at, None))
@@ -85,7 +87,9 @@ async fn a_reply_in_a_thread_begun_before_where_catching_up_left_off_is_caught_u
         .await
         .unwrap();
     fixture::reply_later(TEAM, "Swapped with Tyler", 10);
+    let settings_cached = support::cached(&state, &dsp);
     catch_up(&state, &dsp).await.unwrap();
+    assert!(!settings_cached());
     let last = support::messages(&state, &dsp, &kept.id)
         .await
         .pop()
