@@ -355,11 +355,30 @@ fn selection(
         .transpose()?
         .and_then(|row| row.sender)
         .map(|sender| identity(&sender));
-    let before_origin = neighbor(db, transport, conversation, &run, false)?
-        .map(|key| {
-            project(db, transport, conversation, &key, people, numbers).map(|row| compact(&row))
-        })
-        .transpose()?;
+    // A verified earlier day boundary guarantees a predecessor. At a day start
+    // the run may be the first ever, so keep the cheaper narrow seek on a miss.
+    let before_origin = if starts_day {
+        neighbor(db, transport, conversation, &run, false)?
+            .map(|key| project(db, transport, conversation, &key, people, numbers))
+            .transpose()?
+    } else {
+        adjacent::<Projection>(
+            db,
+            transport,
+            conversation,
+            &Place {
+                ts: &run.ts,
+                at: run.at,
+                id: &run.id,
+            },
+            false,
+            false,
+            &Projection::columns(transport),
+        )?
+        .map(|row| row.shown(people, numbers))
+    }
+    .as_ref()
+    .map(compact);
     let origin = project(db, transport, conversation, &run, people, numbers)?;
     let day = day.unwrap_or(run);
     Ok(Some(SelectionOrigins {

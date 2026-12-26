@@ -748,12 +748,30 @@ async fn exact_pause_threshold_and_recurring_slack_date_segments_keep_true_origi
     for gap in [599_999_i64, 600_000] {
         let (_root, db, state, dsp, slack, text) = fixture(701);
         let connection = db.dsp(&dsp).unwrap();
-        connection.exec("UPDATE communications_messages SET direction='out',sent_by='user_1',sender_name=CASE \
-            WHEN ts='1700000000.000000' THEN 'First' WHEN ts='1700000000.000100' THEN 'After pause' ELSE 'Interior' END, \
-            at=CASE WHEN ts<'1700000000.000100' THEN ?1 ELSE ?2 END WHERE conversation_id=?3",params![AT,AT+gap,slack.id()]).unwrap();
-        connection.exec("UPDATE phones_texts SET direction='out',sent_by='user_1',sender_name=CASE \
-            WHEN id='text-000000' THEN 'First' WHEN id='text-000100' THEN 'After pause' ELSE 'Interior' END, \
-            at=CASE WHEN id<'text-000100' THEN ?1 ELSE ?2 END WHERE conversation_id=?3",params![AT,AT+gap,text.id()]).unwrap();
+        connection
+            .exec(
+                "UPDATE communications_messages SET \
+                direction='out',sent_by='user_1',sender_name=CASE \
+                    WHEN ts='1700000000.000000' THEN 'First' \
+                    WHEN ts='1700000000.000099' THEN 'Before pause' \
+                    WHEN ts='1700000000.000100' THEN 'After pause' ELSE 'Interior' END, \
+                at=CASE WHEN ts<'1700000000.000100' THEN ?1 ELSE ?2 END \
+                WHERE conversation_id=?3",
+                params![AT, AT + gap, slack.id()],
+            )
+            .unwrap();
+        connection
+            .exec(
+                "UPDATE phones_texts SET \
+                direction='out',sent_by='user_1',sender_name=CASE \
+                    WHEN id='text-000000' THEN 'First' \
+                    WHEN id='text-000099' THEN 'Before pause' \
+                    WHEN id='text-000100' THEN 'After pause' ELSE 'Interior' END, \
+                at=CASE WHEN id<'text-000100' THEN ?1 ELSE ?2 END \
+                WHERE conversation_id=?3",
+                params![AT, AT + gap, text.id()],
+            )
+            .unwrap();
         for reference in [&slack, &text] {
             build_origins(&db, &dsp, reference, 701);
             let anchor = match reference {
@@ -781,6 +799,10 @@ async fn exact_pause_threshold_and_recurring_slack_date_segments_keep_true_origi
             };
             for facts in [facts.selected.unwrap(), facts.latest.unwrap()] {
                 assert_eq!(facts.origin.sender.unwrap().name, expected);
+                assert_eq!(
+                    facts.before_origin.map(|row| row.sender.unwrap().name),
+                    (gap == 600_000).then(|| "Before pause".to_owned())
+                );
                 assert_eq!(
                     facts.sent_before_origin.map(|sender| sender.name),
                     (gap == 600_000).then(|| "First".to_owned())
