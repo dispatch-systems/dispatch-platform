@@ -26,4 +26,4 @@ pub const DOMAIN: dispatch_core::server::cache::DataDomain =
 
 use super::TimecardStore;
 pub(crate) use daily::cards;
-pub(crate) use range::{DailySource, daily_sources};
+pub(crate) use range::{DailyRead, DailySource, daily_sources};

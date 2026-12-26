@@ -1,3 +1,4 @@
+use super::range::{DailyRead, DailySource, daily_sources};
 use crate::{
     api::types::DailyTimecards,
     backend::{
@@ -63,13 +64,13 @@ pub(crate) fn daily_timecards_range(
     codes: Option<&[String]>,
 ) -> Result<BTreeMap<String, DailyTimecards>> {
     let listed = Listed::read(store, id)?;
-    super::range::daily_sources(store, id, from, to, codes)?
+    daily_sources(store, id, from, to, codes, DailyRead::Cards)?
         .into_iter()
         .map(|(date, source)| Ok((date, display_daily(source, &listed, sort, desc)?)))
         .collect()
 }
 fn display_daily(
-    source: super::range::DailySource,
+    source: DailySource,
     listed: &Listed,
     sort: &str,
     desc: bool,

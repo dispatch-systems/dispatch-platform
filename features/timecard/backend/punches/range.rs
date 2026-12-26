@@ -1,7 +1,7 @@
 //! Historical daily sources loaded once for a range, including guarded employee overlays.
 use dispatch_core::{
     Result,
-    db::{Store, s},
+    db::{Db, Store, s},
     ensure,
     foundation::validate,
 };
@@ -10,6 +10,12 @@ use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
+
+/// Meal comparisons need every employee for matching, even when no cards are selected.
+pub(crate) enum DailyRead {
+    Cards,
+    WithRoster,
+}
 
 #[derive(Default)]
 pub(crate) struct DailySource {
@@ -28,6 +34,7 @@ pub(crate) fn daily_sources(
     from: &str,
     to: &str,
     codes: Option<&[String]>,
+    read: DailyRead,
 ) -> Result<BTreeMap<String, DailySource>> {
     validate::date(from)?;
     validate::date(to)?;
@@ -64,31 +71,9 @@ pub(crate) fn daily_sources(
         .filter_map(|source| source.publication.as_ref().map(|p| s(p, "id")))
         .collect();
     let ids = serde_json::to_string(&ids)?;
-    let mut rosters: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
-    for mut row in db.all(
-        "SELECT publication_id,code,name FROM employees \
-         WHERE publication_id IN (SELECT value FROM json_each(?)) ORDER BY code",
-        [&ids],
-    )? {
-        let publication = s(&row, "publication_id").to_owned();
-        row.as_object_mut().unwrap().remove("publication_id");
-        rosters
-            .entry(publication)
-            .or_default()
-            .insert(s(&row, "code").to_owned(), row);
-    }
-    let rosters: BTreeMap<_, _> = rosters
-        .into_iter()
-        .map(|(id, roster)| (id, Arc::new(roster)))
-        .collect();
-    for source in days.values_mut() {
-        if let Some(roster) = source
-            .publication
-            .as_ref()
-            .and_then(|p| rosters.get(s(p, "id")))
-        {
-            source.roster = roster.clone();
-        }
+    let with_roster = matches!(read, DailyRead::WithRoster);
+    if with_roster {
+        load_rosters(&db, &ids, &mut days)?;
     }
     let selected = codes.map(serde_json::to_string).transpose()?;
     for mut row in super::daily::cards(
@@ -138,8 +123,10 @@ pub(crate) fn daily_sources(
             {
                 continue;
             }
-            Arc::make_mut(&mut source.roster)
-                .insert(code.into(), json!({"code":code,"name":employee["name"]}));
+            if with_roster {
+                Arc::make_mut(&mut source.roster)
+                    .insert(code.into(), json!({"code":code,"name":employee["name"]}));
+            }
             if let Some(card) = cards.get(date) {
                 source.available = true;
                 if wanted(code) {
@@ -161,11 +148,13 @@ pub(crate) fn daily_sources(
         };
         let mut collecting = false;
         for (metadata, items) in live {
-            for employee in metadata["roster"].as_array().into_iter().flatten() {
-                Arc::make_mut(&mut source.roster).insert(
-                    s(employee, "code").to_owned(),
-                    json!({"code":employee["code"],"name":employee["name"]}),
-                );
+            if with_roster {
+                for employee in metadata["roster"].as_array().into_iter().flatten() {
+                    Arc::make_mut(&mut source.roster).insert(
+                        s(employee, "code").to_owned(),
+                        json!({"code":employee["code"],"name":employee["name"]}),
+                    );
+                }
             }
             source.available |= !items.is_empty();
             for row in items {
@@ -182,4 +171,34 @@ pub(crate) fn daily_sources(
         }
     }
     Ok(days)
+}
+
+fn load_rosters(db: &Db, ids: &str, days: &mut BTreeMap<String, DailySource>) -> Result<()> {
+    let mut rosters: BTreeMap<String, BTreeMap<String, Value>> = BTreeMap::new();
+    for mut row in db.all(
+        "SELECT publication_id,code,name FROM employees \
+         WHERE publication_id IN (SELECT value FROM json_each(?)) ORDER BY code",
+        [ids],
+    )? {
+        let publication = s(&row, "publication_id").to_owned();
+        row.as_object_mut().unwrap().remove("publication_id");
+        rosters
+            .entry(publication)
+            .or_default()
+            .insert(s(&row, "code").to_owned(), row);
+    }
+    let rosters: BTreeMap<_, _> = rosters
+        .into_iter()
+        .map(|(id, roster)| (id, Arc::new(roster)))
+        .collect();
+    for source in days.values_mut() {
+        if let Some(roster) = source
+            .publication
+            .as_ref()
+            .and_then(|p| rosters.get(s(p, "id")))
+        {
+            source.roster = roster.clone();
+        }
+    }
+    Ok(())
 }
