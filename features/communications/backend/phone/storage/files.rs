@@ -303,7 +303,11 @@ impl FileStore for Store {
             }))
     }
     fn phones_files_of(&self, dsp: &str, texts: &[String]) -> Result<HashMap<String, Vec<File>>> {
-        let rows = self.dsp(dsp)?.all(
+        let db = self.dsp(dsp)?;
+        if texts.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = db.all(
             "SELECT * FROM phones_files WHERE text_id IN (SELECT value FROM json_each(?)) \
              ORDER BY added_at,rowid",
             [serde_json::to_string(texts)?],
