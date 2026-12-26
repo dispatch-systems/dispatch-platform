@@ -328,6 +328,7 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
         .unwrap();
     let front = listed(&state, &dsp, Some(DESK.id)).await;
     assert_eq!(front.waiting, 0);
+    assert!(front.conversations.is_empty());
     let waiting = desk_waiting(&state, &dsp).await;
     assert_eq!(waiting.count, 0);
     assert!(waiting.since.is_empty() && waiting.latest.is_empty());
@@ -336,6 +337,7 @@ async fn names_and_blocks_are_each_lines_own_and_logged_as_its_own() {
     assert_eq!(waiting.phones[0].id, phone);
     let dispatch = listed(&state, &dsp, None).await;
     assert_eq!(dispatch.waiting, 1);
+    assert_eq!(shown(&dispatch), ["Is this dispatch?"]);
     assert!(!one(&state, &dsp, None, &ours.id).await.unwrap().blocked);
 
     // A page already caught up still counts the number only on the line that didn't block it.

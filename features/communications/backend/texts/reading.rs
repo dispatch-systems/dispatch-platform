@@ -60,6 +60,9 @@ pub fn conversations(
     kept: Vec<TextConversation>,
 ) -> Result<Vec<Conversation>> {
     let kept = live_day::slated(db, dsp, kept)?;
+    if kept.is_empty() {
+        return Ok(Vec::new());
+    }
     let ids: Vec<String> = kept.iter().map(|each| each.id.clone()).collect();
     let mut latest: HashMap<String, Text> = db
         .latest_communications_texts(dsp, &ids)?
