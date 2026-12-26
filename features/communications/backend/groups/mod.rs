@@ -159,28 +159,37 @@ fn entries(
     sent: Vec<GroupMessage>,
     answers: Vec<Message>,
 ) -> Result<Vec<(String, String, GroupEntry)>> {
-    let sent_ids: Vec<String> = sent.iter().map(|message| message.id.clone()).collect();
-    let mut photos =
-        conversations::attached(db.communications_group_files(dsp, &sent_ids)?, |file| {
+    let (mut photos, progress) = if sent.is_empty() {
+        (HashMap::new(), HashMap::new())
+    } else {
+        let ids: Vec<String> = sent.iter().map(|message| message.id.clone()).collect();
+        let photos = conversations::attached(db.communications_group_files(dsp, &ids)?, |file| {
             file.group_message.clone()
         });
-    let progress: HashMap<String, Progress> = db
-        .communications_group_progress(dsp, &sent_ids)?
-        .into_iter()
-        .collect();
-    let answer_ids: Vec<String> = answers.iter().map(|message| message.id.clone()).collect();
-    let mut files = conversations::attached(db.communications_files(dsp, &answer_ids)?, |file| {
-        file.message.clone()
-    });
-    let of: Vec<String> = answers
-        .iter()
-        .map(|message| message.conversation.clone())
-        .collect();
-    let writers: HashMap<String, Conversation> = db
-        .communications_conversations(dsp, &of)?
-        .into_iter()
-        .map(|conversation| (conversation.id.clone(), conversation))
-        .collect();
+        let progress: HashMap<String, Progress> = db
+            .communications_group_progress(dsp, &ids)?
+            .into_iter()
+            .collect();
+        (photos, progress)
+    };
+    let (mut files, writers) = if answers.is_empty() {
+        (HashMap::new(), HashMap::new())
+    } else {
+        let ids: Vec<String> = answers.iter().map(|message| message.id.clone()).collect();
+        let files = conversations::attached(db.communications_files(dsp, &ids)?, |file| {
+            file.message.clone()
+        });
+        let of: Vec<String> = answers
+            .iter()
+            .map(|message| message.conversation.clone())
+            .collect();
+        let writers: HashMap<String, Conversation> = db
+            .communications_conversations(dsp, &of)?
+            .into_iter()
+            .map(|conversation| (conversation.id.clone(), conversation))
+            .collect();
+        (files, writers)
+    };
     let mut entries: Vec<(String, String, GroupEntry)> = sent
         .into_iter()
         .map(|message| {
