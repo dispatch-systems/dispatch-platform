@@ -235,6 +235,35 @@ async fn a_complete_window_can_have_a_previous_day_before_its_latest_fifty() {
 }
 
 #[tokio::test]
+async fn a_slack_predecessor_with_no_group_name_keeps_its_group_only_in_context() {
+    let (_root, db, state, dsp, slack, _) = fixture(151);
+    let connection = db.dsp(&dsp).unwrap();
+    // Simulate a damaged group on the row just outside the selected window.
+    connection
+        .0
+        .execute_batch(
+            "CREATE TEMP TABLE communications_groups(id TEXT PRIMARY KEY,name TEXT);
+             INSERT INTO temp.communications_groups VALUES ('group',NULL);
+             UPDATE communications_messages SET direction='out',group_id='group'
+             WHERE ts='1700000000.000000'",
+        )
+        .unwrap();
+    build_origins(&db, &dsp, &slack, 151);
+    let page = read_origins(&db, &state, &dsp, None, &slack, Request::Latest).unwrap();
+    let previous = page.context.previous.unwrap();
+    let before = page
+        .origins
+        .unwrap()
+        .selected
+        .unwrap()
+        .before_origin
+        .unwrap();
+    assert_eq!(previous.group_id.as_deref(), Some("group"));
+    assert_eq!(before.id, previous.id);
+    assert!(before.group_id.is_none());
+}
+
+#[tokio::test]
 async fn an_anchored_text_window_still_rejects_a_malformed_predecessor_at_the_pivot() {
     let (_root, db, state, dsp, _slack, text) = fixture(1);
     build_origins(&db, &dsp, &text, 1);
@@ -1394,7 +1423,7 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
             &reference,
             &zone,
             OriginSelection::preloaded(selected),
-            latest,
+            OriginSelection::preloaded(latest),
             &people,
             numbers,
         )
@@ -1485,7 +1514,7 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
             &reference,
             &zone,
             OriginSelection::preloaded(latest),
-            latest,
+            OriginSelection::preloaded(latest),
             &people,
             numbers,
         )

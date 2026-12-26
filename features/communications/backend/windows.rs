@@ -7,7 +7,9 @@ use super::{
     slack::conversations,
     texts::{self, numbers::Numbers},
 };
-use crate::api::types::{ConversationMessages, ConversationWindow, Message, MessageRange, Workday};
+use crate::api::types::{
+    ConversationMessages, ConversationWindow, Message, MessageNeighbor, MessageRange, Workday,
+};
 use dispatch_core::{Error, Result, State, db::Store, ensure, foundation::crypto};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -62,15 +64,18 @@ pub(crate) struct Window {
     pub has_after: bool,
 }
 
-/// Only a window's own selection can prove that its first message starts the conversation.
+/// Only the window can supply a predecessor from this selection's snapshot or
+/// prove that its first message starts the conversation.
 pub(crate) struct OriginSelection<'a> {
     pub messages: &'a [Message],
+    pub previous: Option<&'a MessageNeighbor>,
     pub starts_conversation: bool,
 }
 impl<'a> OriginSelection<'a> {
     pub(crate) fn preloaded(messages: &'a [Message]) -> Self {
         Self {
             messages,
+            previous: None,
             starts_conversation: false,
         }
     }
@@ -222,12 +227,16 @@ fn read_inner(
                     &zone,
                     OriginSelection {
                         messages: &page.messages,
+                        previous: context.previous.as_ref(),
                         // At a text anchor's timestamp a damaged NULL id falls outside
                         // both tuple ranges. Slack splits on its non-null ts alone.
                         starts_conversation: !has_before
                             && (anchor.is_none() || matches!(reference, Reference::Slack(_))),
                     },
-                    &latest,
+                    OriginSelection {
+                        previous: latest_context.previous.as_ref(),
+                        ..OriginSelection::preloaded(&latest)
+                    },
                     &people,
                     numbers.as_ref(),
                 )

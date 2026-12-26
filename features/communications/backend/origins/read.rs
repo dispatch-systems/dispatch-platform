@@ -8,8 +8,8 @@ use super::{
     state,
 };
 use crate::api::types::{
-    DayOrigin, Message, MessageGroup, MessageNeighbor, MessageSenderIdentity, RunOrigin,
-    SelectionOrigins, Sender, WindowOrigins,
+    DayOrigin, MessageGroup, MessageNeighbor, MessageSenderIdentity, RunOrigin, SelectionOrigins,
+    Sender, WindowOrigins,
 };
 use dispatch_core::{
     Result,
@@ -357,14 +357,23 @@ fn selection(
         .map(|sender| identity(&sender));
     let at_run_start =
         run.id == key.id && run.ts == key.ts && run.at == key.at && run.direction == key.direction;
+    let hydrated_start = at_run_start && !db.0.is_autocommit();
+    // Context keeps a group ID even if the joined name is missing. The origin
+    // drops such a group, so only an ungrouped predecessor is interchangeable.
+    let previous = selected
+        .previous
+        .filter(|row| hydrated_start && row.group_id.is_none());
     // Only the verified first message of the conversation rules out a predecessor.
-    // Other day starts can miss, so keep their narrow seek.
     let before_origin = if starts_day && at_run_start && selected.starts_conversation {
         None
+    } else if let Some(row) = previous {
+        Some(row.clone())
     } else if starts_day {
         neighbor(db, transport, conversation, &run, false)?
             .map(|key| project(db, transport, conversation, &key, people, numbers))
             .transpose()?
+            .as_ref()
+            .map(compact)
     } else {
         adjacent::<Projection>(
             db,
@@ -379,13 +388,11 @@ fn selection(
             false,
             &Projection::columns(transport),
         )?
-        .map(|row| row.shown(people, numbers))
-    }
-    .as_ref()
-    .map(compact);
+        .map(|row| compact(&row.shown(people, numbers)))
+    };
     // A text hydrated at the verified run start already has its sender, even
     // when absent. Outside the snapshot a name alone could have changed.
-    let origin = if transport == Transport::Text && at_run_start && !db.0.is_autocommit() {
+    let origin = if transport == Transport::Text && hydrated_start {
         RunOrigin {
             id: key.id,
             ts: key.ts,
@@ -419,7 +426,7 @@ pub(crate) fn read(
     reference: &Reference,
     zone: &TimeZone,
     selected: OriginSelection<'_>,
-    latest: &[Message],
+    latest: OriginSelection<'_>,
     people: &People,
     numbers: Option<&Numbers>,
 ) -> Result<WindowOrigins> {
@@ -453,7 +460,7 @@ pub(crate) fn read(
     let same_start = selected
         .messages
         .first()
-        .zip(latest.first())
+        .zip(latest.messages.first())
         .is_some_and(|(a, b)| {
             a.id == b.id && a.ts == b.ts && a.at == b.at && a.direction == b.direction
         });
@@ -462,7 +469,7 @@ pub(crate) fn read(
         let latest = if same_start {
             selected.clone()
         } else {
-            lookup(OriginSelection::preloaded(latest))?
+            lookup(latest)?
         };
         Ok((selected, latest))
     };

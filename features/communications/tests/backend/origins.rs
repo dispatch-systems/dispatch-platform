@@ -550,7 +550,7 @@ async fn known_inserts_placement_moves_and_retry_preserve_readiness_but_unknown_
         &text,
         &texts::zone(&db, &dsp).unwrap(),
         OriginSelection::preloaded(&exact.messages),
-        &exact.latest,
+        OriginSelection::preloaded(&exact.latest),
         &crate::backend::people::People::read(&db, &state, &dsp).unwrap(),
         Some(&texts::numbers::Numbers::read(&db, &dsp, None).unwrap()),
     )
