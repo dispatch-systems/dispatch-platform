@@ -202,7 +202,7 @@ impl ComparisonContext<'_> {
         live: &dispatch_core::collection::live::LiveResults,
     ) -> Result<MealComparison> {
         let publication = source.publication;
-        let roster: Vec<Value> = source.roster.values().cloned().collect();
+        let roster = source.roster;
         let cards = source.rows.into_values();
         let mut rows = BTreeMap::new();
         for row in cards {
@@ -275,19 +275,14 @@ impl ComparisonContext<'_> {
             }
         }
         // Driver Match says who each driver is: their employee on today's roster, if any.
-        let listed: HashSet<&str> = roster.iter().map(|e| s(e, "code")).collect();
         for (transporter, driver) in drivers.iter_mut() {
             let person = self.people.holding(cortex::SOURCE, transporter);
             let code = person
                 .map_or(&[][..], |person| person.ids_of(dispatch_paycom::SOURCE))
                 .iter()
-                .find(|c| listed.contains(c.as_str()));
+                .find(|c| roster.contains_key(c.as_str()));
             driver["paycomCode"] = json!(code);
         }
-        let roster_by_code: HashMap<_, _> = roster
-            .iter()
-            .map(|employee| (s(employee, "code"), employee))
-            .collect();
         let mut meal_drivers = HashSet::new();
         for (p, itinerary, meals) in observations {
             // A route whose punches can't be read still shows its driver, meals unknown.
@@ -301,7 +296,7 @@ impl ComparisonContext<'_> {
                 .map(|c| format!("paycom:{c}"))
                 .unwrap_or_else(|| format!("cortex:{transporter}"));
             let name = code
-                .and_then(|c| roster_by_code.get(c))
+                .and_then(|c| roster.get(c))
                 .map(|e| e["name"].clone())
                 .unwrap_or(itinerary["driver_name"].clone());
             let row = rows.entry(key.clone()).or_insert(
