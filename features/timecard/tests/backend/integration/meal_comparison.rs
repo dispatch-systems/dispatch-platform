@@ -165,6 +165,10 @@ fn meal_period_counts_each_verified_gap_and_only_time_beyond_five_minutes() {
         };
         let mut capture = meals::fixture(&scope);
         let route = &mut capture.itineraries[0];
+        route.source_url = Some(format!(
+            "https://example.test{}",
+            scope.detail_path(&route.id)
+        ));
         route.meals.truncate(1);
         let meal = &mut route.meals[0];
         meal.last_delivery = Some(meal.start - before * 60_000);
@@ -197,6 +201,17 @@ fn meal_period_counts_each_verified_gap_and_only_time_beyond_five_minutes() {
     assert_eq!(result.period.from, "2026-09-06");
     assert_eq!(result.period.to, "2026-09-19");
     assert_eq!(result.days.len(), 14);
+    // The detailed period keeps both delivery links, even on the side at exactly five minutes.
+    let meal = &result.days[0].rows[0].source.cortex[0];
+    let route = meal.source_url.as_ref().unwrap();
+    assert_eq!(
+        meal.last_delivery_url,
+        Some(format!("{route}&selectedStopId=11"))
+    );
+    assert_eq!(
+        meal.first_delivery_url,
+        Some(format!("{route}&selectedStopId=12"))
+    );
     assert!(
         result
             .days
