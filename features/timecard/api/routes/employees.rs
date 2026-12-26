@@ -1,6 +1,9 @@
 //! Employee search, period reads and collection requests.
 use super::{EMPLOYEES, sent_period, tab};
-use crate::backend::{TimecardStore, punches::employees::identify};
+use crate::backend::{
+    TimecardStore,
+    punches::{employees::identify, timecards::read_employee_timecard},
+};
 use dispatch_core::{
     Result,
     db::Store,
@@ -83,7 +86,13 @@ pub(super) fn employee(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     } else {
         period
     };
-    let mut timecard = db.employee_timecard(c.dsp_id(), input.param("code"), period.as_ref())?;
+    let mut timecard = read_employee_timecard(
+        db,
+        c.dsp_id(),
+        input.param("code"),
+        period.as_ref(),
+        Some(&c.dsp.timezone),
+    )?;
     identify(
         &mut timecard.employee,
         &*people::everyone(db, c.state, c.dsp_id())?,

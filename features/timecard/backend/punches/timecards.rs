@@ -13,6 +13,7 @@ use dispatch_paycom::{
 };
 use rusqlite::params;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 /// An employee's latest pay period, found through the employees' code index.
 const LATEST: &str = "SELECT p.period_from,p.period_to FROM publications p \
@@ -154,6 +155,17 @@ pub(crate) fn employee_timecard(
     code: &str,
     requested: Option<&EmployeeTimecardPeriod>,
 ) -> Result<EmployeeTimecardResponse> {
+    read_employee_timecard(store, id, code, requested, None)
+}
+
+/// The employee GET already has the DSP from this same read under the platform lock.
+pub(crate) fn read_employee_timecard(
+    store: &Store,
+    id: &str,
+    code: &str,
+    requested: Option<&EmployeeTimecardPeriod>,
+    timezone: Option<&str>,
+) -> Result<EmployeeTimecardResponse> {
     let mut employee = latest_employee(store, id, code)?;
     let db = store.collector(id, paycom::PROVIDER)?;
     let date = |key: &str| {
@@ -219,7 +231,10 @@ pub(crate) fn employee_timecard(
             ("to", period.to.as_str()),
         ],
     )?;
-    let timezone = store.find_dsp(id)?.timezone;
+    let timezone = match timezone {
+        Some(zone) => Cow::Borrowed(zone),
+        None => Cow::Owned(store.find_dsp(id)?.timezone),
+    };
     Ok(EmployeeTimecardResponse {
         employee: serde_json::from_value(employee)?,
         timecards: timecards
