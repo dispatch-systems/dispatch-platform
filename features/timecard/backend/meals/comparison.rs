@@ -16,7 +16,10 @@ use dispatch_core::{
 };
 use dispatch_cortex as cortex;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, HashSet},
+};
 
 pub(crate) fn meal_comparison(
     store: &Store,
@@ -270,7 +273,7 @@ impl ComparisonContext<'_> {
                         route.transporter_id.clone(),
                         json!({"id":route.transporter_id,"name":route.driver}),
                     );
-                    observations.push((p.clone(), itinerary, meals));
+                    observations.push((Cow::Owned(p.clone()), itinerary, meals));
                 }
             }
         }
@@ -293,7 +296,7 @@ impl ComparisonContext<'_> {
                 drivers
                     .entry(transporter.to_owned())
                     .or_insert(json!({"id":transporter,"name":itinerary["driver_name"]}));
-                observations.push((p.clone(), itinerary, meals));
+                observations.push((Cow::Borrowed(p), itinerary, meals));
             }
         }
         // Driver Match says who each driver is: their employee on today's roster, if any.

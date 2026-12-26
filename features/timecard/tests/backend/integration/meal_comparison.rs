@@ -137,6 +137,29 @@ fn newer_empty_scope_suppresses_stale_meals_and_latest_paycom_period_wins() {
             .unwrap()["rows"],
         json!([])
     );
+
+    // The same itinerary in another service area keeps its own publication's metadata.
+    let other = Scope {
+        station: "DEMO2".into(),
+        service_area_id: "area-other".into(),
+        timezone: "America/Chicago".into(),
+        ..scope
+    };
+    let capture = meals::fixture(&other);
+    db.publish_meals(&id, "other-area", &capture, &other)
+        .unwrap();
+    let day = db
+        .meal_comparison(&id, &date, "UTC", &people::read(&db, &id).unwrap())
+        .unwrap();
+    assert_eq!(day.cortex_publications.len(), 3);
+    assert_eq!(day.timezone, "America/Los_Angeles");
+    let meal = &day.rows[0].source.cortex[0];
+    assert_eq!(meal.station, "DEMO2");
+    assert_eq!(meal.timezone, "America/Chicago");
+    assert_eq!(
+        meal.collected_at,
+        dispatch_core::db::at(capture.finished_at)
+    );
 }
 
 #[test]
