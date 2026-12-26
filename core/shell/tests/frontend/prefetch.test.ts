@@ -7,6 +7,7 @@ import { cacheLimits, dataCache } from '../../frontend/runtime/data-cache.js';
 /** What the queue needs of a browser: its page shown and online, and a clock for `t` to move. */
 function browser(t: TestContext) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
+  const connection = { saveData: false };
   const previous = new Map<string, PropertyDescriptor | undefined>(
     ['document', 'navigator', 'location'].map((key) => [
       key,
@@ -15,7 +16,7 @@ function browser(t: TestContext) {
   );
   Object.defineProperties(globalThis, {
     document: { configurable: true, value: { hidden: false } },
-    navigator: { configurable: true, value: { onLine: true } },
+    navigator: { configurable: true, value: { onLine: true, connection } },
     location: { configurable: true, value: { hash: '#example' } },
   });
   t.after(() => {
@@ -26,6 +27,7 @@ function browser(t: TestContext) {
       else Reflect.deleteProperty(globalThis, key);
     }
   });
+  return connection;
 }
 
 test('route warmups use custom readers in the existing immediate and queued paths', async (t) => {
@@ -60,11 +62,31 @@ test('route warmups use custom readers in the existing immediate and queued path
   }
 });
 
-test('a queued warmup outlasts another read being refreshed, but not the session it was queued in', async (t) => {
-  browser(t);
+function queuedWarmups(t: TestContext) {
+  const connection = browser(t);
   const asked: string[] = [];
   const queue = (url: string) =>
     warm([{ url, read: async () => asked.push(url) }], `route:${url}`, false);
+  return { connection, asked, queue };
+}
+
+test('turning on Data Saver discards queued warmups before they start', async (t) => {
+  const { connection, asked, queue } = queuedWarmups(t);
+  queue('/api/dsp/example');
+  connection.saveData = true;
+  t.mock.timers.tick(cacheLimits.preloadDelayMs);
+  await Promise.resolve();
+  assert.deepEqual(asked, []);
+
+  connection.saveData = false;
+  queue('/api/dsp/another');
+  t.mock.timers.tick(cacheLimits.preloadDelayMs);
+  await dataCache.read('/api/dsp/another', async () => assert.fail('the new warmup was dropped'));
+  assert.deepEqual(asked, ['/api/dsp/another']);
+});
+
+test('a queued warmup outlasts another read being refreshed, but not the session it was queued in', async (t) => {
+  const { asked, queue } = queuedWarmups(t);
   dataCache.clear();
   queue('/api/dsp/example');
   dataCache.invalidate((key) => key === '/api/dsp/settings');
