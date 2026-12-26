@@ -10,7 +10,12 @@ use super::{
 use crate::api::types::{
     ConversationMessages, ConversationWindow, Message, MessageNeighbor, MessageRange, Workday,
 };
-use dispatch_core::{Error, Result, State, db::Store, ensure, foundation::crypto};
+use dispatch_core::{
+    Error, Result, State,
+    db::Store,
+    ensure,
+    foundation::{clock, crypto},
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -98,17 +103,29 @@ pub fn read(
     reference: &Reference,
     request: Request,
 ) -> Result<ConversationWindow> {
-    read_inner(db, state, dsp, line, reference, request, false)
+    read_inner(db, state, dsp, line, reference, request, Origins::Omitted)
 }
-pub(crate) fn read_origins(
+/// A direct reader looks up the DSP. Only the window GET already holds it under the read lock.
+pub(crate) enum Origins<'a> {
+    Omitted,
+    Lookup,
+    Admitted(&'a str),
+}
+impl From<Request> for (Request, Origins<'_>) {
+    fn from(request: Request) -> Self {
+        (request, Origins::Lookup)
+    }
+}
+pub(crate) fn read_origins<'a>(
     db: &Store,
     state: &State,
     dsp: &str,
     line: Option<&str>,
     reference: &Reference,
-    request: Request,
+    request: impl Into<(Request, Origins<'a>)>,
 ) -> Result<ConversationWindow> {
-    read_inner(db, state, dsp, line, reference, request, true)
+    let (request, origins) = request.into();
+    read_inner(db, state, dsp, line, reference, request, origins)
 }
 fn read_inner(
     db: &Store,
@@ -117,7 +134,7 @@ fn read_inner(
     line: Option<&str>,
     reference: &Reference,
     request: Request,
-    want_origins: bool,
+    origins: Origins<'_>,
 ) -> Result<ConversationWindow> {
     let connection = db.dsp(dsp)?;
     connection.transaction(|| {
@@ -175,7 +192,11 @@ fn read_inner(
             Reference::Text(_) => Some(Numbers::read(db, dsp, line)?),
             _ => None,
         };
-        let zone = want_origins.then(|| texts::zone(db, dsp)).transpose()?;
+        let zone = match origins {
+            Origins::Omitted => None,
+            Origins::Lookup => Some(texts::zone(db, dsp)?),
+            Origins::Admitted(name) => Some(clock::zone(name)?),
+        };
         let Window {
             page,
             latest,
