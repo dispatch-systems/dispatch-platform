@@ -105,6 +105,15 @@ pub(crate) fn summary(
             repeat_drivers: Vec::new(),
         })
         .collect();
+    // Days cover every match, even when the requested driver page is empty.
+    if days.is_empty() {
+        return Ok(DvicSummary {
+            days,
+            drivers: Vec::new(),
+            total_drivers: 0,
+            total_inspections: 0,
+        });
+    }
     let total_inspections = days.iter().map(|day| day.count).sum();
     let total_drivers = db.count(
         &format!("{MATCHED} SELECT count(DISTINCT driverId) FROM matched"),
