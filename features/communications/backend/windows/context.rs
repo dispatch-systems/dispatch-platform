@@ -1,4 +1,4 @@
-//! Compact render facts: three indexed one-row probes per nonempty selection. No full run,
+//! Compact render facts: up to three indexed one-row probes per nonempty selection. No full run,
 //! local day, attachments, GIF or message body is read to answer boundary context.
 use super::super::{
     model::Reference,
@@ -8,17 +8,29 @@ use super::super::{
 use crate::api::types::{Message, MessageNeighbor, MessageRenderContext};
 use dispatch_core::{Result, db::Store, foundation::clock};
 
+/// Only the selected window has known edges. A separate latest slice can have a
+/// predecessor even when the window contains the whole conversation.
+pub(super) struct Probes {
+    pub before: bool,
+    pub after: bool,
+}
+pub(super) const ALL: Probes = Probes {
+    before: true,
+    after: true,
+};
+
 /// `messages` is the selected slice, never candidate rows or local receipts. The caller owns
 /// the DSP transaction and shares the same Numbers snapshot as its text message hydration.
 /// `zone` is the DSP's where the caller holds it already; without one it is read here, and
 /// only for a nonempty selection.
-pub(crate) fn read(
+pub(super) fn read(
     db: &Store,
     dsp: &str,
     reference: &Reference,
     messages: &[Message],
     numbers: Option<&Numbers>,
     zone: Option<&jiff::tz::TimeZone>,
+    probes: Probes,
 ) -> Result<MessageRenderContext> {
     let (Some(first), Some(last)) = (messages.first(), messages.last()) else {
         return Ok(MessageRenderContext::default());
@@ -35,6 +47,11 @@ pub(crate) fn read(
                 Reference::Slack(_) => (message.at, message.id.clone()),
                 Reference::Text(_) => texts::reading::before(&message.ts)?,
             };
+            // Validate both text positions even at a known edge.
+            let needed = if after { probes.after } else { probes.before };
+            if !needed {
+                return Ok(None);
+            }
             let place = Place {
                 ts: &message.ts,
                 at,

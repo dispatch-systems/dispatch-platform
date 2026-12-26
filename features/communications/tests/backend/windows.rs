@@ -167,6 +167,20 @@ async fn empty_exact_and_short_sides_keep_authoritative_flags_and_the_legacy_fif
 }
 
 #[tokio::test]
+async fn a_complete_window_still_rejects_a_malformed_text_position_at_either_end() {
+    let (_root, db, state, dsp, _slack, text) = fixture(2);
+    let connection = db.dsp(&dsp).unwrap();
+    // Put the text with an empty ID first, then last, without changing the other text.
+    for at in [AT - 1, AT + 1] {
+        connection
+            .exec("UPDATE phones_texts SET id='',at=? WHERE body='0'", [at])
+            .unwrap();
+        let error = read(&db, &state, &dsp, None, &text, Request::Latest).unwrap_err();
+        assert_eq!((error.code.as_str(), error.status), ("invalid_input", 400));
+    }
+}
+
+#[tokio::test]
 async fn bursts_and_old_retries_edits_files_and_refiling_rebase_complete_windows() {
     let (_root, db, state, dsp, slack, text) = fixture(701);
     let historical = |reference: &Reference| {
@@ -1020,6 +1034,7 @@ async fn selected_and_latest_sender_context_reset_at_dsp_midnight_and_survive_bo
 
 #[tokio::test]
 async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
+    use context::{ALL, read as render};
     support::install();
     let (_root, store, dsp) = testing::bootstrapped();
     let phone = paired(&store, &dsp, "window-budget-key", "+12065550100");
@@ -1206,7 +1221,7 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
         ),
     ] {
         let budget = ReadBudget::new(&db.0);
-        let context = context::read(&store, &dsp, &reference, messages, numbers, None).unwrap();
+        let context = render(&store, &dsp, &reference, messages, numbers, None, ALL).unwrap();
         drop(budget);
         assert_eq!(context.previous.unwrap().ts, previous);
         assert_eq!(context.next.map(|row| row.ts).as_deref(), next);
@@ -1238,8 +1253,17 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
         ),
     ] {
         let budget = ReadBudget::new(&db.0);
-        let _ = context::read(&store, &dsp, &reference, selected, numbers, Some(&zone)).unwrap();
-        let _ = context::read(&store, &dsp, &reference, latest, numbers, Some(&zone)).unwrap();
+        render(
+            &store,
+            &dsp,
+            &reference,
+            selected,
+            numbers,
+            Some(&zone),
+            ALL,
+        )
+        .unwrap();
+        render(&store, &dsp, &reference, latest, numbers, Some(&zone), ALL).unwrap();
         let exact =
             origins::read(&db, &reference, &zone, selected, latest, &people, numbers).unwrap();
         drop(budget);
@@ -1266,7 +1290,7 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
         ),
     ] {
         let budget = ReadBudget::new(&db.0);
-        let context = context::read(&store, &dsp, &reference, messages, numbers, None).unwrap();
+        let context = render(&store, &dsp, &reference, messages, numbers, None, ALL).unwrap();
         drop(budget);
         assert!(context.sent_before.is_none());
     }
@@ -1322,7 +1346,7 @@ async fn window_seeks_bound_work_at_both_ends_and_inside_a_long_tied_history() {
         ),
     ] {
         let budget = ReadBudget::new(&db.0);
-        let _ = context::read(&store, &dsp, &reference, latest, numbers, Some(&zone)).unwrap();
+        render(&store, &dsp, &reference, latest, numbers, Some(&zone), ALL).unwrap();
         let exact =
             origins::read(&db, &reference, &zone, latest, latest, &people, numbers).unwrap();
         drop(budget);
