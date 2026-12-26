@@ -195,6 +195,20 @@ pub fn waiting(
         None => db.waiting_communications(dsp)?,
         Some(_) => Vec::new(),
     };
+    let texted = reading::waiting(db, dsp, line)?;
+    // Even an empty list carries the line's current revision and the phones an app holds.
+    let answer = |since: Vec<i64>, latest| {
+        Ok(CommunicationsWaiting {
+            revision: db.communications_revision(dsp, line)?,
+            count: since.len(),
+            since,
+            latest,
+            phones: texts::held_phones(db, dsp, line)?,
+        })
+    };
+    if waiting.is_empty() && texted.is_empty() {
+        return answer(Vec::new(), Vec::new());
+    }
     let ids: Vec<String> = waiting.iter().map(|each| each.id.clone()).collect();
     let written = db.latest_communications_written(dsp, &ids)?;
     let of: Vec<String> = written
@@ -226,8 +240,6 @@ pub fn waiting(
         .into_iter()
         .filter_map(|conversation| conversation.waiting_since)
         .collect();
-    // The numbers' too, as the page lists them.
-    let texted = reading::waiting(db, dsp, line)?;
     if !texted.is_empty() {
         let numbers = Numbers::read(db, dsp, line)?;
         let ids: Vec<String> = texted.iter().map(|each| each.id.clone()).collect();
@@ -259,13 +271,8 @@ pub fn waiting(
         since.sort();
         latest.sort_by_key(|(since, _)| *since);
     }
-    Ok(CommunicationsWaiting {
-        revision: db.communications_revision(dsp, line)?,
-        count: since.len(),
-        since,
-        latest: latest.into_iter().map(|(_, message)| message).collect(),
-        phones: texts::held_phones(db, dsp, line)?,
-    })
+    let latest = latest.into_iter().map(|(_, message)| message).collect();
+    answer(since, latest)
 }
 
 #[cfg(test)]
