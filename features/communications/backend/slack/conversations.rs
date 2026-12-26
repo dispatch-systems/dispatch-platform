@@ -95,11 +95,14 @@ pub fn messages(
         .filter(|message| message.direction == Direction::Out)
         .filter_map(|message| message.group.clone())
         .collect();
-    let groups: HashMap<String, String> = db
-        .communications_groups(dsp, &sent_to)?
-        .into_iter()
-        .map(|group| (group.id, group.name))
-        .collect();
+    let groups: HashMap<String, String> = if sent_to.is_empty() {
+        HashMap::new()
+    } else {
+        db.communications_groups(dsp, &sent_to)?
+            .into_iter()
+            .map(|group| (group.id, group.name))
+            .collect()
+    };
     Ok(kept
         .into_iter()
         .map(|message| Message {
