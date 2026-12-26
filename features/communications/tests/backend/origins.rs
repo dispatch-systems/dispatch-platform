@@ -537,6 +537,28 @@ async fn known_inserts_placement_moves_and_retry_preserve_readiness_but_unknown_
             .name,
         "Stored retry name"
     );
+    // A name change leaves the retry's run key and generation intact. A reader
+    // outside the window transaction must not reuse the old body's sender.
+    connection
+        .exec(
+            "UPDATE phones_texts SET sender_name='Corrected' WHERE id='text-000200'",
+            [],
+        )
+        .unwrap();
+    let current = super::read(
+        &connection,
+        &text,
+        &texts::zone(&db, &dsp).unwrap(),
+        &exact.messages,
+        &exact.latest,
+        &crate::backend::people::People::read(&db, &state, &dsp).unwrap(),
+        Some(&texts::numbers::Numbers::read(&db, &dsp, None).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(
+        current.selected.unwrap().origin.sender.unwrap().name,
+        "Corrected"
+    );
     // An enclosing operation failure rolls source + index + epoch back together.
     let before: (i64,) = connection
         .one_as(
