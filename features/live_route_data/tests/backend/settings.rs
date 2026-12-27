@@ -56,10 +56,10 @@ fn reads_what_settings_saves_and_refuses_no_day_or_a_window_past_midnight() {
     let chosen = schedule(&[Monday, Saturday], "05:30", "23:59", 30);
     assert_eq!(read(), chosen);
 
-    // Both versions of the old setting leave the chosen schedule and revision intact.
+    // Keep the old choice for a rollback, even when a changed interval rewrites this record.
     let key = format!("section:{}", COLLECTION.id);
     let db = store.dsp(&dsp).unwrap();
-    for old in [true, false] {
+    for old in [false, true] {
         let mut record = json!({"revision": 7, "values": values});
         record["values"]["save_to_history"] = json!(old);
         db.set(&key, &record).unwrap();
@@ -71,6 +71,8 @@ fn reads_what_settings_saves_and_refuses_no_day_or_a_window_past_midnight() {
         };
         assert_eq!(revision, 8);
         assert!(values.get("save_to_history").is_none());
+        let stored = db.setting(&key, Value::Null).unwrap();
+        assert_eq!(stored["values"]["save_to_history"], old);
         assert_eq!(read(), schedule(&[Monday, Saturday], "05:30", "23:59", 120));
     }
 }

@@ -347,7 +347,16 @@ fn a_listed_many_keeps_what_its_list_dropped_until_removed_and_refuses_a_new_one
     let (_root, db, dsp, owner) = northline();
     // Saved while its list still had "gone".
     let chosen = json!({"departments": ["gone", "ops"]});
-    store::write(&db.dsp(&dsp).unwrap(), &LISTED, None, 1, &chosen, &owner).unwrap();
+    store::write(
+        &db.dsp(&dsp).unwrap(),
+        &LISTED,
+        None,
+        1,
+        &chosen,
+        &owner,
+        &Value::Null,
+    )
+    .unwrap();
     let save = |departments: Value, revision| {
         let values = json!({ "departments": departments });
         super::save(&db, &dsp, &owner, &LISTED, &values, revision, false)

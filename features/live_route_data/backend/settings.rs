@@ -11,8 +11,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// When Live Route Data reads a DSP's routes, where the DSP is: on which days, from when until
-/// when, and how often. Settings reads only these fields, ignoring the retired history toggle
-/// in records saved by earlier releases.
+/// when, and how often. Keep the retired history choice on disk for a rollback.
 pub const COLLECTION: Section = section(
     "live_route_data.collection",
     "Collection",
@@ -25,6 +24,7 @@ pub const COLLECTION: Section = section(
     ],
 )
 .reader(super::reader::ID)
+.preserve(&["save_to_history"])
 .saved(checked);
 
 /// How often it may read, in minutes, each with its label.

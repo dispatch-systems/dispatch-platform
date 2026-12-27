@@ -96,10 +96,16 @@ pub(crate) fn write(
     revision: i64,
     values: &Value,
     actor: &str,
+    previous: &Value,
 ) -> Result<()> {
     let mut record = json!({"revision": revision, "at": iso(), "by": actor});
     if section.kept.is_none() {
         record["values"] = values.clone();
+        for &id in section.record().preserve {
+            if let Some(value) = previous["values"].get(id) {
+                record["values"][id] = value.clone();
+            }
+        }
     }
     people.set(&key(section, member), &record)
 }

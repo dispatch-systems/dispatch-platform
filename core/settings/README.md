@@ -66,6 +66,7 @@ Each section's record is a row of the DSP's own `settings` table: `section:<id>`
 own `section:<id>:<user>`, holding `{revision, values, at, by}`. A section `kept` elsewhere keeps
 only its revision here. One at revision 0 with no values is one a release before kept where it
 had nothing to move from before Settings: its defaults hold, as for one with no record.
+For rollback, `.preserve(..)` keeps named retired values on disk only, outside reads and edits.
 `settings::read` is one keyed lookup; Settings reads all of a member's records of a DSP in one
 query.
 
