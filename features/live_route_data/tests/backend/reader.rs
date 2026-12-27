@@ -119,6 +119,17 @@ async fn stand_in_with(
             {
                 let mut body = vec![0u8; len];
                 stream.read_exact(&mut body).await.unwrap();
+                if headers
+                    .starts_with(b"POST /operations/execution/api/transporters/locationUpdate ")
+                {
+                    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(payload["transporterIds"], json!(["driver-1", "driver-2"]));
+                    assert!(
+                        payload["serviceAreaId"]
+                            .as_str()
+                            .is_some_and(|id| !id.is_empty())
+                    );
+                }
             }
             before_reply();
             stream.write_all(response.as_bytes()).await.unwrap();
@@ -795,9 +806,11 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let new_roster = map::gps::updates(&state, member.clone(), access, one.cursor)
         .await
         .unwrap();
+    let fresh = new_roster.fleet.unwrap();
+    assert_eq!(fresh.drivers[0].position_at, Some(sample));
     assert_eq!(
-        new_roster.fleet.unwrap().drivers[0].position_at,
-        Some(sample)
+        fresh.drivers[0].assignment_at,
+        routes.drivers[0].assignment_at
     );
     let a3 = open(&first_id).await.unwrap();
     assert!(!Arc::ptr_eq(&a1, &a3));

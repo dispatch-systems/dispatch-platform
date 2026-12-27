@@ -35,6 +35,95 @@ async function openMap(page: Page, dispatch: Dispatch) {
   return page.getByRole('region', { name: 'Route map' });
 }
 
+const driver = (name: string, longitude: number): LiveDriver => ({
+  id: name,
+  name,
+  position: { latitude: 43.62, longitude },
+  route: null,
+  phone: null,
+  van: null,
+  pace: null,
+  delta: 0,
+  completed: 1,
+  total: 10,
+  packages: 10,
+  delivered: 1,
+  remaining: 9,
+  assignmentAt: 1,
+  positionAt: null,
+  issues: 0,
+  finishAt: null,
+});
+
+test('a GPS update keeps the open route, then a failed wait recovers from a reassigned roster', async ({
+  page,
+  dispatch,
+}) => {
+  const alex = driver('Alex Gray', -116.39);
+  const replacement = { ...alex, name: 'Casey Lee', assignmentAt: 2 };
+  let snapshots = 0;
+  let details = 0;
+  const cursors: string[] = [];
+  let sendPosition!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    sendPosition = resolve;
+  });
+  let disconnect!: () => void;
+  const fail = new Promise<void>((resolve) => {
+    disconnect = resolve;
+  });
+  await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+  await page.route('**/api/dsp/live-routes', (route) => {
+    const first = ++snapshots === 1;
+    return route.fulfill({
+      json: {
+        fixture: false,
+        cursor: first ? '1:0' : '2:0',
+        updatedAt: first ? 1 : 2,
+        drivers: [first ? alex : replacement],
+        timezone: 'America/Denver',
+        intervalSeconds: 60,
+      } satisfies LiveRoutes,
+    });
+  });
+  await page.route('**/api/dsp/live-routes/*', (route) => {
+    details++;
+    return route.fulfill({
+      json: { id: alex.id, updatedAt: 1, stops: [] } satisfies LiveRouteDetail,
+    });
+  });
+  await page.route('**/api/dsp/live-route-updates?*', async (route) => {
+    const cursor = new URL(route.request().url()).searchParams.get('after')!;
+    cursors.push(cursor);
+    if (cursor === '1:0') {
+      await ready;
+      await route.fulfill({
+        json: {
+          cursor: '1:1',
+          fleet: null,
+          positions: [{ id: alex.id, position: alex.position, positionAt: Date.now() }],
+        },
+      });
+    } else {
+      await fail;
+      await route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    }
+  });
+  await openMap(page, dispatch);
+  await page.getByRole('button', { name: /Alex Gray/ }).click();
+  await expect.poll(() => details).toBe(1);
+  sendPosition();
+  await expect(page.getByText(/^GPS /)).toBeVisible();
+  await expect.poll(() => cursors).toEqual(['1:0', '1:1']);
+  expect(snapshots).toBe(1);
+  expect(details).toBe(1);
+  disconnect();
+  await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
+  expect(snapshots).toBe(2);
+  expect(details).toBe(1);
+  await expect(page.getByText(/^GPS /)).toHaveCount(0);
+});
+
 test('an empty map fits the first positions and keeps the chosen zoom across an empty poll', async ({
   page,
   dispatch,
@@ -76,24 +165,6 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   const covers = (lonLat: [number, number]) =>
     [3, 4, 5].some((zoom) => tiles.has(tileAt(lonLat, zoom)));
   await expect.poll(() => covers([-122.33, 47.61]) && covers([-71.06, 42.36])).toBe(true);
-  const driver = (name: string, longitude: number): LiveDriver => ({
-    id: name,
-    name,
-    position: { latitude: 43.62, longitude },
-    route: null,
-    phone: null,
-    van: null,
-    pace: null,
-    delta: 0,
-    completed: 1,
-    total: 10,
-    packages: 10,
-    delivered: 1,
-    remaining: 9,
-    positionAt: null,
-    issues: 0,
-    finishAt: null,
-  });
   const alex = driver('Alex Gray', -116.39);
   const drivers = [alex, driver('Casey Lee', -116.38)];
   async function refresh(rows: LiveDriver[]) {

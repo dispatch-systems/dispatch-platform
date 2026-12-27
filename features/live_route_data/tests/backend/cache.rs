@@ -45,3 +45,41 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     assert!(complete.parcels[1].access_codes.is_empty());
     assert_eq!(complete.parcels[1].tote.as_deref(), Some("Red 1"));
 }
+
+#[test]
+fn a_full_shift_still_returns_the_requested_notes_without_growing() {
+    let cache = ShiftCache::default();
+    let make = |tr_id: String| TaskDetailQuery {
+        tr_id,
+        task_type: "DROP_OFF".into(),
+    };
+    cache
+        .state
+        .write()
+        .unwrap()
+        .parcels
+        .extend((0..MAX_PARCELS).map(|n| (make(n.to_string()), Entry::default())));
+    let query = make("extra".into());
+    let task = StopTaskRef {
+        parcel_id: "one".into(),
+        query: Some(query.clone()),
+        tracking: None,
+        delivered: false,
+    };
+    let mut overflow = None;
+    cache.record_stop_batch(
+        &[query],
+        &[TaskDetail {
+            tr_id: "extra".into(),
+            bag: Some("Green 6".into()),
+            notes: vec!["Front door".into()],
+            ..Default::default()
+        }],
+        &HashMap::new(),
+        &mut overflow,
+    );
+    let result = cache.stop_with_overflow("stop", &[task], overflow.as_ref());
+    assert_eq!(result.parcels[0].notes, ["Front door"]);
+    assert_eq!(result.parcels[0].tote.as_deref(), Some("Green 6"));
+    assert_eq!(cache.state.read().unwrap().parcels.len(), MAX_PARCELS);
+}

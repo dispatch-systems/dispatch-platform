@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
-import { api } from '../../../core/shell/frontend/runtime/api.js';
+import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { LiveRouteDetail, LiveRoutes, LiveUpdates, LiveStopDetails } from './index.js';
 
@@ -9,7 +9,7 @@ const fleet = '/api/dsp/live-routes';
 
 // Never put locations, addresses or tracking numbers into the dashboard's session cache.
 // The server owns the DSP's read cadence. Hidden tabs don't keep a route open.
-export function applyPositions(current: LiveRoutes, update: LiveUpdates): LiveRoutes {
+function applyPositions(current: LiveRoutes, update: LiveUpdates): LiveRoutes {
   if (update.fleet) return update.fleet;
   if (update.cursor === current.cursor) return current;
   const points = new Map(update.positions.map((p) => [p.id, p]));
@@ -86,7 +86,7 @@ export function useFleet() {
         if (!current.cursor || fallback) await nextSnapshot(signal);
       },
       (cause, stopped) => {
-        if (stopped) clear();
+        if (stopped || (cause instanceof ApiError && cause.status === 404 && snapshot)) clear();
         if (!current) setError(messageOf(cause));
         fallback = true;
         snapshot = true;

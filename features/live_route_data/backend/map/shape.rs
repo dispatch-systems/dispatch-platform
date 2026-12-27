@@ -23,9 +23,14 @@ impl LivePoint {
         )
     }
 
-    fn last(person: &Value) -> Option<Self> {
+    fn last(person: &Value) -> Option<(Self, Option<i64>)> {
         let point = &person["lastLocation"];
-        Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)
+        let coords = Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)?;
+        let at = match point.get("epochTimestamp") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(stamp(value)?),
+        };
+        Some((coords, at))
     }
 }
 
@@ -91,8 +96,9 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                 return None;
             }
             let driver = person(&people, &transporter, scope).unwrap_or(&Value::Null);
-            let position = LivePoint::last(driver)
-                .or_else(|| person(&assigned, &transporter, scope).and_then(LivePoint::last));
+            let (position, reported) = LivePoint::last(driver)
+                .or_else(|| person(&assigned, &transporter, scope).and_then(LivePoint::last))
+                .unzip();
             let name = [text(&driver["firstName"]), text(&driver["lastName"])]
                 .into_iter()
                 .flatten()
@@ -132,6 +138,7 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     .map(|vin| vin.to_uppercase()),
                 shown: LiveDriver {
                     id,
+                    assignment_at: lists.finished_at,
                     name,
                     route: text(&row["routeCode"]),
                     van: None,
@@ -151,7 +158,7 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     delivered,
                     remaining,
                     issues,
-                    position_at: None,
+                    position_at: reported.flatten(),
                     finish_at: stamp(&row["projectedCompletionTime"]),
                 },
             })

@@ -27,6 +27,8 @@ pub struct LiveRoutes {
 #[serde(rename_all = "camelCase")]
 pub struct LiveDriver {
     pub id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub assignment_at: i64,
     pub name: String,
     pub route: Option<String>,
     pub van: Option<String>,

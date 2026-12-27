@@ -30,6 +30,7 @@ const SKEW_MS: i64 = 10_000;
 struct Sample {
     point: LivePoint,
     at: i64,
+    reported: bool,
 }
 
 #[derive(Default)]
@@ -41,6 +42,32 @@ pub(super) struct Positions {
 }
 
 impl Positions {
+    // Bound summary fallbacks too. Receipt time limits an untimed point's
+    // lifetime, but must never be presented as a GPS fix time.
+    pub(super) fn initial(drivers: &mut [shape::Driver], received: i64) -> Self {
+        let mut positions = Self::default();
+        for d in drivers {
+            if let Some(point) = d.shown.position.take() {
+                let reported = d.shown.position_at.take();
+                let at = reported.unwrap_or(received);
+                if (point.latitude != 0.0 || point.longitude != 0.0)
+                    && at <= received + SKEW_MS
+                    && at > received - LIFETIME_MS
+                {
+                    positions.samples.insert(
+                        d.id().to_owned(),
+                        Sample {
+                            point,
+                            at,
+                            reported: reported.is_some(),
+                        },
+                    );
+                }
+            }
+        }
+        positions
+    }
+
     fn expire(&mut self, now: i64) {
         let count = self.samples.len();
         self.samples
@@ -72,16 +99,26 @@ impl Positions {
             if !shape::matches_scope(row, scope)
                 || at > now + SKEW_MS
                 || at <= now - LIFETIME_MS
-                || self.samples.get(driver.id()).is_some_and(|p| p.at >= at)
+                || self
+                    .samples
+                    .get(driver.id())
+                    .is_some_and(|p| p.reported && p.at >= at)
             {
                 continue;
             }
             let geo = &row["geocode"];
             if let (Some(lat), Some(lon)) = (geo["latitude"].as_f64(), geo["longitude"].as_f64())
+                && (lat != 0.0 || lon != 0.0)
                 && let Some(point) = LivePoint::at(lat, lon)
             {
-                self.samples
-                    .insert(driver.id().to_owned(), Sample { point, at });
+                self.samples.insert(
+                    driver.id().to_owned(),
+                    Sample {
+                        point,
+                        at,
+                        reported: true,
+                    },
+                );
                 changed = true;
             }
         }
@@ -94,19 +131,33 @@ impl Positions {
 
 impl Roster {
     // List polls never keep positions from another station, connection or assignment.
-    pub(super) fn carry_positions(&self, previous: &Roster) {
+    pub(super) fn carry_shift(&mut self, previous: &Roster) {
         if self.scope != previous.scope
             || self.request != previous.request
             || self.revision != previous.revision
         {
             return;
         }
+        // Give a different connection or station its own cache. Late responses
+        // from the old scope then have nowhere to write into the new one.
+        self.shift = previous.shift.clone();
+        let assignments: HashMap<_, _> = previous.drivers.iter().map(|d| (d.id(), d)).collect();
         let old = previous.gps.lock().expect("previous GPS");
-        let mut gps = self.gps.lock().expect("live GPS");
+        let gps = self.gps.get_mut().expect("live GPS");
         gps.last = old.last;
-        for (id, sample) in &old.samples {
-            if self.same_assignment(previous, id) {
-                gps.samples.insert(id.clone(), sample.clone());
+        for driver in &mut self.drivers {
+            if let Some(before) = assignments.get(driver.id())
+                && before.transporter == driver.transporter
+            {
+                driver.shown.assignment_at = before.shown.assignment_at;
+                if let Some(sample) = old.samples.get(driver.id())
+                    && gps
+                        .samples
+                        .get(driver.id())
+                        .is_none_or(|new| (sample.reported, sample.at) > (new.reported, new.at))
+                {
+                    gps.samples.insert(driver.id().to_owned(), sample.clone());
+                }
             }
         }
     }
@@ -125,7 +176,7 @@ impl Roster {
         for driver in drivers.iter_mut() {
             if let Some(sample) = gps.samples.get(&driver.id) {
                 driver.position = Some(sample.point.clone());
-                driver.position_at = Some(sample.at);
+                driver.position_at = sample.reported.then_some(sample.at);
             }
         }
         let vans = drivers.iter().any(|d| d.van.is_some());
@@ -168,15 +219,33 @@ impl Roster {
         state: &State,
         access: Dsp,
         member: &Context,
-    ) -> Result<()> {
+    ) -> Result<Arc<Roster>> {
         let member = access.revalidate(db, member)?;
         let dsp = &member.dsp.id;
         let schedule = READER.schedule(db, dsp)?.ok_or_else(missing)?;
         let active = current(db, state, dsp, schedule)?.ok_or_else(missing)?;
-        if !member.has(super::SWITCH) || !Arc::ptr_eq(&active, self) {
+        if !member.has(super::SWITCH) {
             return Err(missing());
         }
-        Ok(())
+        // The route lists can roll over during a request. Only a continuous
+        // assignment may receive a GPS result, including on a switch away and back.
+        if !Arc::ptr_eq(&active, self) {
+            let assignments: HashMap<_, _> = active
+                .drivers
+                .iter()
+                .map(|d| (d.id(), d.shown.assignment_at))
+                .collect();
+            if !Arc::ptr_eq(&active.shift, &self.shift)
+                || self.drivers.len() != active.drivers.len()
+                || self
+                    .drivers
+                    .iter()
+                    .any(|d| assignments.get(d.id()) != Some(&d.shown.assignment_at))
+            {
+                return Err(missing());
+            }
+        }
+        Ok(active)
     }
 
     async fn refresh(self: Arc<Self>, access: Dsp, member: Context) {
@@ -202,7 +271,7 @@ impl Roster {
                 Box::pin(async move {
                     let server = state.clone();
                     state
-                        .read(move |db| roster.authorized(db, &server, access, &member))
+                        .read(move |db| roster.authorized(db, &server, access, &member).map(|_| ()))
                         .await
                 })
             }
@@ -222,10 +291,10 @@ impl Roster {
                 let server = state.clone();
                 let changed = state
                     .read(move |db| {
-                        self.authorized(db, &server, access, &member)?;
-                        Ok(self.gps.lock().expect("live GPS").merge(
-                            &self.scope,
-                            &self.drivers,
+                        let active = self.authorized(db, &server, access, &member)?;
+                        Ok(active.gps.lock().expect("live GPS").merge(
+                            &active.scope,
+                            &active.drivers,
                             &body,
                             db::now(),
                         ))

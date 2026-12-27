@@ -15,7 +15,9 @@ function Board({ data }: { data: LiveRoutes }) {
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
-  const [selection, setDriver] = useState<{ id?: string; opening: number }>({ opening: 0 });
+  const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
+    opening: 0,
+  });
   const [stopId, setStop] = useState<string>();
   const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
@@ -29,7 +31,9 @@ function Board({ data }: { data: LiveRoutes }) {
   const [hoverLoc, setHoverLoc] = useState<string>();
   const [lockedLoc, setLockedLoc] = useState<string>();
   const focusLoc = hoverLoc ?? lockedLoc;
-  const driver = drivers.find((d) => d.id === selection.id);
+  const driver = drivers.find(
+    (d) => d.id === selection.id && d.assignmentAt === selection.assignmentAt,
+  );
   const detail = useRoute(sample ? undefined : driver?.id, data.updatedAt, selection.opening);
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
@@ -124,10 +128,14 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const chooseDriver = useCallback(
     (id?: string) => {
-      setDriver((previous) => ({ id, opening: previous.opening + 1 }));
+      setDriver((previous) => ({
+        id,
+        assignmentAt: drivers.find((d) => d.id === id)?.assignmentAt,
+        opening: previous.opening + 1,
+      }));
       filter(undefined, '');
     },
-    [filter],
+    [drivers, filter],
   );
   const chooseStop = useCallback(
     (s?: LiveStop) => {

@@ -6,7 +6,7 @@
 //! bounded entry count) and zero disk growth. Multiple dashboard viewers read concurrently
 //! through an `RwLock` without blocking behind Cortex fetches.
 use super::shape::StopTaskRef;
-use crate::api::types::{LiveParcelDetails, LiveRouteDetail, LiveStopDetails};
+use crate::api::types::{LiveParcelDetails, LiveStop, LiveStopDetails};
 use dispatch_cortex::routes::{TaskDetail, TaskDetailQuery};
 use std::{
     collections::{HashMap, HashSet},
@@ -40,8 +40,6 @@ pub(super) struct RouteTaskIndex {
 
 #[derive(Default)]
 struct State {
-    day: String,
-    revision: i64,
     totes: HashSet<Arc<str>>,
     parcels: HashMap<TaskDetailQuery, Entry>,
     by_tracking: HashMap<String, Arc<str>>,
@@ -85,24 +83,6 @@ pub(super) struct ShiftCache {
 }
 
 impl ShiftCache {
-    /// Clears all shift data whenever a new day starts or the Cortex connection changes.
-    pub(super) fn sync_shift(&self, day: &str, revision: i64) {
-        {
-            let guard = self.state.read().expect("shift cache");
-            if guard.day == day && guard.revision == revision {
-                return;
-            }
-        }
-        let mut guard = self.state.write().expect("shift cache");
-        if guard.day != day || guard.revision != revision {
-            *guard = State {
-                day: day.to_owned(),
-                revision,
-                ..State::default()
-            };
-        }
-    }
-
     pub(super) fn clear(&self) {
         let mut guard = self.state.write().expect("shift cache");
         guard.totes.clear();
@@ -166,6 +146,25 @@ impl ShiftCache {
         out
     }
 
+    // Preserve an interactive answer even when the shift has no space for more
+    // entries. This second cache belongs only to the open stop and is dropped
+    // as soon as the answer has been assembled.
+    pub(super) fn record_stop_batch(
+        &self,
+        requested: &[TaskDetailQuery],
+        details: &[TaskDetail],
+        tracking: &HashMap<&str, &str>,
+        overflow: &mut Option<Self>,
+    ) {
+        if !self.record_details(requested, details, tracking)
+            && self.state.read().expect("shift cache").parcels.len() >= MAX_PARCELS
+        {
+            overflow
+                .get_or_insert_with(Self::default)
+                .record_details(requested, details, tracking);
+        }
+    }
+
     /// Only cache unambiguous matches. A missing row may be temporary. Cool it down
     /// for one GPS interval so concurrent opens cannot create a retry storm.
     pub(super) fn record_details(
@@ -185,6 +184,7 @@ impl ShiftCache {
         let mut complete = true;
         for query in requested {
             if !guard.parcels.contains_key(query) && guard.parcels.len() >= MAX_PARCELS {
+                complete = false;
                 continue;
             }
             let matched = found
@@ -223,11 +223,25 @@ impl ShiftCache {
     }
 
     pub(super) fn stop_details(&self, stop_id: &str, tasks: &[StopTaskRef]) -> LiveStopDetails {
+        self.stop_with_overflow(stop_id, tasks, None)
+    }
+
+    pub(super) fn stop_with_overflow(
+        &self,
+        stop_id: &str,
+        tasks: &[StopTaskRef],
+        overflow: Option<&Self>,
+    ) -> LiveStopDetails {
         let guard = self.state.read().expect("shift cache");
+        let extra = overflow.map(|cache| cache.state.read().expect("extra stop details"));
         let parcels = tasks
             .iter()
             .filter_map(|task| {
-                let entry = task.query.as_ref().and_then(|q| guard.parcels.get(q));
+                let query = task.query.as_ref()?;
+                let entry = guard
+                    .parcels
+                    .get(query)
+                    .or_else(|| extra.as_ref()?.parcels.get(query));
                 if !entry.is_some_and(|e| e.fetched) {
                     return None;
                 }
@@ -260,33 +274,22 @@ impl ShiftCache {
     }
 
     /// Updates a cached `LiveRouteDetail` in place with newly fetched details for one stop.
-    pub(super) fn apply_stop_details(
-        detail: &LiveRouteDetail,
-        stop_details: &LiveStopDetails,
-    ) -> LiveRouteDetail {
+    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) {
         let by_id: HashMap<&str, &LiveParcelDetails> = stop_details
             .parcels
             .iter()
             .map(|p| (p.id.as_str(), p))
             .collect();
-        let mut updated = detail.clone();
-        if let Some(stop) = updated
-            .stops
-            .iter_mut()
-            .find(|s| s.id == stop_details.stop_id)
-        {
-            for parcel in &mut stop.packages {
-                if let Some(extra) = by_id.get(parcel.id.as_str()) {
-                    if extra.tote.is_some() {
-                        parcel.tote = extra.tote.clone();
-                    }
-                    parcel.notes = extra.notes.clone();
-                    parcel.access_codes = extra.access_codes.clone();
-                    parcel.details_loaded = true;
+        for parcel in &mut stop.packages {
+            if let Some(extra) = by_id.get(parcel.id.as_str()) {
+                if extra.tote.is_some() {
+                    parcel.tote = extra.tote.clone();
                 }
+                parcel.notes = extra.notes.clone();
+                parcel.access_codes = extra.access_codes.clone();
+                parcel.details_loaded = true;
             }
         }
-        updated
     }
 
     pub(super) fn needs_snapshot(&self, itinerary_id: &str) -> bool {

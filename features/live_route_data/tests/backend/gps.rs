@@ -16,7 +16,16 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
         provider: Some("company-1".into()),
     };
     let lists = source::fixture(&request).unwrap().lists;
-    let drivers = shape::drivers(&lists);
+    let mut drivers = shape::drivers(&lists);
+    for d in &mut drivers {
+        d.shown.position = LivePoint::at(45.0, -120.0);
+    }
+    drivers[1].shown.position_at = Some(now - LIFETIME_MS);
+    let mut initial = Positions::initial(&mut drivers, now);
+    assert_eq!(initial.samples.len(), 1);
+    assert!(!initial.samples["itinerary-1"].reported);
+    initial.expire(now + LIFETIME_MS);
+    assert!(initial.samples.is_empty());
     let mut gps = Positions::default();
     let point = |driver: &str, at: i64| {
         json!({"transporterId":driver, "epochTimestamp":at,
@@ -38,6 +47,7 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
         json!([point("driver-2", now), point("driver-2", now)]),
         json!([point("driver-2", now - LIFETIME_MS)]),
         json!([point("foreign", now)]),
+        json!([{"transporterId":"driver-2", "epochTimestamp":now, "geocode":{"latitude":0,"longitude":0}}]),
         json!([]),
     ] {
         assert!(!merge(&mut gps, invalid));

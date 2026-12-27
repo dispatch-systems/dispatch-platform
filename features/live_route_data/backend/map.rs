@@ -51,7 +51,6 @@ pub(super) struct Day {
     latest: Mutex<Option<Arc<Roster>>>,
     // Also serializes the last request of one poll with the first of the next.
     turn: Arc<AsyncMutex<()>>,
-    shift: Arc<ShiftCache>,
     snapshotting: AtomicBool,
     interactive_waiters: Arc<AtomicUsize>,
     cancel_bg: Arc<Notify>,
@@ -117,6 +116,8 @@ impl Publication {
         request: Request,
         native: Option<&Native>,
     ) -> Self {
+        let mut drivers = shape::drivers(lists);
+        let gps = gps::Positions::initial(&mut drivers, lists.finished_at);
         Self {
             day: day.clone(),
             roster: Roster {
@@ -126,13 +127,13 @@ impl Publication {
                 scope: lists.scope.clone(),
                 started: lists.started_at,
                 updated: lists.finished_at,
-                drivers: shape::drivers(lists),
-                gps: Mutex::default(),
+                drivers,
+                gps: Mutex::new(gps),
                 locations: AsyncMutex::new(native.map(Native::following)),
                 shown_with_vans: Mutex::new(None),
                 cached: Mutex::new(VecDeque::new()),
                 route_tasks: Mutex::new(HashMap::new()),
-                shift: day.shift.clone(),
+                shift: Arc::default(),
                 turn: day.turn.clone(),
                 interactive_waiters: day.interactive_waiters.clone(),
                 cancel_bg: day.cancel_bg.clone(),
@@ -143,10 +144,7 @@ impl Publication {
         }
     }
 
-    pub(super) fn publish(self, dsp: &str) {
-        self.day
-            .shift
-            .sync_shift(&self.roster.scope.date, self.roster.revision);
+    pub(super) fn publish(mut self, dsp: &str) {
         let state = self.roster.server.upgrade();
         let mut days = DAYS.lock().expect("live days");
         days.retain(|_, day| day.strong_count() != 0);
@@ -156,7 +154,7 @@ impl Publication {
             .is_none_or(|current| self.roster.updated > current.updated)
         {
             if let Some(previous) = latest.as_ref() {
-                self.roster.carry_positions(previous);
+                self.roster.carry_shift(previous);
             }
             *latest = Some(Arc::new(self.roster));
             days.insert(dsp.to_owned(), Arc::downgrade(&self.day));
@@ -509,7 +507,7 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
         };
         let next_route = roster.drivers.iter().find_map(|d| {
             let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            (in_progress && !deferred.contains(d.id()) && day.shift.needs_snapshot(d.id()))
+            (in_progress && !deferred.contains(d.id()) && roster.shift.needs_snapshot(d.id()))
                 .then(|| (d.id().to_owned(), d.transporter.clone()))
         });
         let Some((route_id, transporter)) = next_route else {
@@ -517,6 +515,8 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
         };
         let outcome =
             snapshot_one_route(&state, &dsp, &day, &roster, &route_id, &transporter).await;
+        // A partial run can still have captured several successful batches.
+        roster.hydrate_cached_route(&route_id);
         match outcome {
             SnapshotOutcome::Done => tokio::task::yield_now().await,
             SnapshotOutcome::Defer => {
@@ -760,7 +760,10 @@ impl Roster {
             && self
                 .driver(id)
                 .zip(next.driver(id))
-                .is_some_and(|(old, new)| old.transporter == new.transporter)
+                .is_some_and(|(old, new)| {
+                    old.transporter == new.transporter
+                        && old.shown.assignment_at == new.shown.assignment_at
+                })
     }
 
     fn shown(&self, db: &Store, dsp: &str) -> Result<Vec<crate::api::types::LiveDriver>> {
@@ -855,10 +858,30 @@ impl Roster {
         Some((route.rms_route_id.clone(), tasks.clone()))
     }
 
+    fn hydrate_cached_route(&self, id: &str) {
+        let index = self.route_tasks.lock().expect("live route tasks");
+        let mut cached = self.cached.lock().expect("live route cache");
+        if let Some(route) = index.get(id)
+            && let Some(detail) = cached.iter_mut().find(|r| r.id == id)
+        {
+            for stop in &mut Arc::make_mut(detail).stops {
+                if let Some(tasks) = route.stops.get(&stop.id) {
+                    let extras = self.shift.stop_details(&stop.id, tasks);
+                    ShiftCache::fill_stop(stop, &extras);
+                }
+            }
+        }
+    }
+
     fn update_cached_stop(&self, route_id: &str, stop_details: &LiveStopDetails) {
         let mut cache = self.cached.lock().expect("live route cache");
-        if let Some(entry) = cache.iter_mut().find(|entry| entry.id == route_id) {
-            *entry = Arc::new(ShiftCache::apply_stop_details(entry, stop_details));
+        if let Some(entry) = cache.iter_mut().find(|entry| entry.id == route_id)
+            && let Some(stop) = Arc::make_mut(entry)
+                .stops
+                .iter_mut()
+                .find(|s| s.id == stop_details.stop_id)
+        {
+            ShiftCache::fill_stop(stop, stop_details);
         }
     }
 
@@ -939,6 +962,7 @@ impl Roster {
             .iter()
             .filter_map(|t| Some((t.query.as_ref()?.tr_id.as_str(), t.tracking.as_deref()?)))
             .collect();
+        let mut overflow = None;
         for chunk in batches(&missing_tasks) {
             let details = match native
                 .read_task_details(&self.scope, check, rms_route_id, chunk)
@@ -959,9 +983,12 @@ impl Roster {
                 Err(_) => return Err(unavailable()),
             };
             check().await?;
-            self.shift.record_details(chunk, &details, &tracking_by_tr);
+            self.shift
+                .record_stop_batch(chunk, &details, &tracking_by_tr, &mut overflow);
         }
-        let stop_details = self.shift.stop_details(stop_id, tasks);
+        let stop_details = self
+            .shift
+            .stop_with_overflow(stop_id, tasks, overflow.as_ref());
         self.update_cached_stop(route_id, &stop_details);
         Ok(stop_details)
     }
