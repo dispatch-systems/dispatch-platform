@@ -182,27 +182,47 @@ export function parseTote(raw: string | null | undefined): ToteBadge | null {
 }
 export type StopLocationGroup = {
   key: string;
+  index: number;
   address: string;
+  planned: LivePoint | null;
   notes: string[];
   accessCodes: string[];
   packages: LiveParcel[];
+  scans: DeliveryScan[];
+  maxFeet: number | null;
+  far: boolean;
 };
 export function stopLocations(stop: LiveStop): {
   groups: StopLocationGroup[];
   multiLocation: boolean;
   animal: boolean;
+  allScans: DeliveryScan[];
 } {
   const byKey = new Map<string, StopLocationGroup>();
-  const fallback = stop.address || `Stop ${stop.number}`;
+  const fallbackAddr = stop.address || `Stop ${stop.number}`;
+  const fallbackPoint = valid(stop.position) ? stop.position : null;
   let animal = false;
   for (const parcel of stop.packages) {
     if (parcel.animal) animal = true;
-    const addr = (parcel.address?.trim() || fallback).trim();
+    const addr = (parcel.address?.trim() || fallbackAddr).trim();
     const key = addr.toLowerCase();
     let group = byKey.get(key);
     if (!group) {
-      group = { key, address: addr, notes: [], accessCodes: [], packages: [] };
+      group = {
+        key,
+        index: byKey.size + 1,
+        address: addr,
+        planned: valid(parcel.plannedPosition) ? parcel.plannedPosition : null,
+        notes: [],
+        accessCodes: [],
+        packages: [],
+        scans: [],
+        maxFeet: null,
+        far: false,
+      };
       byKey.set(key, group);
+    } else if (!group.planned && valid(parcel.plannedPosition)) {
+      group.planned = parcel.plannedPosition;
     }
     group.packages.push(parcel);
     for (const note of parcel.notes) {
@@ -213,7 +233,19 @@ export function stopLocations(stop: LiveStop): {
     }
   }
   const groups = Array.from(byKey.values());
-  return { groups, multiLocation: groups.length > 1, animal };
+  const allScans: DeliveryScan[] = [];
+  for (const group of groups) {
+    if (!group.planned) group.planned = fallbackPoint;
+    group.scans = clusterScans(group.packages, group.planned, group.key, group.index);
+    for (const scan of group.scans) {
+      allScans.push(scan);
+      if (scan.feet != null && (group.maxFeet == null || scan.feet > group.maxFeet)) {
+        group.maxFeet = scan.feet;
+      }
+      if (scan.far) group.far = true;
+    }
+  }
+  return { groups, multiLocation: groups.length > 1, animal, allScans };
 }
 export function issueCode(raw: string): string {
   const key = raw
@@ -344,16 +376,22 @@ export function formatDistance(feet: number): string {
 
 export type DeliveryScan = {
   point: LivePoint;
+  planned: LivePoint | null;
   feet: number | null;
   far: boolean;
   issue: boolean;
+  locKey: string;
+  locIndex: number;
 };
 
-/** Distinct actual scan points on a stop, clustering packages scanned at the same spot. */
-export function deliveryScans(stop: LiveStop): DeliveryScan[] {
-  const planned = valid(stop.position) ? stop.position : null;
+function clusterScans(
+  packages: LiveParcel[],
+  planned: LivePoint | null,
+  locKey: string,
+  locIndex: number,
+): DeliveryScan[] {
   const clusters: { lat: number; lng: number; count: number; allIssue: boolean }[] = [];
-  for (const parcel of stop.packages) {
+  for (const parcel of packages) {
     if (!valid(parcel.position)) continue;
     const { latitude, longitude } = parcel.position;
     const existing = clusters.find(
@@ -380,9 +418,17 @@ export function deliveryScans(stop: LiveStop): DeliveryScan[] {
     const feet = planned ? distanceFeet(planned, point) : null;
     return {
       point,
+      planned,
       feet,
       far: (feet != null && feet >= FAR_SCAN_FEET) || c.allIssue,
       issue: c.allIssue,
+      locKey,
+      locIndex,
     };
   });
+}
+
+/** Distinct actual scan points on a stop, clustering packages scanned at the same spot per location. */
+export function deliveryScans(stop: LiveStop): DeliveryScan[] {
+  return stopLocations(stop).allScans;
 }

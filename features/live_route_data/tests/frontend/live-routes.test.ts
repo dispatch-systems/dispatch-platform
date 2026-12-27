@@ -24,6 +24,7 @@ const baseParcel: LiveParcel = {
   id: '1',
   tracking: 'TBA012',
   address: null,
+  plannedPosition: null,
   driverAid: null,
   tote: null,
   notes: [],
@@ -238,17 +239,21 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
     reason: 'ACCESS_PROBLEM',
     task: 'Delivery',
   };
+  const p1Planned = { latitude: 43.62, longitude: -116.39 };
+  const p2Planned = { latitude: 43.6202, longitude: -116.39 };
   const stop: LiveStop = {
     id: 's1',
     number: 46,
     address: '722 N Crestmont Dr',
-    position: null,
+    position: p1Planned,
     plannedAt: null,
     expectedAt: null,
     packages: [
       {
         ...parcel,
         address: '722 N Crestmont Dr',
+        plannedPosition: p1Planned,
+        position: { latitude: 43.62008, longitude: -116.39 },
         notes: ['Gate #12'],
         accessCodes: ['#12'],
         animal: true,
@@ -260,13 +265,21 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
         address: '722 N Crestmont Dr',
         notes: ['Gate #12'],
       },
-      { ...parcel, id: '3', reason: 'DAMAGED', address: '726 N Crestmont Dr' },
+      {
+        ...parcel,
+        id: '3',
+        reason: 'DAMAGED',
+        address: '726 N Crestmont Dr',
+        plannedPosition: p2Planned,
+      },
       {
         ...parcel,
         id: '4',
         status: 'delivered',
         reason: 'DELIVERED_TO_DOORSTEP',
         address: '726 N Crestmont Dr',
+        plannedPosition: p2Planned,
+        position: { latitude: 43.6203, longitude: -116.39 },
       },
     ],
   };
@@ -278,6 +291,12 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
   assert.equal(grouped.multiLocation, true);
   assert.equal(grouped.animal, true);
   assert.equal(grouped.groups.length, 2);
+  assert.equal(grouped.groups[0]!.index, 1);
+  assert.equal(grouped.groups[1]!.index, 2);
+  assert.deepEqual(grouped.groups[1]!.planned, p2Planned);
+  assert.equal(grouped.groups[0]!.scans[0]!.locIndex, 1);
+  assert.equal(grouped.groups[1]!.scans[0]!.locIndex, 2);
+  assert.ok(grouped.groups[0]!.maxFeet! > 20 && grouped.groups[0]!.maxFeet! < 40);
   assert.deepEqual(grouped.groups[0]!.notes, ['Gate #12']);
   assert.deepEqual(grouped.groups[0]!.accessCodes, ['#12']);
 });

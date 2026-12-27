@@ -180,6 +180,8 @@ pub struct LiveItineraryStop {
 pub struct LiveItineraryTask {
     pub task: RouteTask,
     pub address: Option<String>,
+    pub planned_latitude: Option<f64>,
+    pub planned_longitude: Option<f64>,
     pub tr_id: Option<String>,
     pub driver_aid: Option<String>,
     pub container: Option<String>,
@@ -214,17 +216,21 @@ pub fn live_stops(captured: &ItineraryCapture) -> Result<LiveItinerary> {
         .collect();
     let mut by_stop: HashMap<&str, Vec<LiveItineraryTask>> = HashMap::new();
     for task in in_order(&read.tasks) {
-        let addr = task
+        let addr_obj = task
             .address_id
             .as_deref()
-            .and_then(|id| addresses.get(id).copied())
-            .and_then(address_line);
+            .and_then(|id| addresses.get(id).copied());
+        let addr = addr_obj.and_then(address_line);
+        let planned_latitude = addr_obj.and_then(|a| number(&a["geocode"]["latitude"]));
+        let planned_longitude = addr_obj.and_then(|a| number(&a["geocode"]["longitude"]));
         by_stop
             .entry(&task.stop_id)
             .or_default()
             .push(LiveItineraryTask {
                 task: task_from(task, true),
                 address: addr,
+                planned_latitude,
+                planned_longitude,
                 tr_id: task.tr_id.clone(),
                 driver_aid: task.driver_aid.clone(),
                 container: task.container.clone(),

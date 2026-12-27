@@ -4,6 +4,7 @@ import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
 import {
+  formatDistance,
   formatOutcome,
   issueCode,
   nextStop,
@@ -67,6 +68,9 @@ type Props = {
   stops: LiveStop[];
   selected?: LiveStop;
   loadingStopId?: string;
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
   tab: StopTab;
   search: string;
   filter: (tab: StopTab, query: string) => void;
@@ -79,6 +83,9 @@ const StopRow = memo(function StopRow({
   row: s,
   active,
   loadingDetails,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
   next,
   anchor,
   time,
@@ -90,6 +97,9 @@ const StopRow = memo(function StopRow({
   row: LiveStop;
   active: boolean;
   loadingDetails: boolean;
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
   next: boolean;
   anchor: boolean;
   previous?: LiveStop;
@@ -205,39 +215,59 @@ const StopRow = memo(function StopRow({
             </div>
             {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
             <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
-              {loc.groups.map((group) => (
-                <div key={group.key} className="lr-loc-card">
-                  {loc.multiLocation && (
-                    <div className="lr-loc-head">
-                      <span>{group.address}</span>
-                      <small>
-                        {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
-                      </small>
-                    </div>
-                  )}
-                  {(group.accessCodes.length > 0 || group.notes.length > 0) && (
-                    <div className="lr-note-box">
-                      {group.accessCodes.length > 0 && (
-                        <div className="lr-access-codes">
-                          {group.accessCodes.map((code) => (
-                            <span key={code} className="lr-code-chip">
-                              Code {code}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                      {group.notes.length > 0 && (
-                        <p>
-                          <b>Notes:</b> {group.notes.join(' · ')}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {group.packages.map((p) => (
-                    <ParcelRow key={p.id} parcel={p} time={time} />
-                  ))}
-                </div>
-              ))}
+              {loc.groups.map((group) => {
+                const interactive = loc.multiLocation;
+                const hot = interactive && focusLoc === group.key;
+                const dim = interactive && !!focusLoc && focusLoc !== group.key;
+                return (
+                  <div
+                    key={group.key}
+                    className="lr-loc-card"
+                    data-interactive={interactive || undefined}
+                    data-hot={hot || undefined}
+                    data-dim={dim || undefined}
+                    onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
+                    onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
+                    onClick={interactive ? () => onToggleLoc(group.key) : undefined}
+                  >
+                    {loc.multiLocation && (
+                      <div className="lr-loc-head">
+                        <span className="lr-loc-num">{group.index}</span>
+                        <span className="lr-loc-addr">{group.address}</span>
+                        {group.maxFeet != null && (
+                          <span className="lr-loc-dist" data-far={group.far || undefined}>
+                            {formatDistance(group.maxFeet)}
+                          </span>
+                        )}
+                        <small>
+                          {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
+                        </small>
+                      </div>
+                    )}
+                    {(group.accessCodes.length > 0 || group.notes.length > 0) && (
+                      <div className="lr-note-box">
+                        {group.accessCodes.length > 0 && (
+                          <div className="lr-access-codes">
+                            {group.accessCodes.map((code) => (
+                              <span key={code} className="lr-code-chip">
+                                Code {code}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                        {group.notes.length > 0 && (
+                          <p>
+                            <b>Notes:</b> {group.notes.join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                    {group.packages.map((p) => (
+                      <ParcelRow key={p.id} parcel={p} time={time} />
+                    ))}
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -250,6 +280,9 @@ export const StopList = memo(function StopList({
   stops,
   selected,
   loadingStopId,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
   tab,
   search,
   filter,
@@ -316,6 +349,9 @@ export const StopList = memo(function StopList({
             anchor={s === anchor}
             active={selected === s}
             loadingDetails={selected === s && loadingStopId === s.id}
+            focusLoc={selected === s ? focusLoc : undefined}
+            onHoverLoc={onHoverLoc}
+            onToggleLoc={onToggleLoc}
             previous={rows[i - 1]}
             following={rows[i + 1]}
           />

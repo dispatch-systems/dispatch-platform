@@ -22,6 +22,9 @@ function Board({ data }: { data: LiveRoutes }) {
   const [hover] = useState(() => new HoverStore());
   const [stopExtras, setStopExtras] = useState<Record<string, LiveParcelDetails[]>>({});
   const [loadingStopId, setLoadingStopId] = useState<string>();
+  const [hoverLoc, setHoverLoc] = useState<string>();
+  const [lockedLoc, setLockedLoc] = useState<string>();
+  const focusLoc = hoverLoc ?? lockedLoc;
   const driver = drivers.find((d) => d.id === selection.id);
   const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
   const simulated = useMemo(
@@ -110,10 +113,15 @@ function Board({ data }: { data: LiveRoutes }) {
   const chooseStop = useCallback(
     (s?: LiveStop) => {
       setStop(s?.id);
+      setHoverLoc(undefined);
+      setLockedLoc(undefined);
       hover.set(undefined);
     },
     [hover],
   );
+  const toggleLoc = useCallback((key: string) => {
+    setLockedLoc((curr) => (curr === key ? undefined : key));
+  }, []);
   const fromMap = useCallback(
     (s: LiveStop) => {
       setSearch('');
@@ -149,6 +157,9 @@ function Board({ data }: { data: LiveRoutes }) {
                 stops={stops}
                 selected={stop}
                 loadingStopId={loadingStopId}
+                focusLoc={focusLoc}
+                onHoverLoc={setHoverLoc}
+                onToggleLoc={toggleLoc}
                 search={search}
                 tab={activeTab}
                 filter={filter}
@@ -171,6 +182,9 @@ function Board({ data }: { data: LiveRoutes }) {
         driver={driver}
         stops={stops}
         stop={stop}
+        focusLoc={focusLoc}
+        onHoverLoc={setHoverLoc}
+        onToggleLoc={toggleLoc}
         hover={hover}
         chooseDriver={chooseDriver}
         chooseStop={fromMap}

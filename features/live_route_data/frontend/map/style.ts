@@ -49,12 +49,12 @@ export type DeliveryFeature =
   | {
       type: 'Feature';
       geometry: { type: 'LineString'; coordinates: [[number, number], [number, number]] };
-      properties: { color: string };
+      properties: { color: string; opacity: number };
     }
   | {
       type: 'Feature';
       geometry: { type: 'Point'; coordinates: [number, number] };
-      properties: { color: string };
+      properties: { color: string; opacity: number };
     };
 
 export type DeliveryCollection = {
@@ -303,7 +303,7 @@ function deliveryLineLayers(dark: boolean): LayerSpecification[] {
       paint: {
         'line-color': dark ? '#0f172a' : '#ffffff',
         'line-width': 4.5,
-        'line-opacity': 0.85,
+        'line-opacity': ['*', ['get', 'opacity'], 0.85],
       },
     },
     {
@@ -316,6 +316,7 @@ function deliveryLineLayers(dark: boolean): LayerSpecification[] {
         'line-color': ['get', 'color'],
         'line-width': 2.2,
         'line-dasharray': [2.4, 2],
+        'line-opacity': ['get', 'opacity'],
       },
     },
   ];
@@ -332,8 +333,10 @@ function deliveryPointLayers(dark: boolean): LayerSpecification[] {
       paint: {
         'circle-radius': 8.5,
         'circle-color': ['get', 'color'],
+        'circle-opacity': ['get', 'opacity'],
         'circle-stroke-color': card,
         'circle-stroke-width': 2.2,
+        'circle-stroke-opacity': ['get', 'opacity'],
         'circle-pitch-alignment': 'viewport',
       },
     },
@@ -345,6 +348,7 @@ function deliveryPointLayers(dark: boolean): LayerSpecification[] {
       paint: {
         'circle-radius': 3,
         'circle-color': '#ffffff',
+        'circle-opacity': ['get', 'opacity'],
         'circle-pitch-alignment': 'viewport',
       },
     },

@@ -19,16 +19,17 @@ import {
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
 import type { HoverStore } from '../hover.js';
 import {
-  deliveryScans,
   formatDistance,
   initials,
   nextStop,
   pace,
   paceLabel,
+  stopLocations,
   stopState,
   valid,
   type DeliveryScan,
   type Pace,
+  type StopLocationGroup,
   type StopState,
 } from '../model.js';
 import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
@@ -71,6 +72,9 @@ type Props = {
   driver?: LiveDriver;
   stops: LiveStop[];
   stop?: LiveStop;
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
   hover: HoverStore;
   chooseDriver: (id?: string) => void;
   chooseStop: (stop: LiveStop) => void;
@@ -134,29 +138,25 @@ function buildActiveGeoJson(
   return features.length ? { type: 'FeatureCollection', features } : EMPTY_GEOJSON;
 }
 
-function buildDeliveryGeoJson(
-  stop: LiveStop | undefined,
-  scans: DeliveryScan[],
-): DeliveryCollection {
-  if (!stop || !scans.length) return EMPTY_DELIVERY;
-  const planned = valid(stop.position)
-    ? ([stop.position.longitude, stop.position.latitude] as [number, number])
-    : null;
+function buildDeliveryGeoJson(scans: DeliveryScan[], focusLoc?: string): DeliveryCollection {
+  if (!scans.length) return EMPTY_DELIVERY;
   const features: DeliveryFeature[] = [];
   for (const scan of scans) {
     const actual: [number, number] = [scan.point.longitude, scan.point.latitude];
     const color = scan.far ? '#d42f42' : '#088357';
-    if (planned) {
+    const opacity = !focusLoc || focusLoc === scan.locKey ? 1 : 0.2;
+    if (scan.planned) {
+      const planned: [number, number] = [scan.planned.longitude, scan.planned.latitude];
       features.push({
         type: 'Feature',
         geometry: { type: 'LineString', coordinates: [planned, actual] },
-        properties: { color },
+        properties: { color, opacity },
       });
     }
     features.push({
       type: 'Feature',
       geometry: { type: 'Point', coordinates: actual },
-      properties: { color },
+      properties: { color, opacity },
     });
   }
   return features.length ? { type: 'FeatureCollection', features } : EMPTY_DELIVERY;
@@ -174,14 +174,24 @@ function setGeoJson(
 const MapTooltips = memo(function MapTooltips({
   hover,
   stop,
+  groups,
+  multiLocation,
   scans,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
   byId,
   overlay,
   syncRef,
 }: {
   hover: HoverStore;
   stop?: LiveStop;
+  groups: StopLocationGroup[];
+  multiLocation: boolean;
   scans: DeliveryScan[];
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
   byId: Map<string, MarkerRecord>;
   overlay: HTMLDivElement;
   syncRef: RefObject<() => void>;
@@ -197,13 +207,24 @@ const MapTooltips = memo(function MapTooltips({
     const hovered = byId.get(hoveredId);
     if (hovered && hovered.kind !== 'van') tips.push(hovered);
   }
-  const showPlanned = !!(stop && valid(stop.position) && scans.length);
+  const showSinglePlanned = !!(stop && !multiLocation && valid(stop.position) && scans.length);
+  const plannedGroups = multiLocation ? groups.filter((g) => valid(g.planned)) : [];
 
   useLayoutEffect(() => {
     syncRef.current();
-  }, [tips.length, stopId, hoveredId, byId, scans, showPlanned, syncRef]);
+  }, [
+    tips.length,
+    stopId,
+    hoveredId,
+    byId,
+    groups,
+    multiLocation,
+    scans,
+    showSinglePlanned,
+    syncRef,
+  ]);
 
-  if (!tips.length && !scans.length) return null;
+  if (!tips.length && !scans.length && !plannedGroups.length) return null;
   return createPortal(
     <>
       {tips.map((tip) => (
@@ -225,23 +246,74 @@ const MapTooltips = memo(function MapTooltips({
           </span>
         </div>
       ))}
-      {showPlanned && (
+      {showSinglePlanned && (
         <div className="lr-loc-anchor" data-loc="planned" style={{ zIndex: 6 }}>
           <span className="lr-loc-pill lr-loc-planned">Planned</span>
         </div>
       )}
-      {scans.map((scan, index) => (
-        <div
-          key={`actual-${index}`}
-          className="lr-loc-anchor"
-          data-loc={`actual-${index}`}
-          style={{ zIndex: 6 }}
-        >
-          <span className="lr-loc-pill lr-loc-actual" data-far={scan.far || undefined}>
-            Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}
-          </span>
-        </div>
-      ))}
+      {plannedGroups.map((group) => {
+        const hot = focusLoc === group.key;
+        const dim = !!focusLoc && focusLoc !== group.key;
+        return (
+          <div
+            key={`planned-${group.key}`}
+            className="lr-loc-anchor"
+            data-loc={`planned-${group.index - 1}`}
+            data-dim={dim || undefined}
+            style={{ zIndex: hot ? 8 : 6 }}
+          >
+            <button
+              type="button"
+              className="lr-loc-sq"
+              data-hot={hot || undefined}
+              aria-label={`Planned location ${group.index}: ${group.address}`}
+              onPointerEnter={() => onHoverLoc(group.key)}
+              onPointerLeave={() => onHoverLoc(undefined)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleLoc(group.key);
+              }}
+            >
+              {group.index}
+            </button>
+          </div>
+        );
+      })}
+      {scans.map((scan, index) => {
+        const hot = multiLocation && focusLoc === scan.locKey;
+        const dim = multiLocation && !!focusLoc && focusLoc !== scan.locKey;
+        return (
+          <div
+            key={`actual-${index}`}
+            className="lr-loc-anchor"
+            data-loc={`actual-${index}`}
+            data-dim={dim || undefined}
+            style={{ zIndex: hot ? 8 : 6 }}
+          >
+            {multiLocation ? (
+              <button
+                type="button"
+                className="lr-loc-pill lr-loc-actual lr-loc-interactive"
+                data-far={scan.far || undefined}
+                data-hot={hot || undefined}
+                onPointerEnter={() => onHoverLoc(scan.locKey)}
+                onPointerLeave={() => onHoverLoc(undefined)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLoc(scan.locKey);
+                }}
+              >
+                <span className="lr-loc-pill-num">{scan.locIndex}</span>
+                <span>Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}</span>
+              </button>
+            ) : (
+              <span className="lr-loc-pill lr-loc-actual" data-far={scan.far || undefined}>
+                Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}
+              </span>
+            )}
+          </div>
+        );
+      })}
     </>,
     overlay,
   );
@@ -255,6 +327,9 @@ export const RouteMap = memo(function RouteMap({
   driver,
   stops,
   stop,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
   hover,
   chooseDriver,
   chooseStop,
@@ -343,8 +418,11 @@ export const RouteMap = memo(function RouteMap({
     [driver, drivers, stops],
   );
 
-  const scans = useMemo(() => (stop ? deliveryScans(stop) : []), [stop]);
-  const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(stop, scans), [stop, scans]);
+  const locInfo = useMemo(() => (stop ? stopLocations(stop) : null), [stop]);
+  const groups = useMemo(() => locInfo?.groups ?? [], [locInfo]);
+  const multiLocation = locInfo?.multiLocation ?? false;
+  const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
+  const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(scans, focusLoc), [scans, focusLoc]);
 
   const markersRef = useRef(markersGeoJson);
   markersRef.current = markersGeoJson;
@@ -354,6 +432,8 @@ export const RouteMap = memo(function RouteMap({
   stopRef.current = stop;
   const stopIdRef = useRef(stop?.id);
   stopIdRef.current = stop?.id;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
   const scansRef = useRef(scans);
   scansRef.current = scans;
   const deliveryRef = useRef(deliveryGeoJson);
@@ -411,6 +491,7 @@ export const RouteMap = memo(function RouteMap({
       const zoom = scene.getZoom();
       const mapLookup = byIdRef.current;
       const selectedStop = stopRef.current;
+      const currentGroups = groupsRef.current;
       const currentScans = scansRef.current;
       const plannedPt =
         selectedStop && valid(selectedStop.position)
@@ -443,22 +524,33 @@ export const RouteMap = memo(function RouteMap({
           node.dataset.pos = pos;
           continue;
         }
+        if (loc?.startsWith('planned-')) {
+          const group = currentGroups[Number(loc.slice(8))];
+          if (!group || !valid(group.planned)) continue;
+          const pt = scene.project([group.planned.longitude, group.planned.latitude]);
+          node.style.transform = 'translate3d(' + pt.x + 'px,' + pt.y + 'px,0)';
+          node.style.setProperty('--pin-size', '22px');
+          continue;
+        }
         if (loc?.startsWith('actual-')) {
           const scan = currentScans[Number(loc.slice(7))];
           if (!scan) continue;
           const scanPt = scene.project([scan.point.longitude, scan.point.latitude]);
+          const originPt = valid(scan.planned)
+            ? scene.project([scan.planned.longitude, scan.planned.latitude])
+            : plannedPt;
           node.style.transform = 'translate3d(' + scanPt.x + 'px,' + scanPt.y + 'px,0)';
           node.style.setProperty('--pin-size', '18px');
-          const dx = plannedPt ? scanPt.x - plannedPt.x : 0;
-          const dy = plannedPt ? scanPt.y - plannedPt.y : 1;
+          const dx = originPt ? scanPt.x - originPt.x : 0;
+          const dy = originPt ? scanPt.y - originPt.y : 1;
           let pos: 'above' | 'below' | 'left' | 'right';
-          if (plannedPt && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          if (originPt && Math.abs(dx) > Math.abs(dy) * 1.35) {
             pos =
               dx >= 0
-                ? scanPt.x < width - 110
+                ? scanPt.x < width - 125
                   ? 'right'
                   : 'left'
-                : scanPt.x > 110
+                : scanPt.x > 125
                   ? 'left'
                   : 'right';
           } else {
@@ -713,7 +805,12 @@ export const RouteMap = memo(function RouteMap({
       <MapTooltips
         hover={hover}
         stop={stop}
+        groups={groups}
+        multiLocation={multiLocation}
         scans={scans}
+        focusLoc={focusLoc}
+        onHoverLoc={onHoverLoc}
+        onToggleLoc={onToggleLoc}
         byId={byId}
         overlay={overlay}
         syncRef={syncTipsRef}

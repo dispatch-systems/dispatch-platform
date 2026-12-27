@@ -86,15 +86,30 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
       const failed = issue && k === 0;
       const spread = number % 5 === 0 && k > 0 ? angle + 0.9 : angle;
       const dist = number % 5 === 0 && k > 0 ? scanDist + 28 : scanDist;
-      const addr = bulk
+      const locIdx = bulk
         ? k < 5
-          ? `${baseAddr}, Mailroom`
+          ? 0
           : k < 8
+            ? 1
+            : 2
+        : pkgCount > 2 && k === pkgCount - 1
+          ? 1
+          : 0;
+      const addr = bulk
+        ? locIdx === 0
+          ? `${baseAddr}, Mailroom`
+          : locIdx === 1
             ? `${baseAddr}, Ste 204`
             : `${baseAddr}, Ste 310`
-        : pkgCount > 2 && k === pkgCount - 1
+        : locIdx === 1
           ? `${baseNum + 4} ${street.name}`
           : baseAddr;
+      const locPlanned =
+        locIdx === 0
+          ? stopPoint
+          : locIdx === 1
+            ? offsetFeet(stopPoint, 48, 22)
+            : offsetFeet(stopPoint, -36, -42);
       const notes =
         bulk && k < 5
           ? ['Drop all mailroom parcels inside locker alcove.']
@@ -110,10 +125,14 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         k === pkgCount - 1 && pkgCount > 2
           ? null
           : demoTotes[(Math.floor(number / 8) + (k >= 5 ? 1 : 0)) % (demoTotes.length - 1)]!;
+      const locAngle = angle + locIdx * 1.15;
+      const locDist =
+        bulk && locIdx === 1 ? 142 : locIdx > 0 ? 34 + ((number * 7 + locIdx * 19) % 28) : dist;
       return {
         id,
         tracking: 'TBA' + id,
         address: addr,
+        plannedPosition: locPlanned,
         driverAid: String(100 + ((number * 3 + k) % 899)).padStart(3, '0'),
         tote,
         notes,
@@ -134,7 +153,13 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         endAt: when + 120 * minute,
         executedAt: rank < 0 ? when : null,
         position:
-          rank < 0 ? offsetFeet(stopPoint, Math.sin(spread) * dist, Math.cos(spread) * dist) : null,
+          rank < 0
+            ? offsetFeet(
+                locPlanned,
+                Math.sin(locIdx > 0 ? locAngle : spread) * locDist,
+                Math.cos(locIdx > 0 ? locAngle : spread) * locDist,
+              )
+            : null,
         task: 'DROP_OFF',
       };
     });

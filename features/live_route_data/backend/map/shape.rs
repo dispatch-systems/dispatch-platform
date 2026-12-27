@@ -208,6 +208,7 @@ fn animal_present(dog_risk: Option<&str>) -> bool {
 fn parcel(
     live: LiveItineraryTask,
     stop_address: Option<&str>,
+    stop_position: Option<&LivePoint>,
     shift: &ShiftCache,
 ) -> (LiveParcel, StopTaskRef) {
     let task = live.task;
@@ -229,10 +230,16 @@ fn parcel(
         task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
         delivered: status == "delivered",
     };
+    let planned_position = live
+        .planned_latitude
+        .zip(live.planned_longitude)
+        .and_then(|(lat, lng)| LivePoint::at(lat, lng))
+        .or_else(|| stop_position.cloned());
     let parcel = LiveParcel {
         id: task.task_id,
         tracking: task.tracking_id,
         address: live.address.or_else(|| stop_address.map(str::to_owned)),
+        planned_position,
         driver_aid: live.driver_aid,
         tote,
         notes: cached.notes,
@@ -277,7 +284,7 @@ pub(super) fn detail(
             let mut packages = Vec::with_capacity(live_stop.tasks.len());
             let mut refs = Vec::with_capacity(live_stop.tasks.len());
             for live_task in live_stop.tasks {
-                let (p, r) = parcel(live_task, address.as_deref(), shift);
+                let (p, r) = parcel(live_task, address.as_deref(), position.as_ref(), shift);
                 packages.push(p);
                 refs.push(r);
             }

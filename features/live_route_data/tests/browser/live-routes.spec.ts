@@ -132,6 +132,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
                 status: 'left',
                 tracking: null,
                 address: '200 Example St',
+                plannedPosition: null,
                 driverAid: '101',
                 tote: 'Yellow 427',
                 notes: [],
