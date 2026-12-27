@@ -4,6 +4,7 @@
   "/communications",
   "/demo-replies",
   "/demo-requests",
+  "/map-tiles",
   "/oauth",
   "/slack"
 ]

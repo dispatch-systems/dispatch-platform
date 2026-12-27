@@ -38,6 +38,7 @@ import {
   DELIVERY_SOURCE,
   EMPTY_DELIVERY,
   EMPTY_GEOJSON,
+  HOUSE_NUMBERS,
   MARKER_HIT_LAYERS,
   MARKERS_SOURCE,
   emptyStyle,
@@ -67,6 +68,7 @@ type FleetCamera = CameraTarget & {
 
 type Props = {
   fixture: boolean;
+  houseNumbersVersion: string | null;
   loading: boolean;
   drivers: LiveDriver[];
   driver?: LiveDriver;
@@ -326,6 +328,7 @@ const MapTooltips = memo(function MapTooltips({
 // The WebGL scene, interaction handlers and camera survive selection, polls and list changes.
 export const RouteMap = memo(function RouteMap({
   fixture,
+  houseNumbersVersion,
   loading,
   drivers,
   driver,
@@ -342,6 +345,8 @@ export const RouteMap = memo(function RouteMap({
   const target = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const sourceRef = useRef<VectorSourceSpecification | null>(null);
+  const versionRef = useRef(houseNumbersVersion);
+  versionRef.current = houseNumbersVersion;
   const [overlay] = useState(() => {
     const el = document.createElement('div');
     el.className = 'lr-overlay';
@@ -674,6 +679,7 @@ export const RouteMap = memo(function RouteMap({
             markersRef.current,
             activeData,
             deliveryRef.current,
+            versionRef.current,
           ),
           {
             diff: true,
@@ -710,8 +716,9 @@ export const RouteMap = memo(function RouteMap({
     const scene = map.current;
     if (!scene) return;
     const controller = new AbortController();
-    const onError = (event: { error?: unknown }) => {
-      if (!controller.signal.aborted && event.error) setFailed(true);
+    const onError = (event: { error?: unknown; sourceId?: string }) => {
+      if (!controller.signal.aborted && event.error && event.sourceId !== HOUSE_NUMBERS)
+        setFailed(true);
     };
     scene.on('error', onError);
     void tileSource(fixture, controller.signal)
@@ -724,7 +731,14 @@ export const RouteMap = memo(function RouteMap({
           hoverRef.current.get(),
         );
         scene.setStyle(
-          streetStyle(darkTheme(), source, markersRef.current, activeData, deliveryRef.current),
+          streetStyle(
+            darkTheme(),
+            source,
+            markersRef.current,
+            activeData,
+            deliveryRef.current,
+            houseNumbersVersion,
+          ),
         );
       })
       .catch(() => {
@@ -734,7 +748,7 @@ export const RouteMap = memo(function RouteMap({
       controller.abort();
       scene.off('error', onError);
     };
-  }, [fixture, retry]);
+  }, [fixture, retry, houseNumbersVersion]);
 
   // Push GeoJSON markers to GPU only when drivers/stops change (never on hover).
   useLayoutEffect(() => {
@@ -869,6 +883,14 @@ export const RouteMap = memo(function RouteMap({
         </button>
       </div>
       <div className="lr-credit">
+        {houseNumbersVersion && (
+          <>
+            <a href="https://docs.overturemaps.org/attribution/" rel="noreferrer" target="_blank">
+              © Overture Maps
+            </a>{' '}
+            ·{' '}
+          </>
+        )}
         <a href="https://openfreemap.org" rel="noreferrer" target="_blank">
           OpenFreeMap
         </a>{' '}

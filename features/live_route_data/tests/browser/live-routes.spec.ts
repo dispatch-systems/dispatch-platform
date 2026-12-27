@@ -42,6 +42,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const fleet: LiveRoutes = {
     fixture: false,
+    houseNumbersVersion: '0123456789abcdef',
     updatedAt: null,
     drivers: [],
     timezone: 'America/Denver',
@@ -64,6 +65,12 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     }
     tiles.add(url.split('/test/')[1]!);
     return route.fulfill({ headers, body: Buffer.alloc(0) });
+  });
+  const numbers = '**/map-tiles/house-numbers/**';
+  let requests = 0;
+  await page.route(numbers, (route) => {
+    requests++;
+    return route.fulfill({ status: 503 });
   });
   const map = await openMap(page, dispatch);
   const empty = page.getByRole('region', { name: 'Drivers' }).getByText('No live routes');
@@ -190,6 +197,19 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await expect(map).toBeVisible();
   await refresh(drivers);
   await expect.poll(() => pinBox(openAlex, /Alex Gray/)).toEqual(zoomed);
+  // No house tiles for the overview, fit, or live refresh. A failed street-level
+  // layer must leave the map usable and never send session or page information.
+  expect(requests).toBe(0);
+  const tile = page.waitForResponse(numbers);
+  for (let i = 0; i < 5; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+  const response = await tile;
+  expect(response.url()).toMatch(/\/house-numbers\/0123456789abcdef\/16\/\d+\/\d+\.mvt$/);
+  const headers = await response.request().allHeaders();
+  expect(headers.cookie).toBeUndefined();
+  expect(headers.referer).toBeUndefined();
+  await openAlex.click();
+  await expect(stopRow).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);
 });
 
 async function stopCenter(

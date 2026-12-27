@@ -40,6 +40,32 @@ test('the live map and a selected route require the separate part and permission
       ['CX102', null],
     ],
   );
+  // A signed-out map tile is identical across DSPs. No route permission or cookie is involved.
+  const { houseNumbersVersion } = roster.value as LiveRoutes;
+  assert.match(houseNumbersVersion!, /^[0-9a-f]{16}$/);
+  const base = f.env.DISPATCH_ORIGIN + '/map-tiles/house-numbers/';
+  const tiles = base + houseNumbersVersion;
+  const number = await fetch(tiles + '/16/11580/23926.mvt');
+  assert.equal(number.status, 200);
+  assert.equal(number.headers.get('content-type'), 'application/vnd.mapbox-vector-tile');
+  assert.equal(number.headers.get('content-encoding'), 'gzip');
+  assert.equal(number.headers.get('cache-control'), 'public, max-age=2592000, immutable');
+  assert.equal(number.headers.get('set-cookie'), null);
+  assert.ok(Buffer.from(await number.arrayBuffer()).includes('housenumber'));
+  const empty = await fetch(tiles + '/16/0/0.mvt');
+  assert.equal(empty.status, 200);
+  assert.equal((await empty.arrayBuffer()).byteLength, 0);
+  for (const url of [
+    base + 'old/16/0/0.mvt',
+    tiles + '/15/0/0.mvt',
+    tiles + '/16/65536/0.mvt',
+    tiles + '/16/0/00.mvt',
+    tiles + '/16/0/0.mvt?driver=1',
+  ]) {
+    const refused = await fetch(url);
+    assert.equal(refused.status, 404, url);
+    assert.equal(refused.headers.get('cache-control'), 'no-store');
+  }
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
   assert.equal(response.status, 200, response.body);

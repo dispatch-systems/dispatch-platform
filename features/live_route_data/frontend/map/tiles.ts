@@ -165,3 +165,26 @@ export function interFontUrl() {
   const link = document.querySelector<HTMLLinkElement>('link[rel="preload"][as="font"]');
   return link?.href || new URL('/fonts/inter.woff2', location.href).href;
 }
+
+// A separate source lets MapLibre schedule and cancel visible tiles without delaying streets.
+// Keep session cookies out of the public cache and treat an unavailable overlay as an empty tile.
+addProtocol('house-numbers', async ({ url }, controller) => {
+  const path = url.slice('house-numbers://'.length);
+  try {
+    const response = await fetch('/map-tiles/house-numbers/' + path, {
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    if (
+      response.ok &&
+      response.headers.get('content-type') === 'application/vnd.mapbox-vector-tile'
+    ) {
+      return { data: await response.arrayBuffer() };
+    }
+  } catch {
+    controller.signal.throwIfAborted();
+  }
+  return { data: new ArrayBuffer(0) };
+});

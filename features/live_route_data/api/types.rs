@@ -15,6 +15,7 @@ pub struct LiveRoutes {
     pub interval_seconds: u32,
     pub timezone: String,
     pub fixture: bool,
+    pub house_numbers_version: Option<String>,
 }
 
 #[derive(Clone, Serialize)]

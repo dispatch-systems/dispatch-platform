@@ -195,6 +195,7 @@ function Board({ data }: { data: LiveRoutes }) {
       </div>
       <RouteMap
         fixture={!!sample}
+        houseNumbersVersion={data.houseNumbersVersion}
         loading={detail.loading}
         drivers={visible}
         driver={driver}

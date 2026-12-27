@@ -16,6 +16,8 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 
 # Core, the Cortex collector it reads and Routes, which keeps what it reads.
 [dependencies]
+axum = { workspace = true }
+pmtiles = { workspace = true }
 jiff = { workspace = true }
 dispatch-core = { path = "../../core" }
 dispatch-cortex = { path = "../../collectors/cortex" }

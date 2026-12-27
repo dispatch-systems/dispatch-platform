@@ -236,6 +236,7 @@ pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<Live
         interval_seconds: interval.as_secs() as u32,
         timezone: member.dsp.timezone.clone(),
         fixture: demo(&db.config),
+        house_numbers_version: super::numbers::version(&state.config),
     })
 }
 
