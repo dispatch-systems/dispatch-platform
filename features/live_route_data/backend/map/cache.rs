@@ -316,3 +316,7 @@ impl ShiftCache {
             .insert(itinerary_id.to_owned(), None);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/cache.rs"]
+mod tests;

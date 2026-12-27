@@ -127,8 +127,10 @@ the dashboard read cache or browser.
   across viewers for the day; once a tote label is captured before delivery it stays sticky for
   the shift even after Cortex clears `bagName` upon delivery, and resets on a new day or
   connection change. While the map switch is on and the account gate is unthrottled, active routes
-  are snapshotted at most once per shift in the background so delivered stops retain their tote
-  history without polling.
+  are captured early in the background so delivered stops retain their tote labels.
+  Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
+  foreground retry, with another background attempt on a later poll after five minutes.
+  Task notes and access codes stay specific to the pickup or delivery.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
   No map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.

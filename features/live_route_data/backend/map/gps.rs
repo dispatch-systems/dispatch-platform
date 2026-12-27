@@ -50,20 +50,26 @@ impl Positions {
         }
     }
 
-    fn merge(&mut self, roster: &Roster, body: &Value, now: i64) -> bool {
-        if !shape::matches_scope(body, &roster.scope) {
+    fn merge(
+        &mut self,
+        scope: &cortex::discovery::Scope,
+        drivers: &[shape::Driver],
+        body: &Value,
+        now: i64,
+    ) -> bool {
+        if !shape::matches_scope(body, scope) {
             return false;
         }
         let by_driver = shape::unique(&body["transportersLocation"], "transporterId");
         let mut changed = false;
-        for driver in &roster.drivers {
+        for driver in drivers {
             let Some(Some(row)) = by_driver.get(driver.transporter.as_str()) else {
                 continue;
             };
             let Some(at) = row["epochTimestamp"].as_i64() else {
                 continue;
             };
-            if !shape::matches_scope(row, &roster.scope)
+            if !shape::matches_scope(row, scope)
                 || at > now + SKEW_MS
                 || at <= now - LIFETIME_MS
                 || self.samples.get(driver.id()).is_some_and(|p| p.at >= at)
@@ -217,11 +223,12 @@ impl Roster {
                 let changed = state
                     .read(move |db| {
                         self.authorized(db, &server, access, &member)?;
-                        Ok(self
-                            .gps
-                            .lock()
-                            .expect("live GPS")
-                            .merge(&self, &body, db::now()))
+                        Ok(self.gps.lock().expect("live GPS").merge(
+                            &self.scope,
+                            &self.drivers,
+                            &body,
+                            db::now(),
+                        ))
                     })
                     .await;
                 if matches!(changed, Ok(true)) {
@@ -308,3 +315,7 @@ pub(crate) async fn updates(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/gps.rs"]
+mod tests;

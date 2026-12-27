@@ -82,7 +82,7 @@ export function useFleet() {
         expire = setTimeout(() => {
           clear();
           setError('Route unavailable.');
-        }, 60_000);
+        }, 90_000);
         if (!current.cursor || fallback) await nextSnapshot(signal);
       },
       (cause, stopped) => {
