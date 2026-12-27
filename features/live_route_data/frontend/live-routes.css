@@ -595,8 +595,13 @@
   background: #2563eb;
 }
 .lr-stop-row b {
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 550;
+  font-size: 14px;
+  letter-spacing: 0.015em;
+  font-feature-settings:
+    'cv01' 1,
+    'cv05' 1,
+    'ss01' 1;
   color: var(--foreground);
 }
 .lr-stop-row small,
@@ -630,7 +635,7 @@
 .lr-stop-row[aria-expanded='true'] b,
 .lr-stop-row strong {
   color: var(--primary);
-  font-weight: 600;
+  font-weight: 550;
 }
 .lr-stop-row[aria-expanded='true'] {
   background: var(--selection);
@@ -642,6 +647,10 @@
   display: flex;
   flex-direction: column;
   gap: 9px;
+  font-feature-settings:
+    'cv01' 1,
+    'cv05' 1,
+    'ss01' 1;
 }
 .lr-flags {
   display: flex;
@@ -726,8 +735,9 @@
   padding: 9px 12px;
   background: color-mix(in srgb, var(--muted) 62%, var(--card));
   border-bottom: 1px solid var(--border);
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: 0.015em;
   color: var(--foreground);
 }
 .lr-loc-head span {
@@ -772,9 +782,9 @@
   border-radius: 5px;
   background: var(--card);
   border: 1px solid var(--border);
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 12.5px;
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: 0.025em;
   color: var(--foreground);
 }
 .lr-pkg {
@@ -816,9 +826,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: 0.03em;
   color: var(--foreground);
 }
 .lr-tote-dan {
@@ -827,7 +837,7 @@
   gap: 5px;
   flex: none;
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .lr-tote {
   display: inline-flex;
@@ -839,7 +849,8 @@
   background: var(--surface);
   color: var(--foreground);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 600;
+  letter-spacing: 0.015em;
   white-space: nowrap;
 }
 .lr-tote-dot {
@@ -852,8 +863,9 @@
   color: var(--muted-foreground);
 }
 .lr-dan {
-  font-weight: 700;
+  font-weight: 650;
   font-size: 13.5px;
+  letter-spacing: 0.02em;
   color: var(--foreground);
 }
 .lr-pkg-meta {
@@ -863,6 +875,7 @@
   flex-wrap: wrap;
   gap: 5px 7px;
   font-size: 13px;
+  letter-spacing: 0.01em;
   color: var(--muted-foreground);
 }
 .lr-pkg-meta b {
