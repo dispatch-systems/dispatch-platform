@@ -186,6 +186,13 @@ fn unavailable() -> Error {
     Error::new("live_routes_unavailable", 503)
 }
 
+fn active_day(dsp: &str) -> Option<Arc<Day>> {
+    DAYS.lock()
+        .expect("live days")
+        .get(dsp)
+        .and_then(Weak::upgrade)
+}
+
 /// Check the *current* day, station, provider, discovery identity and connection.
 /// An old list cannot authorize a request after a switch, even after switching back on.
 fn current(
@@ -194,12 +201,9 @@ fn current(
     dsp: &str,
     schedule: Schedule,
 ) -> Result<Option<Arc<Roster>>> {
-    let day = DAYS
-        .lock()
-        .expect("live days")
-        .get(dsp)
-        .and_then(Weak::upgrade);
-    let Some(day) = day else { return Ok(None) };
+    let Some(day) = active_day(dsp) else {
+        return Ok(None);
+    };
     let Some(roster) = day.latest.lock().expect("live roster").clone() else {
         return Ok(None);
     };
@@ -368,15 +372,9 @@ pub(crate) async fn detail(
         && let Some((_, tasks)) = roster.pending_tasks(&id)
         && !roster.shift.confirmed(&tasks)
         && driver.enrichment.reopen()
+        && let Some(day) = active_day(&dsp)
     {
-        let day = DAYS
-            .lock()
-            .expect("live days")
-            .get(&dsp)
-            .and_then(Weak::upgrade);
-        if let Some(day) = day {
-            maybe_snapshot_totes(state.clone(), dsp.clone(), day);
-        }
+        maybe_snapshot_totes(state.clone(), dsp.clone(), day);
     }
     match answer {
         Err(error) if error.is(Code::CaptchaRequired) => {

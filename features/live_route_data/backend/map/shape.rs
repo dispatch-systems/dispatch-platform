@@ -23,12 +23,15 @@ impl LivePoint {
         )
     }
 
-    fn last(person: &Value) -> Option<(Self, Option<i64>)> {
+    fn last(person: &Value, now: i64) -> Option<(Self, Option<i64>)> {
         let point = &person["lastLocation"];
         let coords = Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)?;
+        if coords.latitude == 0.0 && coords.longitude == 0.0 {
+            return None;
+        }
         let at = match point.get("epochTimestamp") {
             None | Some(Value::Null) => None,
-            Some(value) => Some(stamp(value)?),
+            Some(value) => Some(stamp(value).filter(|&at| super::gps::recent(at, now))?),
         };
         Some((coords, at))
     }
@@ -141,8 +144,11 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                 return None;
             }
             let driver = person(&people, &transporter, scope).unwrap_or(&Value::Null);
-            let (position, reported) = LivePoint::last(driver)
-                .or_else(|| person(&assigned, &transporter, scope).and_then(LivePoint::last))
+            let (position, reported) = [person(&assigned, &transporter, scope), Some(driver)]
+                .into_iter()
+                .flatten()
+                .filter_map(|row| LivePoint::last(row, lists.finished_at))
+                .max_by_key(|(_, at)| *at)
                 .unzip();
             let name = [text(&driver["firstName"]), text(&driver["lastName"])]
                 .into_iter()

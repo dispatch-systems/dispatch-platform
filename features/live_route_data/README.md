@@ -121,7 +121,9 @@ the dashboard read cache or browser.
   partial failures for up to five minutes. Assignment changes discard that position.
   When the roster changes in flight, a reply still serves continuous assignments.
   An assignment that changed away and back cannot inherit the old driver's point.
-  A matching list location can supply an initial point. A stop or scan never moves a driver.
+  The newest usable timestamped location from either list can supply an initial point.
+  An untimed fallback expires five minutes after its first observation, even when the lists
+  repeat it. A stop or scan never moves a driver.
   The pace difference is stops completed minus planned when both counts are available.
   Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
   a provider URL returns `fixture: true`, for the page's local demo.

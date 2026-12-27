@@ -1,8 +1,8 @@
 use super::*;
 use serde_json::json;
 
-fn lists() -> source::Lists {
-    let request = source::Request {
+fn request() -> source::Request {
+    source::Request {
         collection: source::Collection::Routes,
         mode: source::Mode::Snapshot,
         date: "2026-09-25".into(),
@@ -12,19 +12,23 @@ fn lists() -> source::Lists {
         dsp_abbreviation: "FXTR".into(),
         service_area_id: Some("area-1".into()),
         provider: Some("company-1".into()),
-    };
-    source::fixture(&request).unwrap().lists
+    }
+}
+
+fn lists() -> source::Lists {
+    source::fixture(&request()).unwrap().lists
 }
 
 #[test]
 fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
     let now = 1_800_000_000_000_i64;
-    let lists = lists();
-    let mut drivers = shape::drivers(&lists);
-    for d in &mut drivers {
-        d.shown.position = LivePoint::at(45.0, -120.0);
+    let mut lists = lists();
+    lists.finished_at = now;
+    for person in lists.summaries["transporters"].as_array_mut().unwrap() {
+        person["lastLocation"] = json!({"latitude":45.0, "longitude":-120.0});
     }
-    drivers[1].shown.position_at = Some(now - LIFETIME_MS);
+    lists.summaries["transporters"][1]["lastLocation"]["epochTimestamp"] = json!(now - LIFETIME_MS);
+    let mut drivers = shape::drivers(&lists);
     let mut initial = Positions::initial(&mut drivers, now);
     assert_eq!(initial.samples.len(), 1);
     assert!(!initial.samples["itinerary-1"].reported);
@@ -68,6 +72,75 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
     gps.expire(now + LIFETIME_MS);
     assert!(gps.samples.is_empty());
     assert_eq!(gps.revision, 4);
+}
+
+#[test]
+fn both_lists_compete_on_freshness_before_using_an_untimed_fallback() {
+    let mut lists = lists();
+    let now = lists.finished_at;
+    let fix =
+        |lat, at: Option<i64>| json!({"latitude":lat, "longitude":-120.0, "epochTimestamp":at});
+    for first in [
+        fix(41.0, Some(now - LIFETIME_MS)),
+        fix(41.0, Some(now + SKEW_MS + 1)),
+        fix(41.0, Some(now - 10_000)),
+        fix(41.0, None),
+        json!({"latitude":0,"longitude":0,"epochTimestamp":now}),
+    ] {
+        lists.summaries["transporters"][0]["lastLocation"] = first;
+        lists.route_summaries["transporters"][0]["lastLocation"] = fix(42.0, Some(now - 1));
+        let gps = Positions::initial(&mut shape::drivers(&lists), now);
+        assert_eq!(gps.samples["itinerary-1"].point.latitude, 42.0);
+    }
+    lists.summaries["transporters"][0]["lastLocation"] = fix(43.0, Some(now));
+    let gps = Positions::initial(&mut shape::drivers(&lists), now);
+    assert_eq!(gps.samples["itinerary-1"].point.latitude, 43.0);
+}
+
+#[tokio::test]
+async fn a_poll_cannot_resurrect_an_unchanged_untimed_point_or_lose_a_reply() {
+    use super::super::{Day, Publication};
+    use dispatch_core::testing;
+    testing::install(
+        &[&cortex::COLLECTOR],
+        &[&dispatch_routes::FEATURE, &crate::FEATURE],
+    );
+    let (_root, store, dsp) = testing::bootstrapped();
+    let state = State::new(store.config.clone()).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let day = Arc::new(Day::default());
+    let publish = |lists: &source::Lists| {
+        Publication::prepare(&reading, &day, lists, 1, request(), None).publish(&dsp);
+        day.latest.lock().unwrap().clone().unwrap()
+    };
+    let mut lists = lists();
+    let now = db::now();
+    let point = json!({"latitude":42.0,"longitude":-120.0});
+    lists.summaries["transporters"][0]["lastLocation"] = point.clone();
+    lists.finished_at = now - LIFETIME_MS;
+    let first = publish(&lists);
+    assert!(first.gps.lock().unwrap().samples.is_empty());
+    lists.finished_at = now;
+    let sent = publish(&lists);
+    assert!(sent.gps.lock().unwrap().samples.is_empty());
+
+    // A poll lands after the reply's authority check, before it takes the GPS lock.
+    lists.summaries["transporters"][0]["lastLocation"]["latitude"] = json!(43.0);
+    lists.finished_at += 1;
+    let latest = publish(&lists);
+    assert_eq!(
+        latest.gps.lock().unwrap().samples["itinerary-1"]
+            .point
+            .latitude,
+        43.0
+    );
+    let body = json!({"transportersLocation":[
+        {"transporterId":"driver-1","epochTimestamp":now,"geocode":point}
+    ]});
+    assert!(sent.receive(&dsp, &body));
+    let gps = latest.gps.lock().unwrap();
+    assert!(gps.samples["itinerary-1"].reported);
+    assert_eq!(gps.samples["itinerary-1"].point.latitude, 42.0);
 }
 
 #[test]

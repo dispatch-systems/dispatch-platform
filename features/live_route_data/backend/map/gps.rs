@@ -16,6 +16,7 @@ use dispatch_cortex::{
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
     time::Duration,
 };
@@ -25,6 +26,10 @@ pub(crate) const FLEET: Topic = Topic("live_route_data");
 const INTERVAL: Duration = Duration::from_secs(30);
 const LIFETIME_MS: i64 = 300_000;
 const SKEW_MS: i64 = 10_000;
+
+pub(super) fn recent(at: i64, now: i64) -> bool {
+    at <= now + SKEW_MS && at > now - LIFETIME_MS
+}
 
 #[derive(Clone)]
 struct Sample {
@@ -39,6 +44,9 @@ pub(super) struct Positions {
     revision: u64,
     // Itinerary IDs never leave the current assignment. No trail is retained.
     samples: HashMap<String, Sample>,
+    // Keep just a fingerprint and first receipt time across polls, even when
+    // the untimed fallback has expired or a real fix has displaced it.
+    untimed: HashMap<String, (u64, i64)>,
 }
 
 impl Positions {
@@ -49,23 +57,50 @@ impl Positions {
         for d in drivers {
             if let Some(point) = d.shown.position.take() {
                 let reported = d.shown.position_at.take();
-                let at = reported.unwrap_or(received);
-                if (point.latitude != 0.0 || point.longitude != 0.0)
-                    && at <= received + SKEW_MS
-                    && at > received - LIFETIME_MS
-                {
-                    positions.samples.insert(
-                        d.id().to_owned(),
-                        Sample {
-                            point,
-                            at,
-                            reported: reported.is_some(),
-                        },
-                    );
+                if reported.is_none() {
+                    let mut key = DefaultHasher::new();
+                    (point.latitude.to_bits(), point.longitude.to_bits()).hash(&mut key);
+                    positions
+                        .untimed
+                        .insert(d.id().to_owned(), (key.finish(), received));
                 }
+                positions.samples.insert(
+                    d.id().to_owned(),
+                    Sample {
+                        point,
+                        at: reported.unwrap_or(received),
+                        reported: reported.is_some(),
+                    },
+                );
             }
         }
         positions
+    }
+
+    fn inherit(&mut self, old: &Self, id: &str, now: i64) {
+        if let Some(&(key, first)) = old.untimed.get(id) {
+            match self.untimed.get_mut(id) {
+                Some((current, at)) if *current == key => {
+                    *at = first;
+                    if let Some(sample) = self.samples.get_mut(id) {
+                        sample.at = first;
+                    }
+                }
+                None => {
+                    self.untimed.insert(id.to_owned(), (key, first));
+                }
+                _ => (),
+            }
+        }
+        if let Some(sample) = old.samples.get(id)
+            && recent(sample.at, now)
+            && self
+                .samples
+                .get(id)
+                .is_none_or(|new| (sample.reported, sample.at) > (new.reported, new.at))
+        {
+            self.samples.insert(id.to_owned(), sample.clone());
+        }
     }
 
     fn expire(&mut self, now: i64) {
@@ -97,8 +132,7 @@ impl Positions {
                 continue;
             };
             if !shape::matches_scope(row, scope)
-                || at > now + SKEW_MS
-                || at <= now - LIFETIME_MS
+                || !recent(at, now)
                 || self
                     .samples
                     .get(driver.id())
@@ -192,14 +226,7 @@ impl Roster {
             {
                 driver.shown.assignment_at = before.shown.assignment_at;
                 driver.inherit_enrichment(before);
-                if let Some(sample) = old.samples.get(driver.id())
-                    && gps
-                        .samples
-                        .get(driver.id())
-                        .is_none_or(|new| (sample.reported, sample.at) > (new.reported, new.at))
-                {
-                    gps.samples.insert(driver.id().to_owned(), sample.clone());
-                }
+                gps.inherit(&old, driver.id(), self.updated);
             }
         }
     }
@@ -294,6 +321,27 @@ impl Roster {
         Ok(())
     }
 
+    fn receive(&self, dsp: &str, body: &Value) -> bool {
+        // A poll can publish after revalidation. Take the same locks in the same
+        // order as publish so the next roster either inherits or receives this reply.
+        let Some(day) = super::active_day(dsp) else {
+            return false;
+        };
+        let latest = day.latest.lock().expect("live roster");
+        let Some(active) = latest.as_ref() else {
+            return false;
+        };
+        if !Arc::ptr_eq(&active.shift, &self.shift) {
+            return false;
+        }
+        active.gps.lock().expect("live GPS").merge(
+            &active.scope,
+            continuous(&self.drivers, &active.drivers),
+            body,
+            db::now(),
+        )
+    }
+
     async fn refresh(self: Arc<Self>, access: Dsp, member: Context) {
         let Some(state) = self.server.upgrade() else {
             return;
@@ -337,13 +385,8 @@ impl Roster {
                 let server = state.clone();
                 let changed = state
                     .read(move |db| {
-                        let active = self.authorized(db, &server, access, &member)?;
-                        Ok(active.gps.lock().expect("live GPS").merge(
-                            &active.scope,
-                            continuous(&self.drivers, &active.drivers),
-                            &body,
-                            db::now(),
-                        ))
+                        self.authorized(db, &server, access, &member)?;
+                        Ok(self.receive(&member.dsp.id, &body))
                     })
                     .await;
                 if matches!(changed, Ok(true)) {
