@@ -38,68 +38,74 @@ struct Sample {
     reported: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Observation {
+    key: u64,
+    first: i64,
+}
+
 #[derive(Default)]
 pub(super) struct Positions {
     last: Option<Instant>,
     revision: u64,
     // Itinerary IDs never leave the current assignment. No trail is retained.
     samples: HashMap<String, Sample>,
-    // Keep just a fingerprint and first receipt time across polls, even when
-    // the untimed fallback has expired or a real fix has displaced it.
-    untimed: HashMap<String, (u64, i64)>,
+    // At most one fingerprint per list, even after a fallback expires.
+    untimed: HashMap<String, [Option<Observation>; 2]>,
 }
 
 impl Positions {
-    // Bound summary fallbacks too. Receipt time limits an untimed point's
-    // lifetime, but must never be presented as a GPS fix time.
-    pub(super) fn initial(drivers: &mut [shape::Driver], received: i64) -> Self {
-        let mut positions = Self::default();
-        for d in drivers {
-            if let Some(point) = d.shown.position.take() {
-                let reported = d.shown.position_at.take();
-                if reported.is_none() {
-                    let mut key = DefaultHasher::new();
-                    (point.latitude.to_bits(), point.longitude.to_bits()).hash(&mut key);
-                    positions
-                        .untimed
-                        .insert(d.id().to_owned(), (key.finish(), received));
-                }
-                positions.samples.insert(
-                    d.id().to_owned(),
-                    Sample {
-                        point,
-                        at: reported.unwrap_or(received),
-                        reported: reported.is_some(),
-                    },
-                );
-            }
+    fn inherit(&mut self, old: &Self, id: &str) {
+        if let Some(seen) = old.untimed.get(id) {
+            self.untimed.insert(id.to_owned(), *seen);
         }
-        positions
+        if let Some(sample) = old.samples.get(id) {
+            self.samples.insert(id.to_owned(), sample.clone());
+        }
     }
 
-    fn inherit(&mut self, old: &Self, id: &str, now: i64) {
-        if let Some(&(key, first)) = old.untimed.get(id) {
-            match self.untimed.get_mut(id) {
-                Some((current, at)) if *current == key => {
-                    *at = first;
-                    if let Some(sample) = self.samples.get_mut(id) {
-                        sample.at = first;
-                    }
+    fn apply_lists(&mut self, fixes: Vec<shape::ListFixes>, received: i64, now: i64) {
+        // GPS fixes were already checked for clock skew at receipt. Their timestamps
+        // can be newer than these lists if committing the poll took time.
+        self.expire(now);
+        for shape::ListFixes { id, candidates } in fixes {
+            let previous = self.untimed.get(&id).copied().unwrap_or_default();
+            for (index, candidate) in candidates.into_iter().enumerate() {
+                let Some((point, reported)) = candidate else {
+                    continue;
+                };
+                // Age both candidates from first sight, including one hidden by a
+                // better fix. Receipt time is never presented as GPS time.
+                let at = reported.unwrap_or_else(|| {
+                    let mut hasher = DefaultHasher::new();
+                    (point.latitude.to_bits(), point.longitude.to_bits()).hash(&mut hasher);
+                    let key = hasher.finish();
+                    let first = previous
+                        .iter()
+                        .flatten()
+                        .find(|seen| seen.key == key)
+                        .map_or(received, |seen| seen.first);
+                    self.untimed.entry(id.clone()).or_default()[index] =
+                        Some(Observation { key, first });
+                    first
+                });
+                let reported = reported.is_some();
+                if now.saturating_sub(at) < LIFETIME_MS
+                    && self
+                        .samples
+                        .get(&id)
+                        .is_none_or(|old| (reported, at) > (old.reported, old.at))
+                {
+                    self.samples.insert(
+                        id.clone(),
+                        Sample {
+                            point,
+                            at,
+                            reported,
+                        },
+                    );
                 }
-                None => {
-                    self.untimed.insert(id.to_owned(), (key, first));
-                }
-                _ => (),
             }
-        }
-        if let Some(sample) = old.samples.get(id)
-            && recent(sample.at, now)
-            && self
-                .samples
-                .get(id)
-                .is_none_or(|new| (sample.reported, sample.at) > (new.reported, new.at))
-        {
-            self.samples.insert(id.to_owned(), sample.clone());
         }
     }
 
@@ -181,10 +187,13 @@ fn continuous<'a>(
 impl Roster {
     // At publication the roster is still private. These are distinct from request
     // counts: a successful HTTP reply need not contain a usable position.
-    pub(super) fn health(&mut self) -> dispatch_core::manifest::Counts {
+    pub(super) fn publish_positions(
+        &mut self,
+        fixes: Vec<shape::ListFixes>,
+    ) -> dispatch_core::manifest::Counts {
         let now = db::now();
         let gps = self.gps.get_mut().expect("live GPS");
-        gps.expire(now);
+        gps.apply_lists(fixes, self.updated, now);
         let mut counts = self.shift.health();
         let mut fixes = 0;
         let mut oldest = 0;
@@ -226,7 +235,7 @@ impl Roster {
             {
                 driver.shown.assignment_at = before.shown.assignment_at;
                 driver.inherit_enrichment(before);
-                gps.inherit(&old, driver.id(), self.updated);
+                gps.inherit(&old, driver.id());
             }
         }
     }

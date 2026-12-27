@@ -28,8 +28,9 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
         person["lastLocation"] = json!({"latitude":45.0, "longitude":-120.0});
     }
     lists.summaries["transporters"][1]["lastLocation"]["epochTimestamp"] = json!(now - LIFETIME_MS);
-    let mut drivers = shape::drivers(&lists);
-    let mut initial = Positions::initial(&mut drivers, now);
+    let (drivers, fixes) = shape::drivers(&lists);
+    let mut initial = Positions::default();
+    initial.apply_lists(fixes, now, now);
     assert_eq!(initial.samples.len(), 1);
     assert!(!initial.samples["itinerary-1"].reported);
     initial.expire(now + LIFETIME_MS);
@@ -89,12 +90,40 @@ fn both_lists_compete_on_freshness_before_using_an_untimed_fallback() {
     ] {
         lists.summaries["transporters"][0]["lastLocation"] = first;
         lists.route_summaries["transporters"][0]["lastLocation"] = fix(42.0, Some(now - 1));
-        let gps = Positions::initial(&mut shape::drivers(&lists), now);
+        let mut gps = Positions::default();
+        gps.apply_lists(shape::drivers(&lists).1, now, now);
         assert_eq!(gps.samples["itinerary-1"].point.latitude, 42.0);
     }
     lists.summaries["transporters"][0]["lastLocation"] = fix(43.0, Some(now));
-    let gps = Positions::initial(&mut shape::drivers(&lists), now);
+    let mut gps = Positions::default();
+    gps.apply_lists(shape::drivers(&lists).1, now, now);
     assert_eq!(gps.samples["itinerary-1"].point.latitude, 43.0);
+}
+
+#[test]
+fn an_untimed_point_ages_even_while_another_list_has_a_timed_fix() {
+    let mut lists = lists();
+    let now = lists.finished_at;
+    lists.summaries["transporters"][0]["lastLocation"] =
+        json!({"latitude":41.0,"longitude":-120.0});
+    lists.route_summaries["transporters"][0]["lastLocation"] = json!({
+        "latitude":42.0,"longitude":-120.0,"epochTimestamp":now
+    });
+    let mut previous = Positions::default();
+    previous.apply_lists(shape::drivers(&lists).1, now, now);
+    assert_eq!(previous.samples["itinerary-1"].point.latitude, 42.0);
+    for minute in 1..=5 {
+        lists.finished_at = now + minute * 60_000;
+        let mut gps = Positions::default();
+        gps.inherit(&previous, "itinerary-1");
+        gps.apply_lists(
+            shape::drivers(&lists).1,
+            lists.finished_at,
+            lists.finished_at,
+        );
+        previous = gps;
+    }
+    assert!(previous.samples.is_empty());
 }
 
 #[tokio::test]
@@ -120,9 +149,18 @@ async fn a_poll_cannot_resurrect_an_unchanged_untimed_point_or_lose_a_reply() {
     lists.finished_at = now - LIFETIME_MS;
     let first = publish(&lists);
     assert!(first.gps.lock().unwrap().samples.is_empty());
-    lists.finished_at = now;
+    lists.finished_at = now - 20_000;
     let sent = publish(&lists);
     assert!(sent.gps.lock().unwrap().samples.is_empty());
+
+    // A delayed list publication cannot discard a fix accepted after the lists finished.
+    lists.finished_at = now - 15_000;
+    let newer = json!({"transportersLocation":[
+        {"transporterId":"driver-2","epochTimestamp":now,"geocode":point}
+    ]});
+    assert!(sent.receive(&dsp, &newer));
+    let delayed = publish(&lists);
+    assert_eq!(delayed.gps.lock().unwrap().samples["itinerary-2"].at, now);
 
     // A poll lands after the reply's authority check, before it takes the GPS lock.
     lists.summaries["transporters"][0]["lastLocation"]["latitude"] = json!(43.0);
@@ -156,8 +194,8 @@ fn rescue_during_a_batch_only_discards_discontinuous_assignments() {
         })
         .collect();
     lists.summaries["itinerarySummaries"] = json!(rows);
-    let sent = shape::drivers(&lists);
-    let mut active = shape::drivers(&lists);
+    let (sent, _) = shape::drivers(&lists);
+    let (mut active, _) = shape::drivers(&lists);
     active[1].transporter = "replacement".into();
     let points: Vec<_> = sent
         .iter()
@@ -181,9 +219,9 @@ fn rescue_during_a_batch_only_discards_discontinuous_assignments() {
 #[test]
 fn package_changes_reopen_enrichment_but_delivery_progress_and_stop_regrouping_do_not() {
     let mut lists = lists();
-    let original = shape::drivers(&lists);
+    let (original, _) = shape::drivers(&lists);
     let next = |lists: &source::Lists| {
-        let mut drivers = shape::drivers(lists);
+        let (mut drivers, _) = shape::drivers(lists);
         let mut driver = drivers.remove(0);
         driver.inherit_enrichment(&original[0]);
         driver

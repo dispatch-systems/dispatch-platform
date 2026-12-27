@@ -128,12 +128,19 @@ pub(super) struct Driver {
     pub shown: LiveDriver,
 }
 
-pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
+/// Only held until publication, when the previous assignment's observations are known.
+pub(super) struct ListFixes {
+    pub id: String,
+    pub candidates: [Option<(LivePoint, Option<i64>)>; 2],
+}
+
+pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
     let (scope, list) = (&lists.scope, &lists.summaries);
     let summaries = unique(&list["itinerarySummaries"], "itineraryId");
     let people = unique(&list["transporters"], "transporterId");
     let assigned = unique(&lists.route_summaries["transporters"], "transporterId");
-    listed(list, scope)
+    let mut fixes = Vec::new();
+    let drivers = listed(list, scope)
         .into_iter()
         .filter_map(|(id, transporter)| {
             let row = summaries.get(id.as_str()).copied().flatten()?;
@@ -144,12 +151,17 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                 return None;
             }
             let driver = person(&people, &transporter, scope).unwrap_or(&Value::Null);
-            let (position, reported) = [person(&assigned, &transporter, scope), Some(driver)]
-                .into_iter()
-                .flatten()
-                .filter_map(|row| LivePoint::last(row, lists.finished_at))
-                .max_by_key(|(_, at)| *at)
-                .unzip();
+            let candidates = [
+                LivePoint::last(driver, lists.finished_at),
+                person(&assigned, &transporter, scope)
+                    .and_then(|row| LivePoint::last(row, lists.finished_at)),
+            ];
+            if candidates.iter().any(Option::is_some) {
+                fixes.push(ListFixes {
+                    id: id.clone(),
+                    candidates,
+                });
+            }
             let name = [text(&driver["firstName"]), text(&driver["lastName"])]
                 .into_iter()
                 .flatten()
@@ -198,7 +210,7 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     phone: driver["workPhoneNumber"]
                         .as_str()
                         .and_then(work_phone_digits),
-                    position,
+                    position: None,
                     pace: if row["executionStatus"] == "COMPLETE" {
                         Some("COMPLETE".into())
                     } else {
@@ -211,12 +223,13 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     delivered,
                     remaining,
                     issues,
-                    position_at: reported.flatten(),
+                    position_at: None,
                     finish_at: stamp(&row["projectedCompletionTime"]),
                 },
             })
         })
-        .collect()
+        .collect();
+    (drivers, fixes)
 }
 
 impl Driver {

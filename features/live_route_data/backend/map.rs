@@ -105,6 +105,7 @@ impl Drop for InteractiveGuard {
 
 pub(super) struct Publication {
     day: Arc<Day>,
+    fixes: Vec<shape::ListFixes>,
     roster: Roster,
 }
 
@@ -117,10 +118,10 @@ impl Publication {
         request: Request,
         native: Option<&Native>,
     ) -> Self {
-        let mut drivers = shape::drivers(lists);
-        let gps = gps::Positions::initial(&mut drivers, lists.finished_at);
+        let (drivers, fixes) = shape::drivers(lists);
         Self {
             day: day.clone(),
+            fixes,
             roster: Roster {
                 server: Arc::downgrade(&reading.state),
                 request,
@@ -129,7 +130,7 @@ impl Publication {
                 started: lists.started_at,
                 updated: lists.finished_at,
                 drivers,
-                gps: Mutex::new(gps),
+                gps: Mutex::default(),
                 locations: AsyncMutex::new(native.map(Native::following)),
                 shown_with_vans: Mutex::new(None),
                 cached: Mutex::new(VecDeque::new()),
@@ -158,7 +159,7 @@ impl Publication {
             if let Some(previous) = latest.as_ref() {
                 self.roster.carry_shift(previous);
             }
-            counts.extend(self.roster.health());
+            counts.extend(self.roster.publish_positions(self.fixes));
             *latest = Some(Arc::new(self.roster));
             days.insert(dsp.to_owned(), Arc::downgrade(&self.day));
         }
