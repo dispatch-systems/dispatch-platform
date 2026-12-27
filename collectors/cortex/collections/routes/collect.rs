@@ -46,6 +46,9 @@ pub(super) struct ReadContext<'a> {
 /// A collection page can run its own map timers, even during a historical read.
 /// The native live reader is the only source of driver locations.
 pub(crate) async fn block_map(page: &Page) -> Result<()> {
+    // Chromium accepts the block list on a new tab but only enforces it
+    // after the Network domain has been enabled on that same tab.
+    page.monitor_loading().await?;
     let path = format!("*{}*", super::protocol::LOCATIONS);
     page.command("Network.setBlockedURLs", serde_json::json!({"urls":[path]}))
         .await?;
