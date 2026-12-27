@@ -214,6 +214,11 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
     })
     .await;
     drop(pending);
+    let counts: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
+    // A wait cancelled before admission is not an HTTP request.
+    assert_eq!(counts["native_requests"], 4);
+    assert_eq!(counts["native_failures"], 4);
+    assert_eq!(counts["native_throttled"], 4);
     assert!(held.native.is_some());
     assert!(
         held.read_native(&request, 8, &authorized)
@@ -222,6 +227,43 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
             .is_err()
     );
     assert!(held.native.is_none());
+}
+
+#[tokio::test]
+async fn a_gps_failure_and_recovery_are_counted_once_across_intervals() {
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let valid = r#"{"transportersLocation":[]}"#;
+    let (mut reader, server) = native(vec![
+        response(200, None, key),
+        response(503, None, ""),
+        response(200, None, valid).replace("text/html", "application/json"),
+    ])
+    .await;
+    let traffic = routes::Traffic::default();
+    reader.measure_into(&traffic);
+    let scope = routes::fixture(&request()).unwrap().lists.scope;
+    let ids = ["driver-1".to_owned(), "driver-2".to_owned()];
+    assert!(
+        reader
+            .read_locations(&scope, &authorized, &ids)
+            .await
+            .is_err()
+    );
+    let first: std::collections::HashMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(first["native_failures"], 1);
+    assert_eq!(first["native_recoveries"], 0);
+    assert_eq!(first["gps_requests"], 1);
+    reader
+        .following()
+        .read_locations(&scope, &authorized, &ids)
+        .await
+        .unwrap();
+    let next: std::collections::HashMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(next["native_recoveries"], 1);
+    assert_eq!(next["native_requests"], 1);
+    assert_eq!(next["native_received_bytes"], valid.len() as u64);
+    assert_eq!(next["native_failures"], 0);
+    server.await.unwrap();
 }
 
 #[tokio::test]

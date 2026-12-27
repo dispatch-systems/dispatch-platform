@@ -87,6 +87,19 @@ start a collection. The live reader runs through core's live readers
   or `_invalid`), each as 1; and what throttling did to a native read, only when it did: the
   requests Cortex throttled (`throttled`) and how many are asked for at once since (`downloads`). A
   failed read keeps its error's code. The days started and stopped are in `live_days`.
+- **Health** is recorded per DSP in the kept read's existing counts. Native requests
+  include list, session-key, itinerary, task and GPS attempts after admission. The
+  `native_*` counts cover requests, total and maximum elapsed milliseconds, failures,
+  throttles, interruptions and the first success for a failing endpoint. Byte counts
+  measure POST body bytes submitted and successful response bodies before decompression.
+  They exclude headers, error bodies and browser traffic. Counts accumulate until the next
+  successful list read while the reader is held. No new requests are made to collect them.
+  The latest roster's `gps_*` counts show timestamped coverage, missing fixes and the mean
+  and oldest usable age in milliseconds. A map with no viewers can have no GPS requests.
+  The `tasks_*` counts show missing IDs and tracking on inspected itineraries, plus task
+  details requested in answered batches, omitted or ambiguous answers, recoveries and
+  confirmed details without a known tote. A missing label alone does not imply an error.
+  These counts contain no coordinates, package numbers, contact details or task text.
 - **Data:** none of its own: live route data and historical route data are Routes'.
 - No extra upkeep or environment settings.
 
@@ -106,6 +119,8 @@ the dashboard read cache or browser.
   While viewed, an eligible fleet shares one native locationUpdate POST every 30 seconds
   or slower under account throttling. The current driver's last valid reading survives
   partial failures for up to five minutes. Assignment changes discard that position.
+  When the roster changes in flight, a reply still serves continuous assignments.
+  An assignment that changed away and back cannot inherit the old driver's point.
   A matching list location can supply an initial point. A stop or scan never moves a driver.
   The pace difference is stops completed minus planned when both counts are available.
   Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
@@ -128,6 +143,10 @@ the dashboard read cache or browser.
   the shift even after Cortex clears `bagName` upon delivery, and resets on a new day or
   connection change. While the map switch is on and the account gate is unthrottled, active routes
   are captured early in the background so delivered stops retain their tote labels.
+  Changes in driver, package or location totals, route membership or rescue actions
+  reopen just that route. Stop totals are a fallback when package totals are absent.
+  An equal-count swap invisible to both lists can be detected on the next fresh
+  itinerary open. Only missing task and type pairs are requested again.
   Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
   foreground retry, with another background attempt on a later poll after five minutes.
   Task notes and access codes stay specific to the pickup or delivery.
