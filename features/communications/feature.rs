@@ -322,6 +322,12 @@ pub const FEATURE: Feature = Feature {
                     name: "phones_sms_pauses",
                     apply: Sql(include_str!("migrations/dsp/0032_phones_sms_pauses.sql")),
                 },
+                // A new live day can begin during the previous day's two hours of replies.
+                Migration {
+                    id: 33,
+                    name: "communications_live_start",
+                    apply: Code(backend::texts::storage::add_live_start),
+                },
             ],
         },
     ],

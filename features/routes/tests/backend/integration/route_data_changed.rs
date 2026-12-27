@@ -136,15 +136,6 @@ async fn collect(state: &Arc<State>, db: &Store, dsp: &str, key: &str, capture: 
     let data = serde_json::to_value(capture).unwrap();
     common::run_job(state, dsp, data).await.unwrap();
 }
-/// Collects `capture`, today's read, as a live day's stop has it collected.
-async fn stop(state: &Arc<State>, dsp: &str, capture: Capture) {
-    let day = dispatch_core::foundation::clock::date(&capture.lists.scope.date).unwrap();
-    dispatch_routes::collect_live_day(state, dsp, day)
-        .await
-        .unwrap();
-    let data = serde_json::to_value(capture).unwrap();
-    common::run_job(state, dsp, data).await.unwrap();
-}
 /// The day's work phones, as other features read them.
 fn day_phones(db: &Store, dsp: &str, day: &str) -> DayPhones {
     let routes = dispatch_routes_contract::for_dsp(db, dsp).unwrap();
@@ -156,7 +147,9 @@ fn day_phones(db: &Store, dsp: &str, day: &str) -> DayPhones {
 /// Today's work phones as live route data holds them, as other features read them.
 fn live_phones(db: &Store, dsp: &str) -> DayPhones {
     let live = dispatch_routes_contract::live_for_dsp(db, dsp).unwrap();
-    live.expect("Routes is on").day_phones(db, dsp).unwrap()
+    live.expect("Routes is on")
+        .day_phones(db, dsp, &day(0))
+        .unwrap()
 }
 /// `driver`'s latest work phone of a day, `shared` when it's another driver's latest too.
 fn latest(driver: &str, phone: &str, shared: bool) -> DriverPhone {
@@ -193,8 +186,7 @@ async fn a_live_day_is_heard_of_once_a_read_changed_it_and_as_its_emptied() {
     keep_live(&state, &dsp, &moved).await;
     assert_eq!(heard(&dsp), [today.as_str()], "a read moving a phone");
 
-    // Emptied; then read, collected as it stops, which empties it too, though the day has a read
-    // collected later; then emptied holding none.
+    // A live stop is heard independently of a historical read of the same day.
     dispatch_routes::clear_live(&state, &dsp).await.unwrap();
     let mut later = first.clone();
     later.lists.finished_at += 1;
@@ -202,11 +194,12 @@ async fn a_live_day_is_heard_of_once_a_read_changed_it_and_as_its_emptied() {
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "emptied, collected");
     keep_live(&state, &dsp, &first).await;
-    stop(&state, &dsp, first).await;
+    dispatch_routes::stop_live(&state, &dsp, today.parse().unwrap()).await;
+    assert!(db.active_job_ids(&dsp, JOB_KIND).unwrap().is_empty());
     upkeep(&state).await;
     assert_eq!(heard(&dsp), vec![today.clone(); 2], "read, stopped");
     dispatch_routes::clear_live(&state, &dsp).await.unwrap();
-    assert_eq!(heard(&dsp), [today.as_str()], "none held");
+    assert_eq!(heard(&dsp), [today.as_str()], "emptied after stop");
 
     // Kept as a release before kept itineraries' phones left it, its drivers showing none: the next
     // read writes no row, yet its readers read its phones, none, from then on.
@@ -400,7 +393,7 @@ async fn a_live_itinerary_showing_no_phone_keeps_the_one_stored_until_another_dr
 }
 
 #[tokio::test]
-async fn a_stopped_day_gives_no_phone_back_to_the_driver_live_route_data_took_it_from() {
+async fn a_collection_gives_no_phone_back_to_the_driver_live_route_data_took_it_from() {
     let (_root, db, dsp, state) = ready();
     let today = day(0);
     let (first, third) = ("2065550190", "2065550192");
@@ -415,9 +408,8 @@ async fn a_stopped_day_gives_no_phone_back_to_the_driver_live_route_data_took_it
     }
     let moved_on = vec![latest("driver-2", third, false)];
     assert_eq!(live_phones(&db, &dsp), DayPhones::Read(moved_on.clone()));
-    // Collected over that read as the day stops: the first has no phone there either, as live
-    // route data had it.
-    stop(&state, &dsp, blank).await;
+    // Collected independently, the first has no phone there either.
+    collect(&state, &db, &dsp, "later", blank).await;
     assert_eq!(day_phones(&db, &dsp, &today), DayPhones::Read(moved_on));
 }
 

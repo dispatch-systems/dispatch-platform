@@ -200,11 +200,9 @@ and every other number's in Recents.
 
 ## Today's Routes
 
-The drivers on a route today, while live route data holds today, and the work phones they text
-from. At the stop, as live route data empties once the day is collected, it lists nobody (No
-routes), and the conversations stay, the work ones waiting two hours more ([Waiting](#texts)), each
-driver's answered at the work phone they had at the stop, which their conversation shows, with the
-day's route, until then; the next day's drivers fill it as its live reads start.
+Today's Routes lists drivers and their work phones while live reading is underway. At the stop
+the list empties. Conversations stay, and for two hours a driver's conversation shows the last
+live route and answers the phone they had then. The next live day starts a fresh list.
 
 - **Who:** each driver its routes name today, with their route as last read live (of several
   itineraries, the one with the most stops), and their work conversation once they have one;
@@ -503,8 +501,8 @@ queues a text for a phone.
   belongs once Routes can say. Where it's placed:
   - **A work phone's**, a driver's: a number `+1` and ten digits, as Routes' work phones are, is
     filed by the day it was written, where the DSP is, or, in the two hours after a stop that run
-    past midnight, by the day stopped, as its drivers are answered then; under the driver whose
-    latest work phone it is that day, by their ID of the source naming the drivers, as Routes reads
+    past midnight, by the day stopped until the next shift's first live read. It goes under the
+    driver whose latest work phone it is that day, by their ID of the source naming the drivers, as Routes reads
     the day (`day_phones`): live route data's while it holds that day (`live_route_data`), else
     historical route data's (`driver_routes`). The whole day's texts with a number are that
     driver's, both ways, so a phone handed to another driver takes the day's conversation with it;
@@ -545,10 +543,10 @@ queues a text for a phone.
   today, and for two hours after it ends, at the stop: from the first text in on it after its
   latest answer or Done, though it came before the day's first live read. A text in during those
   two hours waits, and counts, as on the live day, until answered, Done, or the two hours pass;
-  then none waits or counts, and the next day starts afresh. When the live day ended is kept as
-  Dispatch Phone first saw it (`communications_live_days`), as it hears today's route data change
-  or by the next minute's upkeep, never after the day itself ended, as for a day never collected
-  at its stop. Each time today's route data changes, the work conversations waiting by their texts are
+  then none waits or counts, and the next day starts afresh. Dispatch Phone uses the recorded
+  stop time even if it hears about it late, and keeps that time in `communications_live_days`.
+  For an older day already cleared it uses the first time it saw that day end. Neither window
+  starts later than local midnight. Each time today's route data changes, work conversations are
   noted changed as the live day began or ended, so the pages waiting on changes hear it, and each
   driver's whose work phone changed since the server last heard (`LiveDay::phones`), so one open
   hears it, or none shown any more: kept in its memory, so every driver's on the first change
@@ -562,8 +560,10 @@ queues a text for a phone.
   one kept should the adder's access end while its bytes come. A number's conversation, and a work
   phone's nobody had, answer their number; a driver's, the work phone they have now: their latest of today, as live route data reads it, but one that's another driver's latest
   too, which is no one driver's; for the two hours after the stop, the work phone they had then,
-  as the day collected reads it, alike; refused while they have none, as once those two hours pass
-  (`communications_no_work_phone`). Today's Routes and their Work chip show the same phone, and
+  from the final live read, even if a collection has a different phone. Only a day already
+  cleared by an older release needs the saved read. Replies are refused without a phone or
+  after those two hours (`communications_no_work_phone`). Today's Routes and their Work chip
+  show the same phone, and
   their conversation, for those two hours, the one they had at the stop. Filed
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,
   however it was sent, keeping the conversation it was written in as it was queued (`queued_in`),
@@ -949,7 +949,8 @@ expose, each only while the feature offering it is on for the DSP, for anyone wi
   first email address (Driver Profiles' roster, Slack's profile); and who texts from a number,
   by any of their phone numbers.
 - **`live_route_data`** (Routes): the live day, its routes (`day`, and a driver's, `routes`) and
-  each driver's latest work phone today (`day_phones`); and from `driver_routes`, a saved day's
+  the final assignments and stop time (`day_phones`, `last_read`) until the next live day.
+  From `driver_routes` it reads a saved day's
   work phones, whether a number was ever a work phone, and each earlier workday's route of a
   driver's conversation. It hears `routes.data_changed`, and takes the longest driver ID it
   accepts from Routes' contract (`MOST_ID_LENGTH`).
@@ -1126,8 +1127,9 @@ server, at a DSP's own address, by a phone's key, the phones' own:
   (the driver picked for a work phone on a day, by whom and when, dropped by migration 25 with
   Pick driver); and, from migration 17,
   `communications_refiling` (each day still to be filed again, and since when),
-  `communications_live_days` (each day live route data was seen holding, when it was first seen
-  not to, and whether the pages heard the two hours after end) and, on each text waiting to be
+  `communications_live_days` (each live day, its stop time, whether the pages heard the
+  reply window end, and since migration 33 the first live read's time so refiling respects
+  a shift that started during the previous day's window) and, on each text waiting to be
   filed, since when it couldn't be placed (`phones_texts.unfiled_since`), and on each Dispatch
   sent, the conversation it was written in (`phones_texts.queued_in`); and, from migration 19,
   the GIF of KLIPY's a message carries, by its addresses (`gif`, on `communications_messages`,

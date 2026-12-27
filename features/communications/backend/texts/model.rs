@@ -144,12 +144,12 @@ impl FromRow for Unfiled {
     }
 }
 
-/// The latest day live route data was seen holding: when it was first seen not to, at the stop,
-/// none while it holds it; and whether the pages heard the work conversations stop waiting after.
+/// A live day's bounds and whether the pages heard the work conversations stop waiting.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LiveKept {
     /// YYYY-MM-DD in the DSP's own time.
     pub day: String,
+    pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
     pub over: bool,
 }
@@ -157,6 +157,7 @@ impl FromRow for LiveKept {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self {
             day: row.get("day")?,
+            started_at: row.get("started_at")?,
             ended_at: row.get("ended_at")?,
             over: row.get("over")?,
         })

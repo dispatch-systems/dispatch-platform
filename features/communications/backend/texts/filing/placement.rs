@@ -23,7 +23,7 @@ use dispatch_core::{
     manifest::people::{self, Everyone},
 };
 use dispatch_routes_contract::{
-    self as routes, DayPhones, DriverPhone, DriverRoutes, LiveRouteData,
+    self as routes, DayPhones, DriverPhone, DriverRoutes, LastRead, LiveRouteData,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -130,8 +130,7 @@ pub(super) struct Filer<'a> {
     state: &'a State,
     dsp: &'a str,
     pub(super) zone: TimeZone,
-    live: Option<&'static dyn LiveRouteData>,
-    live_day: Option<String>,
+    live: Option<(&'static dyn LiveRouteData, LastRead)>,
     routes: Option<&'static dyn DriverRoutes>,
     /// Each day's work phones, or none for a day Routes can't read.
     days: HashMap<String, Option<Phones>>,
@@ -163,18 +162,12 @@ impl Phones {
 impl<'a> Filer<'a> {
     pub(super) fn new(db: &'a Store, state: &'a State, dsp: &'a str) -> Result<Self> {
         let zone = zone(db, dsp)?;
-        let live = routes::live_for_dsp(db, dsp)?;
-        let live_day = match live {
-            Some(live) => live.live_day(db, dsp)?,
-            None => None,
-        };
         Ok(Self {
             db,
             state,
             dsp,
             zone,
-            live,
-            live_day,
+            live: live_day::last_read(db, dsp)?,
             routes: routes::for_dsp(db, dsp)?,
             days: HashMap::new(),
             work_phones: HashMap::new(),
@@ -252,7 +245,8 @@ impl<'a> Filer<'a> {
     fn day_of(&mut self, at: i64) -> Result<Date> {
         let day = clock::day(&self.zone, at);
         if !self.after_stop.contains_key(&day) {
-            let until = live_day::after_stop_into(self.db, self.dsp, &self.zone, day)?;
+            let last = self.live.as_ref().map(|(_, read)| read);
+            let until = live_day::after_stop_into(self.db, self.dsp, &self.zone, day, last)?;
             self.after_stop.insert(day, until);
         }
         Ok(match self.after_stop[&day] {
@@ -263,15 +257,15 @@ impl<'a> Filer<'a> {
     /// Whether Routes can say anything of `day`: live route data holds it, or historical route data
     /// is on for the DSP.
     pub(super) fn reads(&self, day: &str) -> bool {
-        self.routes.is_some() || (self.live.is_some() && self.live_day.as_deref() == Some(day))
+        self.routes.is_some() || self.live.as_ref().is_some_and(|(_, read)| read.day == day)
     }
     /// Each driver's latest work phone on `day`: live route data's while it holds that day, else
     /// historical route data's; none while neither is on for the DSP, or it can't read the day.
     fn phones(&mut self, day: &str) -> Result<Option<&Phones>> {
         if !self.days.contains_key(day) {
-            let read = match (self.live, self.routes) {
-                (Some(live), _) if self.live_day.as_deref() == Some(day) => {
-                    Some((live.source(), live.day_phones(self.db, self.dsp)?))
+            let read = match (&self.live, self.routes) {
+                (Some((live, held)), _) if held.day == day => {
+                    Some((live.source(), live.day_phones(self.db, self.dsp, day)?))
                 }
                 (_, Some(routes)) => {
                     Some((routes.source(), routes.day_phones(self.db, self.dsp, day)?))

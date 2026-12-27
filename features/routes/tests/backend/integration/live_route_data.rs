@@ -1,18 +1,17 @@
 //! Live route data: today's two lists kept in place, read by read, which hold what the last alone
-//! gives; what a read that isn't whole changes, which is nothing; the day collected as its reading
-//! stops, which empties live route data; and Driver Match told of the drivers it names. Made-up days
-//! only.
+//! gives, unchanged by historical collections or incomplete reads. Driver Match hears of the drivers
+//! a live read names. Made-up days only.
 use dispatch_core::{
     State,
-    db::{Db, Store, s},
+    db::{Db, Store},
     manifest::{Feature, Upkeep, events::PeopleChanged, feature, optional},
-    settings, testing as common,
+    testing as common,
 };
 use dispatch_cortex::{
     self as cortex,
     routes::{self, Capture, Collection, Compressed, ItineraryCapture, Lists, Mode, Request},
 };
-use dispatch_routes::{LiveKept, RoutesStore, clear_live, collect_live_day};
+use dispatch_routes::{LiveKept, RoutesStore, clear_live};
 use dispatch_routes_contract::{DayPhones, DriverPhone};
 use jiff::ToSpan;
 use serde_json::{Value, json};
@@ -196,7 +195,9 @@ fn live_day(db: &Store, dsp: &str) -> Option<String> {
 /// Each driver's latest work phone of the live day, as other features read them.
 fn live_phones(db: &Store, dsp: &str) -> DayPhones {
     let live = dispatch_routes_contract::live_for_dsp(db, dsp).unwrap();
-    live.expect("Routes is on").day_phones(db, dsp).unwrap()
+    live.expect("Routes is on")
+        .day_phones(db, dsp, &today(db, dsp).to_string())
+        .unwrap()
 }
 /// Each driver's latest work phone historical route data keeps of `day`, as other features read
 /// them.
@@ -515,140 +516,36 @@ async fn the_addresses_a_release_before_kept_of_the_live_day_are_emptied() {
     assert_eq!(live.count("SELECT count(*) FROM addresses", []).unwrap(), 0);
 }
 
-/// The collections of routes queued for the DSP, each by its key and how it reads its day.
-fn queued(db: &Store, dsp: &str) -> Vec<(String, String)> {
-    let jobs = db.active_job_ids(dsp, routes::JOB_KIND).unwrap();
-    let asked = jobs.iter().map(|job| {
-        let job = db.job_row(job, Some(dsp)).unwrap();
-        let request: Value = serde_json::from_str(&job.request).unwrap();
-        (job.idempotency_key, s(&request, "mode").to_owned())
-    });
-    asked.collect()
-}
-
 #[tokio::test]
-async fn a_stopped_day_is_collected_once_and_leaves_live_route_data_as_its_read_is_published() {
+async fn historical_jobs_including_a_legacy_stop_never_replace_or_empty_the_live_read() {
     let (_root, db, dsp, state) = ready();
-    let today = today(&db, &dsp);
-    let day = Day::new(&today.to_string());
-    let free = || {
-        let live = db.routes_live_db(&dsp).unwrap();
-        live.count("SELECT freelist_count FROM pragma_freelist_count()", [])
-            .unwrap()
-    };
-    let reads = || {
-        let routes = db.routes_db(&dsp).unwrap();
-        routes
-            .all("SELECT job_id FROM route_publications WHERE active=1", [])
-            .unwrap()
-    };
+    let today = today(&db, &dsp).to_string();
+    let mut day = Day::new(&today);
     keep_live(&state, &dsp, day.lists(1)).await.unwrap();
-    kept_before(&db.routes_live_db(&dsp).unwrap());
-    // The day's collection by its schedule leaves live route data as it is.
-    let scheduled = collect(&state, &db, &dsp, day.read(3)).await.unwrap();
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
+    let before = held(&db.routes_live_db(&dsp).unwrap());
 
-    // However often it's asked, one collection, and live route data keeps the day until then.
-    for _ in 0..2 {
-        collect_live_day(&state, &dsp, today).await.unwrap();
-    }
-    let asked = (format!("routes:live:{today}"), "snapshot".to_owned());
-    assert_eq!(queued(&db, &dsp), [asked]);
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
-
-    // One that can't empty it changes nothing in either, and can run again.
-    let live = db.routes_live_db(&dsp).unwrap();
-    let rename = |from: &str, to: &str| {
-        let rename = format!("ALTER TABLE {from} RENAME TO {to}");
-        live.0.execute_batch(&rename).unwrap();
-    };
-    rename("drivers", "away");
-    run(&state, &dsp, day.read(4)).await.unwrap_err();
-    rename("away", "drivers");
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
-    assert_eq!(reads(), [json!({"job_id": scheduled})]);
-    for job in db.active_job_ids(&dsp, routes::JOB_KIND).unwrap() {
-        common::set_job_status(&db, &job, "queued").unwrap();
-    }
-
-    // Published, it empties live route data, though the day has a read collected later. Its file
-    // gives the space back as the next day starts.
-    run(&state, &dsp, day.read(2)).await.unwrap();
-    assert_eq!(reads(), [json!({"job_id": scheduled})]);
-    assert_eq!(live_day(&db, &dsp), None);
-    assert!(held(&live).values().all(Vec::is_empty));
-    drop(live);
-    assert!(free() > 0);
-    collect_live_day(&state, &dsp, today).await.unwrap();
-    assert!(queued(&db, &dsp).is_empty());
-    clear_live(&state, &dsp).await.unwrap();
-    assert_eq!(free(), 0);
-}
-
-#[tokio::test]
-async fn a_stop_cut_off_once_its_read_was_the_days_empties_live_route_data_as_it_runs_again() {
-    let (_root, db, dsp, state) = ready();
-    let today = today(&db, &dsp);
-    let mut day = Day::new(&today.to_string());
-    keep_live(&state, &dsp, day.lists(0)).await.unwrap();
-    collect_live_day(&state, &dsp, today).await.unwrap();
-    // Live route data's own commit fails, once historical route data has the day.
-    let live = db.routes_live_db(&dsp).unwrap();
-    let pinned = "CREATE TABLE pinned(id TEXT REFERENCES route_publications(id) \
-                  DEFERRABLE INITIALLY DEFERRED); \
-                  INSERT INTO pinned SELECT id FROM route_publications";
-    live.0.execute_batch(pinned).unwrap();
-    run(&state, &dsp, day.read(1)).await.unwrap_err();
-    live.0.execute_batch("DROP TABLE pinned").unwrap();
-    let saved = || saved_phones(&db, &dsp, &today.to_string());
-    let driven = |phone| DayPhones::Read(vec![latest("driver-1", phone), latest("driver-2", P2)]);
-    assert_eq!(saved(), driven(P1));
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
-
-    common::set_every_status(&db, "queued").unwrap();
+    // An independent collection sees a different assignment.
     day.phone(0, P3);
-    run(&state, &dsp, day.read(2)).await.unwrap();
+    collect(&state, &db, &dsp, day.read(2)).await.unwrap();
+    assert_eq!(held(&db.routes_live_db(&dsp).unwrap()), before);
+    let saved = || saved_phones(&db, &dsp, &today);
+    let driven = |phone| DayPhones::Read(vec![latest("driver-1", phone), latest("driver-2", P2)]);
     assert_eq!(saved(), driven(P3));
-    assert_eq!(live_day(&db, &dsp), None);
-}
 
-#[tokio::test]
-async fn a_stopped_day_is_collected_as_it_would_be_then_and_only_while_the_dsp_keeps_it() {
-    let (_root, db, dsp, state) = ready();
-    let owner = common::a_user(&db);
-    let today = today(&db, &dsp);
-    let yesterday = today - 1.days();
-    keep_live(&state, &dsp, Day::new(&today.to_string()).lists(0))
-        .await
+    // A job already queued before upgrade can finish like any other historical read.
+    let key = format!("routes:live:{today}");
+    db.enqueue_routes(&dsp, None, &key, Some(&today), Mode::Snapshot, 1)
         .unwrap();
-
-    // Over, as when the server was down as it stopped, it's read as final. Asked again when it
-    // would be read otherwise, as at another station, that collection stands.
-    let stop = |day| collect_live_day(&state, &dsp, day);
-    stop(yesterday).await.unwrap();
-    let station = |code: &str| db.set_profile(&dsp, json!({"stationCode":code})).unwrap();
-    station("TST2");
-    stop(yesterday).await.unwrap();
-    station("TST1");
-    let asked = (format!("routes:live:{yesterday}"), "final".to_owned());
-    assert_eq!(queued(&db, &dsp), [asked]);
-    // Published, it leaves live route data the day it holds since.
-    let mut read = Day::new(&yesterday.to_string()).read(0);
-    read.mode = Mode::Final;
-    run(&state, &dsp, read).await.unwrap();
-    assert_eq!(live_day(&db, &dsp), Some(today.to_string()));
-
-    // A day its window has passed is left, and nothing is queued with Cortex disconnected or
-    // Routes off.
-    let mut sections = dispatch_routes::FEATURE.settings.iter();
-    let retention = sections.find(|s| s.id == "routes.retention").unwrap();
-    settings::save(&db, &dsp, &owner, retention, &json!({"days":30}), 0, true).unwrap();
-    stop(today - 31.days()).await.unwrap();
-    common::disable_connection(&db, &dsp, cortex::PROVIDER).unwrap();
-    assert_eq!(stop(today).await.unwrap_err().code, "connection_required");
-    db.set_feature(&dsp, "routes", false, &owner).unwrap();
-    assert_eq!(stop(today).await.unwrap_err().code, "routes_off");
-    assert!(queued(&db, &dsp).is_empty());
+    day.phone(0, P1);
+    run(&state, &dsp, day.read(3)).await.unwrap();
+    assert_eq!(saved(), driven(P1));
+    assert_eq!(held(&db.routes_live_db(&dsp).unwrap()), before);
+    assert_eq!(live_day(&db, &dsp), Some(today));
+    assert!(
+        db.active_job_ids(&dsp, routes::JOB_KIND)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -663,10 +560,9 @@ async fn a_read_naming_no_itinerary_is_refused_for_a_day_that_has_one() {
         read
     };
     let own = DayPhones::Read(vec![latest("driver-1", P1), latest("driver-2", P2)]);
-    // Live route data has some, which its stop's collection leaves there.
+    // Live route data alone already has some.
     keep_live(&state, &dsp, day.lists(0)).await.unwrap();
-    collect_live_day(&state, &dsp, today).await.unwrap();
-    let refused = run(&state, &dsp, lost(1)).await.unwrap_err();
+    let refused = collect(&state, &db, &dsp, lost(1)).await.unwrap_err();
     assert_eq!(refused.code, "routes_capture_invalid");
     let saved = || saved_phones(&db, &dsp, &today.to_string());
     assert_eq!(

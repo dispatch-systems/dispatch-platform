@@ -19,7 +19,7 @@ mod routes;
 pub mod windows;
 
 pub use budget::ReadBudget;
-pub use live::{read_live, routed};
+pub use live::{read_live, routed, start_live, stop_live};
 pub use phone::{pair_own, pair_to, paired_phone, reported, sent, texted, texted_on};
 pub use routes::failing;
 

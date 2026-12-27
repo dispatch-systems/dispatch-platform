@@ -1,14 +1,10 @@
-//! The live day: the day live route data holds, while it holds today (`live_route_data`), which
-//! Today's Routes lists and the DSP's work conversations wait on. A work conversation waits only on
-//! texts written on the live day, from the first after its latest answer or Done, and for two hours
-//! after it ends, as live route data empties once the day is collected at its stop
-//! (`AFTER_STOP_MS`): when it ended is kept as first seen (`watched`), never past the day's own end.
-//! Then none waits, and the next day starts afresh, with what drivers texted before its first live
-//! read. For those two hours a driver is answered at the work phone they had at the stop
-//! (`Stopped`). A Slack or number's conversation waits as its messages say, whichever day.
+//! Today's Routes and work conversations follow the live reader. A stop closes Today's Routes
+//! immediately. For two more hours work conversations can wait and drivers can be answered
+//! at their final live phones, even across midnight. The next live day starts afresh. An older
+//! release may have already emptied the live day, leaving its phones only in Routes.
 use super::{
     began, date,
-    model::{LiveKept, TextConversation},
+    model::TextConversation,
     storage::{DayStore, TextStore},
     zone,
 };
@@ -21,7 +17,7 @@ use dispatch_core::{
     db::{Store, now},
 };
 use dispatch_routes_contract::{
-    self as routes, DayPhones, DriverPhone, DriverRoutes, LiveRouteData, RouteDay,
+    self as routes, DayPhones, DriverPhone, DriverRoutes, LastRead, LiveRouteData, RouteDay,
 };
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
@@ -41,35 +37,23 @@ pub struct LiveDay {
     pub source: String,
     /// YYYY-MM-DD in the DSP's own time.
     pub day: String,
-    /// When it began where the DSP is (`began`), in milliseconds.
+    /// When its texts begin, past the previous day's reply window, in milliseconds.
     pub from: i64,
 }
 impl LiveDay {
     /// The DSP's live day, while live route data holds today.
     pub fn read(db: &Store, dsp: &str) -> Result<Option<Self>> {
-        Self::read_with_zone(db, dsp, None)
-    }
-    /// Use the DSP's zone if already read in this turn, otherwise read it only for a live day.
-    pub(super) fn read_with_zone(
-        db: &Store,
-        dsp: &str,
-        known: Option<TimeZone>,
-    ) -> Result<Option<Self>> {
-        let Some(reader) = routes::live_for_dsp(db, dsp)? else {
+        let Some((reader, read)) = last_read(db, dsp)? else {
             return Ok(None);
         };
-        let Some(day) = reader.live_day(db, dsp)? else {
+        if read.stopped_at.is_some() {
             return Ok(None);
-        };
-        let zone = match known {
-            Some(zone) => zone,
-            None => zone(db, dsp)?,
-        };
-        let from = began(&zone, date(&day)?)?;
+        }
+        let from = work_from(db, dsp, &zone(db, dsp)?, date(&read.day)?, Some(&read))?;
         Ok(Some(Self {
             reader,
             source: reader.source().as_str().to_owned(),
-            day,
+            day: read.day,
             from,
         }))
     }
@@ -77,7 +61,7 @@ impl LiveDay {
     /// as live route data reads it, but one that's another driver's latest too, which is no one
     /// driver's, so neither has it to be texted at.
     pub fn phones(&self, db: &Store, dsp: &str) -> Result<HashMap<String, String>> {
-        Ok(held(self.reader.day_phones(db, dsp)?))
+        Ok(held(self.reader.day_phones(db, dsp, &self.day)?))
     }
     /// The route today of each of `ids` with the most stops, by their ID (`today::busiest`), as live
     /// route data last read it: every one of them, as many at a time as one read of their routes
@@ -90,7 +74,7 @@ impl LiveDay {
     ) -> Result<BTreeMap<String, RouteDay>> {
         let mut driven = Vec::new();
         for some in ids.chunks(routes::MOST_IDS) {
-            driven.extend(self.reader.routes(db, dsp, some)?.routes);
+            driven.extend(self.reader.routes(db, dsp, some, &self.day)?.routes);
         }
         Ok(today::busiest(driven, today::driver))
     }
@@ -126,35 +110,66 @@ impl LiveDay {
     }
 }
 
-/// The DSP's day that stopped last, while the two hours after it last and live route data holds no
-/// day, as historical route data keeps it, collected at its stop.
+/// The final read stays authoritative even if a later collection names different phones.
+/// A day already emptied by an earlier release has only its saved read.
+enum Assignments {
+    Live(&'static dyn LiveRouteData),
+    Saved(&'static dyn DriverRoutes),
+}
+
+/// The last read, while Routes is on and still holds it at the DSP's station.
+pub(super) fn last_read(
+    db: &Store,
+    dsp: &str,
+) -> Result<Option<(&'static dyn LiveRouteData, LastRead)>> {
+    let Some(reader) = routes::live_for_dsp(db, dsp)? else {
+        return Ok(None);
+    };
+    let Some(read) = reader.last_read(db, dsp)? else {
+        return Ok(None);
+    };
+    date(&read.day)?;
+    Ok(Some((reader, read)))
+}
+
+/// The DSP's last stopped day, while replies are still open.
 pub struct Stopped {
-    pub reader: &'static dyn DriverRoutes,
-    /// The source naming its drivers, which their work conversations are kept by.
+    assignments: Assignments,
     pub source: String,
-    /// YYYY-MM-DD in the DSP's own time.
-    pub day: String,
+    day: String,
 }
 impl Stopped {
-    /// The DSP's day that stopped last, while at `at` the two hours after it last, and live route
-    /// data holds no day, while Routes is on for the DSP.
     pub fn read(db: &Store, dsp: &str, at: i64) -> Result<Option<Self>> {
-        if LiveDay::read(db, dsp)?.is_some() {
-            return Ok(None);
-        }
-        let Some((_, day)) = after_stop(db, dsp, at)? else {
+        let last = last_read(db, dsp)?;
+        let Some((_, day)) = after_stop(db, dsp, at, last.as_ref().map(|(_, read)| read))? else {
             return Ok(None);
         };
-        Ok(routes::for_dsp(db, dsp)?.map(|reader| Self {
-            reader,
-            source: reader.source().as_str().to_owned(),
+        let (assignments, source) = match last {
+            Some((live, _)) => (Assignments::Live(live), live.source()),
+            None => match routes::for_dsp(db, dsp)? {
+                Some(saved) => (Assignments::Saved(saved), saved.source()),
+                None => return Ok(None),
+            },
+        };
+        Ok(Some(Self {
+            assignments,
+            source: source.as_str().to_owned(),
             day: day.to_string(),
         }))
     }
-    /// The work phone each driver had at the stop, by their ID, as `LiveDay::phones` has them that
-    /// day: as historical route data reads it; none while it can't.
+    /// The work phone each driver had at the stop, excluding shared numbers.
     pub fn phones(&self, db: &Store, dsp: &str) -> Result<HashMap<String, String>> {
-        Ok(held(self.reader.day_phones(db, dsp, &self.day)?))
+        Ok(held(match self.assignments {
+            Assignments::Live(live) => live.day_phones(db, dsp, &self.day)?,
+            Assignments::Saved(saved) => saved.day_phones(db, dsp, &self.day)?,
+        }))
+    }
+    /// The same read as the phones, including when the stop was before midnight.
+    pub fn routes(&self, db: &Store, dsp: &str, ids: &[String]) -> Result<Vec<RouteDay>> {
+        match self.assignments {
+            Assignments::Live(live) => Ok(live.routes(db, dsp, ids, &self.day)?.routes),
+            Assignments::Saved(saved) => saved.itineraries(db, dsp, ids, &self.day, &self.day),
+        }
     }
 }
 
@@ -247,75 +262,134 @@ fn apply_waits<'a>(
 /// Since when the DSP's work conversations wait at `at`, as it began where the DSP is: the live
 /// day, while live route data holds today, and until `AFTER_STOP_MS` after it ended; none else.
 pub fn waits_from(db: &Store, dsp: &str, at: i64) -> Result<Option<i64>> {
-    if let Some(live) = LiveDay::read(db, dsp)? {
-        return Ok(Some(live.from));
+    let last = last_read(db, dsp)?;
+    let read = last.as_ref().map(|(_, read)| read);
+    if let Some(live) = read.filter(|read| read.stopped_at.is_none()) {
+        return Ok(Some(work_from(
+            db,
+            dsp,
+            &zone(db, dsp)?,
+            date(&live.day)?,
+            read,
+        )?));
     }
-    match after_stop(db, dsp, at)? {
-        Some((zone, day)) => Ok(Some(began(&zone, day)?)),
+    match after_stop(db, dsp, at, read)? {
+        Some((zone, day)) => Ok(Some(work_from(db, dsp, &zone, day, read)?)),
         None => Ok(None),
     }
 }
-/// When the two hours after the day before `day` stopped end, in `zone`, while they run into
-/// `day`, past its midnight: none else.
-pub fn after_stop_into(db: &Store, dsp: &str, zone: &TimeZone, day: Date) -> Result<Option<i64>> {
+/// Texts in the prior day's reply window still belong to that shift, even after midnight.
+fn work_from(
+    db: &Store,
+    dsp: &str,
+    zone: &TimeZone,
+    day: Date,
+    last: Option<&LastRead>,
+) -> Result<i64> {
+    match after_stop_into(db, dsp, zone, day, last)? {
+        Some(until) => Ok(until),
+        None => began(zone, day),
+    }
+}
+/// When yesterday's reply window ends if it runs past midnight. The reader's stop can be
+/// visible before Communications gets the event, including after a restart.
+pub fn after_stop_into(
+    db: &Store,
+    dsp: &str,
+    zone: &TimeZone,
+    day: Date,
+    last: Option<&LastRead>,
+) -> Result<Option<i64>> {
     let Some(before) = day.yesterday().ok() else {
         return Ok(None);
     };
-    let Some(kept) = db.communications_live_day_on(dsp, &before.to_string())? else {
-        return Ok(None);
+    let previous = before.to_string();
+    let stop = match last.filter(|read| read.day == previous) {
+        Some(read) => read.stopped_at,
+        None => match db.communications_live_day_on(dsp, &previous)? {
+            Some(kept) => kept.ended_at,
+            None => return Ok(None),
+        },
     };
-    let until = ended(zone, before, kept.ended_at, i64::MAX)? + AFTER_STOP_MS;
-    Ok((until > began(zone, day)?).then_some(until))
+    let until = ended(zone, before, stop, i64::MAX)? + AFTER_STOP_MS;
+    if until <= began(zone, day)? {
+        return Ok(None);
+    }
+    // A new driver can have the very same phone before the previous window runs out.
+    // Keep the boundary for later refiling, including after the next live read replaces it.
+    let current = day.to_string();
+    let start = match last.filter(|read| read.day == current) {
+        Some(read) => read.started_at,
+        None => db
+            .communications_live_day_on(dsp, &current)?
+            .and_then(|kept| kept.started_at),
+    };
+    Ok(Some(start.map_or(until, |start| start.min(until))))
 }
-/// The day live route data held last, in the DSP's `zone`, while at `at` the two hours after it
-/// ended last.
-fn after_stop(db: &Store, dsp: &str, at: i64) -> Result<Option<(TimeZone, Date)>> {
-    let Some(kept) = db.communications_live_day(dsp)? else {
-        return Ok(None);
+/// The last day while its two hours run. Never start a second window when an event is
+/// delayed or lost, and never fall back to an older assignment once a new day has started.
+fn after_stop(
+    db: &Store,
+    dsp: &str,
+    at: i64,
+    last: Option<&LastRead>,
+) -> Result<Option<(TimeZone, Date)>> {
+    let (day, stop) = match last {
+        Some(read) if read.stopped_at.is_none() => return Ok(None),
+        Some(read) => (date(&read.day)?, read.stopped_at),
+        None => match db.communications_live_day(dsp)? {
+            Some(kept) if !kept.over => (date(&kept.day)?, kept.ended_at),
+            _ => return Ok(None),
+        },
     };
-    let (zone, day) = (zone(db, dsp)?, date(&kept.day)?);
-    let over = at >= ended(&zone, day, kept.ended_at, at)? + AFTER_STOP_MS;
+    let zone = zone(db, dsp)?;
+    let over = at >= ended(&zone, day, stop, at)? + AFTER_STOP_MS;
     Ok((!over).then_some((zone, day)))
 }
 
 /// What watching the live day at a moment finds to keep.
 pub enum Watched {
-    /// Live route data holds `day`, today, as it didn't.
-    Live(String),
-    /// Live route data held `day` until `at`, and doesn't now.
-    Ended { day: String, at: i64 },
+    /// The DSP started or stopped reading this day.
+    Read(LastRead),
     /// The two hours after `day` ended passed: its work conversations, waiting from `from`, don't
     /// any more.
     Over { day: String, from: i64 },
 }
 
-/// What's changed of the DSP's live day at `at`, by what was kept of it: none while nothing has.
-/// The day ends as first seen not held, though never after the day itself does, as one never
-/// collected at its stop leaves.
+/// Use the reader's own bounds even if we missed the first read or stop notification.
+/// Only a day no longer held needs the first observation of its absence as a fallback.
 pub fn watched(db: &Store, dsp: &str, at: i64) -> Result<Option<Watched>> {
-    let live = match routes::live_for_dsp(db, dsp)? {
-        Some(reader) => reader.live_day(db, dsp)?,
-        None => None,
-    };
     let kept = db.communications_live_day(dsp)?;
-    Ok(match (live, kept) {
-        (Some(day), Some(kept)) if kept.day == day && kept.ended_at.is_none() => None,
-        (Some(day), _) => Some(Watched::Live(day)),
-        (None, Some(LiveKept { over: true, .. }) | None) => None,
-        (None, Some(kept)) => {
-            let (zone, day) = (zone(db, dsp)?, date(&kept.day)?);
-            match kept.ended_at {
-                None => Some(Watched::Ended {
-                    day: kept.day,
-                    at: ended(&zone, day, None, at)?,
-                }),
-                Some(ended) if at >= ended + AFTER_STOP_MS => Some(Watched::Over {
-                    day: kept.day,
-                    from: began(&zone, day)?,
-                }),
-                Some(_) => None,
-            }
+    if let Some((_, mut read)) = last_read(db, dsp)? {
+        if let Some(stop) = read.stopped_at {
+            read.stopped_at = Some(ended(&zone(db, dsp)?, date(&read.day)?, Some(stop), at)?);
         }
+        if kept.as_ref().is_none_or(|kept| {
+            kept.day != read.day
+                || kept.ended_at != read.stopped_at
+                || (kept.started_at.is_none() && read.started_at.is_some())
+        }) {
+            return Ok(Some(Watched::Read(read)));
+        }
+        if read.stopped_at.is_none() {
+            return Ok(None);
+        }
+    }
+    let Some(kept) = kept.filter(|kept| !kept.over) else {
+        return Ok(None);
+    };
+    let (zone, day) = (zone(db, dsp)?, date(&kept.day)?);
+    Ok(match kept.ended_at {
+        None => Some(Watched::Read(LastRead {
+            day: kept.day,
+            started_at: kept.started_at,
+            stopped_at: Some(ended(&zone, day, None, at)?),
+        })),
+        Some(ended) if at >= ended + AFTER_STOP_MS => Some(Watched::Over {
+            day: kept.day,
+            from: began(&zone, day)?,
+        }),
+        Some(_) => None,
     })
 }
 /// Keeps what `watched` found; once the two hours after a stop pass, notes changed the work
@@ -324,8 +398,7 @@ pub fn watched(db: &Store, dsp: &str, at: i64) -> Result<Option<Watched>> {
 /// conversations alone, so Routes failing to read the day never holds it up.
 pub fn keep(db: &Store, dsp: &str, watched: &Watched) -> Result<()> {
     match watched {
-        Watched::Live(day) => db.live_communications_day(dsp, day),
-        Watched::Ended { day, at } => db.ended_communications_day(dsp, day, *at),
+        Watched::Read(read) => db.keep_communications_day(dsp, read),
         Watched::Over { day, from } => db.dsp(dsp)?.transaction(|| {
             db.changed_communications_waiting(dsp, *from)?;
             db.changed_communications_drivers(dsp, None)?;

@@ -55,7 +55,7 @@ pub static READER: Routes = Routes {
     next: Mutex::new(BTreeMap::new()),
 };
 /// Its id: permanent, as each read's record is kept under it.
-pub(crate) const ID: &str = "live_route_data.routes";
+pub(crate) use dispatch_routes::LIVE_READER as ID;
 
 /// How a DSP's next read goes, as far as its last tells.
 #[derive(Clone, PartialEq)]
@@ -402,17 +402,12 @@ impl LiveReader for Routes {
             Ok(counts)
         })
     }
-    /// The day is collected into historical route data if the DSP chose so, as its Routes schedule
-    /// would collect it (`collect_live_day`), and live route data is emptied once it is. Until then,
-    /// or left out of historical route data, live route data keeps it until the next day starts.
+    /// Core has recorded when the day stopped. Notify listeners without changing the final
+    /// live read or requesting a historical collection, including when replayed after a restart.
     fn stopped<'a>(&'a self, reading: &'a Reading) -> Pending<'a, ()> {
         Box::pin(async move {
-            let (state, dsp) = (&reading.state, reading.dsp.clone());
-            let collection = state.read(move |db| settings::collection(db, &dsp)).await?;
-            if !collection.save_to_history {
-                return Ok(());
-            }
-            dispatch_routes::collect_live_day(state, &reading.dsp, reading.day).await
+            dispatch_routes::stop_live(&reading.state, &reading.dsp, reading.day).await;
+            Ok(())
         })
     }
 }

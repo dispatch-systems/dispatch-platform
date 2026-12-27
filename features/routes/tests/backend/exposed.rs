@@ -374,7 +374,7 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
         ]
     );
     let planned = offered
-        .routes(&db, &dsp, &ids(&["driver-2"]))
+        .routes(&db, &dsp, &ids(&["driver-2"]), &today)
         .unwrap()
         .routes;
     assert_eq!(planned.len(), 1);
@@ -382,7 +382,7 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
     assert!(planned[0].planned_departure_at.is_some());
     // Only the dispatched driver's itinerary shows a phone.
     assert_eq!(
-        offered.day_phones(&db, &dsp).unwrap(),
+        offered.day_phones(&db, &dsp, &today).unwrap(),
         DayPhones::Read(vec![DriverPhone {
             driver_id: "driver-1".into(),
             phone: "2065550190".into(),
@@ -420,7 +420,7 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
         .unwrap();
     assert!(nothing(historical.day(&db, &dsp, &today).unwrap()));
     let seventeen: Vec<String> = (0..17).map(|n| format!("driver-{n}")).collect();
-    let refused = offered.routes(&db, &dsp, &seventeen).unwrap_err();
+    let refused = offered.routes(&db, &dsp, &seventeen, &today).unwrap_err();
     assert_eq!(refused.code, "invalid_input");
 
     // Once today has passed, the day it holds isn't live.
@@ -430,11 +430,21 @@ async fn live_route_data_reads_today_with_its_assigned_routes_and_phones_only_wh
         .exec("UPDATE route_publications SET day=?", [&yesterday])
         .unwrap();
     assert_eq!(offered.live_day(&db, &dsp).unwrap(), None);
+    // The reader was disconnected at the stop. The held day ends at local midnight.
+    let held = offered.last_read(&db, &dsp).unwrap().unwrap();
+    let zone = clock::zone(&db.find_dsp(&dsp).unwrap().timezone).unwrap();
+    let midnight = zone
+        .to_timestamp(clock::date(&today).unwrap().at(0, 0, 0, 0))
+        .unwrap();
+    assert_eq!(held.day, yesterday);
+    assert_eq!(held.stopped_at, Some(midnight.as_millisecond()));
     assert!(nothing(
-        offered.routes(&db, &dsp, &ids(&["driver-1"])).unwrap()
+        offered
+            .routes(&db, &dsp, &ids(&["driver-1"]), &today)
+            .unwrap()
     ));
     assert_eq!(
-        offered.day_phones(&db, &dsp).unwrap(),
+        offered.day_phones(&db, &dsp, &today).unwrap(),
         DayPhones::Uncollected
     );
 
@@ -532,7 +542,10 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
     let live = dispatch_routes_contract::live_for_dsp(&db, &dsp)
         .unwrap()
         .expect("Routes is on");
-    assert_eq!(live.day_phones(&db, &dsp).unwrap(), DayPhones::Uncollected);
+    assert_eq!(
+        live.day_phones(&db, &dsp, &today.to_string()).unwrap(),
+        DayPhones::Uncollected
+    );
     let request = day_request(&db, &dsp, &today.to_string(), Mode::Snapshot).unwrap();
     let mut read = dispatch_cortex::routes::fixture(&request).unwrap().lists;
     read.summaries["transporters"][0]["workPhoneNumber"] = json!("+1 555 010 0009");
@@ -546,7 +559,7 @@ async fn a_days_work_phones_are_each_drivers_latest_saying_when_two_share_one() 
         .await
         .unwrap();
     assert_eq!(
-        live.day_phones(&db, &dsp).unwrap(),
+        live.day_phones(&db, &dsp, &today.to_string()).unwrap(),
         DayPhones::Read(vec![
             phone("driver-1", "5550100009", false),
             phone("driver-2", second, false),

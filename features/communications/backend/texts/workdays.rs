@@ -1,7 +1,7 @@
 //! Each day a driver texted on a work phone, for the line that begins it in their work
 //! conversation: the route and van they drove, today's as live route data holds it, an earlier
 //! day's as Routes kept it (`driver_routes`), with what the DSP calls the van (`amazon_fleet`).
-use super::{live_day::LiveDay, model::Text, zone};
+use super::{live_day, model::Text, zone};
 use crate::{api::types::Workday, backend::today};
 use dispatch_core::{Result, db::Store, foundation::clock};
 use dispatch_routes_contract::{self as routes, MOST_DAYS, RouteDay};
@@ -31,10 +31,11 @@ pub fn of(
     }
     let ids = [id.to_owned()];
     let mut driven: Vec<RouteDay> = Vec::new();
-    // Today's as read live; the days before as Routes kept them.
-    let live = LiveDay::read_with_zone(db, dsp, Some(zone))?.filter(|live| live.source == source);
-    if let Some(live) = &live {
-        driven.extend(live.reader.routes(db, dsp, &ids)?.routes);
+    // A stopped day's last live read still has the route, even without a collection.
+    let live =
+        live_day::last_read(db, dsp)?.filter(|(reader, _)| reader.source().as_str() == source);
+    if let Some((reader, held)) = &live {
+        driven.extend(reader.routes(db, dsp, &ids, &held.day)?.routes);
     }
     if let Some(reader) =
         routes::for_dsp(db, dsp)?.filter(|reader| reader.source().as_str() == source)
@@ -42,13 +43,13 @@ pub fn of(
         for (from, to) in reaches(&days) {
             // For the live day alone the filter below would discard every saved route.
             let first = from.to_string();
-            if from == to && live.as_ref().is_some_and(|live| live.day == first) {
+            if from == to && live.as_ref().is_some_and(|(_, held)| held.day == first) {
                 continue;
             }
             let kept = reader.itineraries(db, dsp, &ids, &first, &to.to_string())?;
             driven.extend(
                 kept.into_iter()
-                    .filter(|route| live.as_ref().is_none_or(|live| route.day != live.day)),
+                    .filter(|route| live.as_ref().is_none_or(|(_, held)| route.day != held.day)),
             );
         }
     }

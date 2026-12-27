@@ -80,10 +80,12 @@ pub async fn refile_day(state: &Arc<State>, dsp: &str, day: &str) -> Result<()> 
                 if day != clock::today(&filer.zone) {
                     return Ok(moved);
                 }
-                if let Some(watched) = live_day::watched(db, &at, now())? {
-                    live_day::keep(db, &at, &watched)?;
+                let watched = live_day::watched(db, &at, now())?;
+                if let Some(change) = &watched {
+                    live_day::keep(db, &at, change)?;
                 }
-                Ok(work_changed(db, &at)? || moved)
+                let expired = matches!(watched, Some(live_day::Watched::Over { .. }));
+                Ok(work_changed(db, &at)? || moved || expired)
             })
         })
         .await?;
@@ -140,7 +142,7 @@ fn heard() -> MutexGuard<'static, HashMap<String, Heard>> {
 /// hears it, or none shown any more; and each driver's put on a route or taken off one, as their
 /// Work chip shows only while they work, so their other conversations read it again. Every driver's while what they had isn't known, as since the
 /// server started. Inside the write that refiles today's texts: whether any was.
-fn work_changed(db: &Store, dsp: &str) -> Result<bool> {
+pub(super) fn work_changed(db: &Store, dsp: &str) -> Result<bool> {
     let current = Heard::now(db, dsp)?;
     // Taken out until this is noted, so a failure leaves it unknown.
     let before = heard().remove(dsp);

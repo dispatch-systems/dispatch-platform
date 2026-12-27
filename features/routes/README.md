@@ -48,15 +48,14 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   other than the one live route data holds starts it afresh. The drivers its route list assigns are
   named before their itinerary is read, and Driver Match hears of each driver it names first
   (`people.changed`). `clear_live` empties it and gives the file's space back, as a day starts.
-  `collect_live_day` queues the standard collection of the day as its reading stops, under the key
-  `routes:live:<day>`, so once however often it's asked: a final read once the day has ended where
-  the DSP is, a snapshot otherwise, so a day's later final read replaces it. That job's publication
-  empties live route data of the day in one step with it, whichever read is the day's. Until then,
-  as while the job waits or once it has failed, live route data keeps the day, until the next day
-  starts. Keep, publication and clear identify the live read by its active publication, ignoring
-  inactive rows; two active live publications are refused as ambiguous (`routes_capture_invalid`).
+  As reading stops, `stop_live` announces the change. The last read and work phones stay until
+  the next live day starts. Neither stopping nor restarting queues a historical collection.
+  Jobs queued by an older release under `routes:live:<day>` can finish like any other Routes job,
+  without changing live data. Keep, publication and clear identify the live read by its active
+  publication, ignoring inactive rows. Two active live publications are refused as ambiguous
+  (`routes_capture_invalid`).
   The drivers named earlier in the live day remain named until a read of another day or scope resets
-  it, or it's emptied. All three refuse while Routes is off.
+  it, or it's emptied. Keeping and clearing reads require Routes to be on.
 - **People cache:** a forward live poll in the same current publication preserves the DSP's
   people cache only when read-only preparation under State's exclusive transition proves every
   driver name/seen upsert and distinct active driver/day unchanged. Settings and every other
@@ -92,7 +91,8 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   latest work phone, or brought a day new to live route data, though not one that changed only how
   far along the routes are, as nearly every read does; each time a day's start empties live route
   data, of the day it held, or today once it holds none; and once a day's work phones are extracted.
-  A collection, the one that ends a live day among them, and a reprocess change a day where nothing
+  A stop is announced after the reader records it, even when a restart replays that stop.
+  A collection and a reprocess change a day where nothing
   is at hand to tell of it, so the day is noted in the write that keeps it (`route_days_untold`,
   `backend/changed.rs`) and told once Routes hears its collection succeeded
   (`collection.succeeded`), or by the next minute's upkeep, whichever is first, then let go: a
@@ -172,13 +172,16 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   work phone's. IDs are matched exactly, and none reads the days alone. It refuses a day that isn't
   YYYY-MM-DD (`invalid_date`); and `from` after `to`, more than 366 days (`MOST_DAYS`), more than 16
   IDs (`MOST_IDS`), or an ID that's empty or over 128 characters (`MOST_ID_LENGTH`,
-  `invalid_input`). And `live_route_data` (`LiveRouteData`), while it's on: today as live route data
-  holds it, read the same way, without the days collected: the live day, every driver's routes, or
-  those of up to 16 IDs, each a route they're assigned to and haven't started too, as planned.
-  Nothing of a day that isn't today; never complete, and its packages only counted. It refuses IDs
-  as `driver_routes` does. Each driver's latest work phone of a day reads from both, a saved day's
-  (`DriverRoutes::day_phones`, refusing a day as `day` does) and today's
-  (`LiveRouteData::day_phones`): each driver ID once with their phone by its ten digits, and whether
+  `invalid_input`). Routes also exposes `live_route_data` (`LiveRouteData`) while it is on.
+  `live_day` reports today only while reading is live. `last_read` identifies the retained day
+  and its start and stop from the reader's records, including an unfinished stop. Today's
+  `day` includes routes assigned but not yet started. `routes` and `day_phones` read the
+  retained date explicitly, even across midnight, so a previous day's assignments cannot
+  follow drivers into the next live day.
+  Live routes are never complete, with packages only counted. Both contracts validate dates
+  and driver IDs alike. Each driver's latest work phone of a day reads from both, a saved day's
+  (`DriverRoutes::day_phones`) and the last live read's (`LiveRouteData::day_phones`), each
+  driver ID once with their phone by its ten digits, and whether
   it's another driver ID's latest that day too, which names no one driver; a day not collected, or
   not live, and one whose phones aren't extracted yet, are told apart from a day without phones. And
   whether a number, by its last ten digits, is an itinerary's work phone on any day kept, live or

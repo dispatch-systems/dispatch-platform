@@ -4,14 +4,14 @@
 //! ever one (`dispatch_routes_contract`).
 use super::{RoutesStore, scope::routes_today, work_phones};
 use dispatch_core::{
-    Result,
+    Error, Result,
     db::{Db, Store, s},
-    foundation::validate,
+    foundation::{clock, validate},
     manifest::people::Source,
 };
 use dispatch_routes_contract::{
-    Collected, CollectedDay, DayPhones, Driven, DriverRoutes, LiveRouteData, MOST_DAYS, MOST_IDS,
-    RouteDay, Undelivered,
+    Collected, CollectedDay, DayPhones, Driven, DriverRoutes, LastRead, LiveRouteData, MOST_DAYS,
+    MOST_IDS, RouteDay, Undelivered,
 };
 use rusqlite::{Params, params, types::ValueRef};
 use serde_json::Value;
@@ -143,44 +143,77 @@ impl LiveRouteData for Live {
     fn source(&self) -> Source {
         dispatch_cortex::SOURCE
     }
-    fn live_day(&self, db: &Store, dsp: &str) -> Result<Option<String>> {
-        Ok(self.station_and_day(db, dsp)?.map(|(_, day)| day))
+    fn last_read(&self, db: &Store, dsp: &str) -> Result<Option<LastRead>> {
+        let station = db.profile(dsp)?.station_code;
+        let held = super::live::held_publication(&*db.routes_live_db(dsp)?)?;
+        let Some(held) = held.filter(|row| s(row, "station") == station) else {
+            return Ok(None);
+        };
+        let day = s(&held, "day").to_owned();
+        let zone = clock::zone(&db.find_dsp(dsp)?.timezone)?;
+        let today = clock::today(&zone);
+        let date = clock::date(&day)?;
+        if date > today {
+            return Ok(None);
+        }
+        let times = db.reader_day_times(super::LIVE_READER, dsp, &day)?;
+        let started_at = times.map(|(start, _)| start);
+        let mut stopped_at = times.and_then(|(_, stop)| stop);
+        // A disconnected reader can miss its stop. It cannot keep yesterday live.
+        if date < today && stopped_at.is_none() {
+            let next = date
+                .tomorrow()
+                .map_err(|_| Error::new("invalid_date", 400))?;
+            let midnight = zone
+                .to_timestamp(next.at(0, 0, 0, 0))
+                .map_err(|_| Error::new("invalid_date", 400))?;
+            stopped_at = Some(midnight.as_millisecond());
+        }
+        Ok(Some(LastRead {
+            day,
+            started_at,
+            stopped_at,
+        }))
     }
     fn day(&self, db: &Store, dsp: &str) -> Result<Driven> {
-        self.driven(db, dsp, None, Read::LiveDay)
+        let day = routes_today(db, dsp)?.to_string();
+        self.driven(db, dsp, None, &day, Read::LiveDay)
     }
-    fn routes(&self, db: &Store, dsp: &str, ids: &[String]) -> Result<Driven> {
+    fn routes(&self, db: &Store, dsp: &str, ids: &[String], day: &str) -> Result<Driven> {
+        validate::days(day, day, 1)?;
         validate::ids(ids, MOST_IDS)?;
-        self.driven(db, dsp, Some(ids), Read::Live)
+        self.driven(db, dsp, Some(ids), day, Read::Live)
     }
-    fn day_phones(&self, db: &Store, dsp: &str) -> Result<DayPhones> {
-        let Some((station, day)) = self.station_and_day(db, dsp)? else {
-            return Ok(DayPhones::Uncollected);
-        };
-        work_phones::of_day(&*db.routes_live_db(dsp)?, &station, &day)
+    fn day_phones(&self, db: &Store, dsp: &str, day: &str) -> Result<DayPhones> {
+        validate::days(day, day, 1)?;
+        let station = db.profile(dsp)?.station_code;
+        work_phones::of_day(&*db.routes_live_db(dsp)?, &station, day)
     }
 }
 impl Live {
-    /// The DSP's station and today there, if live route data holds a read of it.
-    fn station_and_day(&self, db: &Store, dsp: &str) -> Result<Option<(String, String)>> {
+    fn driven(
+        &self,
+        db: &Store,
+        dsp: &str,
+        ids: Option<&[String]>,
+        day: &str,
+        read: Read,
+    ) -> Result<Driven> {
         let station = db.profile(dsp)?.station_code;
-        let today = routes_today(db, dsp)?.to_string();
-        let held = db.routes_live_db(dsp)?.one(
-            "SELECT 1 FROM route_publications WHERE station=? AND day=? AND active=1",
-            [&station, &today],
-        )?;
-        Ok(held.map(|_| (station, today)))
-    }
-    /// What the drivers holding `ids`, or every driver, drive today as live route data holds it,
-    /// the routes they're assigned to with it; nothing when it holds no read of today.
-    fn driven(&self, db: &Store, dsp: &str, ids: Option<&[String]>, read: Read) -> Result<Driven> {
-        let Some((station, day)) = self.station_and_day(db, dsp)? else {
+        let live = db.routes_live_db(dsp)?;
+        if live
+            .one(
+                "SELECT 1 FROM route_publications WHERE station=? AND day=? AND active=1",
+                [&station, day],
+            )?
+            .is_none()
+        {
             return Ok(Driven {
                 days: Vec::new(),
                 routes: Vec::new(),
             });
-        };
-        driven(&*db.routes_live_db(dsp)?, &station, ids, &day, &day, read)
+        }
+        driven(&live, &station, ids, day, day, read)
     }
 }
 
