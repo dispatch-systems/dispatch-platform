@@ -378,6 +378,7 @@ impl Throttle {
 
 /// A DSP's routes read over plain HTTP with its session, keeping the key between reads.
 pub struct Native {
+    traffic: Option<super::Traffic>,
     http: Arc<Http>,
     origin: String,
     key: Option<Key>,
@@ -397,12 +398,18 @@ impl Native {
     }
     fn reading(http: Http, origin: &str) -> Self {
         Self {
+            traffic: None,
             http: Arc::new(http),
             origin: origin.to_owned(),
             key: None,
             throttle: None,
         }
     }
+    /// Include the native requests of this reader and its followers in the DSP's counts.
+    pub fn measure_into(&mut self, traffic: &super::Traffic) {
+        self.traffic = Some(traffic.clone());
+    }
+
     /// What the last read met, as its record counts it: the requests Cortex throttled
     /// (`throttled`), and how many requests the account's gate admits at once since
     /// (`downloads`). Nothing for a read at full width that met no throttle.
@@ -458,6 +465,7 @@ impl Native {
     /// starts with its key, but never takes that key away from a scheduled read.
     pub fn following(&self) -> Self {
         Self {
+            traffic: self.traffic.clone(),
             http: self.http.clone(),
             origin: self.origin.clone(),
             key: self.key.clone(),
@@ -610,6 +618,7 @@ impl Native {
                 None => self.page_key(scope, throttle, check).await?,
             };
             let reading = Reading {
+                traffic: self.traffic.as_ref(),
                 http: &self.http,
                 origin: &self.origin,
                 key: &key,
@@ -655,10 +664,13 @@ impl Native {
         let url = format!("{}{}", self.origin, scope.list_path());
         let referer = format!("{}/", self.origin);
         let _admitted = throttle.admitted(check).await?;
-        let html = match self
-            .http
-            .wire(&url, "text/html", &[], &referer, PAGE_LIMIT)
-            .await
+        let html = match super::traffic::measure(
+            self.traffic.as_ref(),
+            "key",
+            0,
+            self.http.wire(&url, "text/html", &[], &referer, PAGE_LIMIT),
+        )
+        .await
         {
             Ok(wire) => decoded(wire, PAGE_LIMIT, Ok).await?,
             Err(error) => {
@@ -690,6 +702,7 @@ fn historical(scope: &Scope) -> &'static str {
 
 /// One read of a day with one key.
 struct Reading<'a> {
+    traffic: Option<&'a super::Traffic>,
     http: &'a Http,
     origin: &'a str,
     key: &'a Key,
@@ -767,20 +780,25 @@ impl Reading<'_> {
     ) -> std::result::Result<Wire, Failure> {
         let _admitted = self.throttle.admitted(self.check).await?;
         let (url, headers) = self.key.sign(self.origin, endpoint, params);
-        self.http
-            .wire(&url, "application/json", &headers, &self.referer, limit)
-            .await
-            .map_err(|error| {
-                let endpoint = match endpoint {
-                    SUMMARIES => SUMMARIES,
-                    ROUTE_SUMMARIES => ROUTE_SUMMARIES,
-                    _ if endpoint.starts_with(ITINERARY) => {
-                        "/operations/execution/api/itineraries/{id}"
-                    }
-                    _ => "unknown",
-                };
-                self.throttle.refused(endpoint, error)
-            })
+        super::traffic::measure(
+            self.traffic,
+            endpoint,
+            0,
+            self.http
+                .wire(&url, "application/json", &headers, &self.referer, limit),
+        )
+        .await
+        .map_err(|error| {
+            let endpoint = match endpoint {
+                SUMMARIES => SUMMARIES,
+                ROUTE_SUMMARIES => ROUTE_SUMMARIES,
+                _ if endpoint.starts_with(ITINERARY) => {
+                    "/operations/execution/api/itineraries/{id}"
+                }
+                _ => "unknown",
+            };
+            self.throttle.refused(endpoint, error)
+        })
     }
     /// `endpoint` posted as JSON, signed and downloaded as it came.
     async fn post_json(
@@ -791,10 +809,15 @@ impl Reading<'_> {
     ) -> std::result::Result<Wire, Failure> {
         let _admitted = self.throttle.admitted(self.check).await?;
         let (url, headers) = self.key.sign_method("POST", self.origin, endpoint, &[]);
-        self.http
-            .post_wire(&url, body, &headers, &self.referer, limit)
-            .await
-            .map_err(|error| self.throttle.refused(endpoint, error))
+        super::traffic::measure(
+            self.traffic,
+            endpoint,
+            body.len(),
+            self.http
+                .post_wire(&url, body, &headers, &self.referer, limit),
+        )
+        .await
+        .map_err(|error| self.throttle.refused(endpoint, error))
     }
     /// A list, holding its `entries`, asked again while Cortex is briefly unavailable or
     /// redirects: a redirect that lasts sends the session to sign in.

@@ -77,10 +77,10 @@ impl Positions {
         }
     }
 
-    fn merge(
+    fn merge<'a>(
         &mut self,
         scope: &cortex::discovery::Scope,
-        drivers: &[shape::Driver],
+        drivers: impl IntoIterator<Item = &'a shape::Driver>,
         body: &Value,
         now: i64,
     ) -> bool {
@@ -129,7 +129,48 @@ impl Positions {
     }
 }
 
+// During a rescue the rest of the fleet can still use the reply. The assignment
+// time also rules out switching away and back before the response arrived.
+fn continuous<'a>(
+    sent: &'a [shape::Driver],
+    active: &'a [shape::Driver],
+) -> impl Iterator<Item = &'a shape::Driver> {
+    let sent: HashMap<_, _> = sent
+        .iter()
+        .map(|d| (d.id(), (d.transporter.as_str(), d.shown.assignment_at)))
+        .collect();
+    active
+        .iter()
+        .filter(move |d| sent.get(d.id()) == Some(&(d.transporter.as_str(), d.shown.assignment_at)))
+}
+
 impl Roster {
+    // At publication the roster is still private. These are distinct from request
+    // counts: a successful HTTP reply need not contain a usable position.
+    pub(super) fn health(&mut self) -> dispatch_core::manifest::Counts {
+        let now = db::now();
+        let gps = self.gps.get_mut().expect("live GPS");
+        gps.expire(now);
+        let mut counts = self.shift.health();
+        let mut fixes = 0;
+        let mut oldest = 0;
+        let mut age = 0;
+        for sample in gps.samples.values().filter(|s| s.reported) {
+            let ms = now.saturating_sub(sample.at).max(0) as u64;
+            fixes += 1;
+            oldest = oldest.max(ms);
+            age += ms;
+        }
+        counts.extend([
+            ("gps_drivers", self.drivers.len() as u64),
+            ("gps_located", fixes),
+            ("gps_missing", self.drivers.len() as u64 - fixes),
+            ("gps_oldest_ms", oldest),
+            ("gps_mean_ms", age / fixes.max(1)),
+        ]);
+        counts
+    }
+
     // List polls never keep positions from another station, connection or assignment.
     pub(super) fn carry_shift(&mut self, previous: &Roster) {
         if self.scope != previous.scope
@@ -150,6 +191,7 @@ impl Roster {
                 && before.transporter == driver.transporter
             {
                 driver.shown.assignment_at = before.shown.assignment_at;
+                driver.inherit_enrichment(before);
                 if let Some(sample) = old.samples.get(driver.id())
                     && gps
                         .samples
@@ -227,25 +269,29 @@ impl Roster {
         if !member.has(super::SWITCH) {
             return Err(missing());
         }
-        // The route lists can roll over during a request. Only a continuous
-        // assignment may receive a GPS result, including on a switch away and back.
-        if !Arc::ptr_eq(&active, self) {
-            let assignments: HashMap<_, _> = active
-                .drivers
-                .iter()
-                .map(|d| (d.id(), d.shown.assignment_at))
-                .collect();
-            if !Arc::ptr_eq(&active.shift, &self.shift)
-                || self.drivers.len() != active.drivers.len()
-                || self
-                    .drivers
-                    .iter()
-                    .any(|d| assignments.get(d.id()) != Some(&d.shown.assignment_at))
-            {
-                return Err(missing());
-            }
+        // A connection, day or station change invalidates the entire request.
+        if !Arc::ptr_eq(&active.shift, &self.shift) {
+            return Err(missing());
         }
         Ok(active)
+    }
+
+    fn admit(
+        self: &Arc<Self>,
+        db: &Store,
+        state: &State,
+        access: Dsp,
+        member: &Context,
+    ) -> Result<()> {
+        let active = self.authorized(db, state, access, member)?;
+        // Never send an outdated list of transporter IDs after waiting for admission.
+        if !Arc::ptr_eq(self, &active)
+            && (active.drivers.len() != self.drivers.len()
+                || continuous(&self.drivers, &active.drivers).count() != self.drivers.len())
+        {
+            return Err(missing());
+        }
+        Ok(())
     }
 
     async fn refresh(self: Arc<Self>, access: Dsp, member: Context) {
@@ -271,7 +317,7 @@ impl Roster {
                 Box::pin(async move {
                     let server = state.clone();
                     state
-                        .read(move |db| roster.authorized(db, &server, access, &member).map(|_| ()))
+                        .read(move |db| roster.admit(db, &server, access, &member))
                         .await
                 })
             }
@@ -294,7 +340,7 @@ impl Roster {
                         let active = self.authorized(db, &server, access, &member)?;
                         Ok(active.gps.lock().expect("live GPS").merge(
                             &active.scope,
-                            &active.drivers,
+                            continuous(&self.drivers, &active.drivers),
                             &body,
                             db::now(),
                         ))

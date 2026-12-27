@@ -227,6 +227,7 @@ impl Held {
         });
         let fallback = if let Some(handed) = native {
             let native = &mut handed.native;
+            native.measure_into(&self.map.traffic);
             let fallback = match native.read_lists(&handed.scope, request, check).await {
                 Ok(lists) => {
                     self.ladder.read_natively();
@@ -290,6 +291,7 @@ impl Held {
         });
         let handed = self.native.as_mut().expect("installed native reader");
         let native = &mut handed.native;
+        native.measure_into(&self.map.traffic);
         let fallback = match native.read_lists(&handed.scope, request, check).await {
             Ok(lists) => {
                 self.ladder.browsed();
@@ -357,7 +359,10 @@ impl LiveReader for Routes {
             if !show_map {
                 held.map = Arc::default();
             }
-            let read = held.read(reading, &request, revision).await;
+            let mut read = held.read(reading, &request, revision).await;
+            if let Ok(read) = &mut read {
+                read.met.extend(held.map.traffic.take());
+            }
             self.note(reading, held);
             match read {
                 Ok(mut read) if show_map => {
@@ -390,10 +395,10 @@ impl LiveReader for Routes {
         Box::pin(async move {
             let (state, dsp) = (&reading.state, &reading.dsp);
             let kept = dispatch_routes::keep_live(state, dsp, read.lists, read.revision).await?;
-            if let Some(publication) = read.publication {
-                publication.publish(dsp);
-            }
             let mut counts = kept.counts();
+            if let Some(publication) = read.publication {
+                counts.extend(publication.publish(dsp));
+            }
             if read.browser {
                 counts.push(("browser", 1));
             }
@@ -479,10 +484,13 @@ async fn browse(
         }
         let (lists, method) = browser.read(request, &scope, check).await?;
         held.ladder.browsed();
-        held.native = browser.reader().await?.map(|native| Handed {
-            native,
-            scope,
-            revision,
+        held.native = browser.reader().await?.map(|mut native| {
+            native.measure_into(&held.map.traffic);
+            Handed {
+                native,
+                scope,
+                revision,
+            }
         });
         labels.dedup();
         labels.extend(method);

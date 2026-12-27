@@ -6,6 +6,8 @@ mod native;
 pub(crate) mod page;
 pub(crate) mod protocol;
 mod signed;
+mod traffic;
+pub use traffic::Traffic;
 
 pub use crate::connection::gate::{Authority, pace};
 pub use browser::Browser;

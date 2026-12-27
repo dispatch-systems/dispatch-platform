@@ -25,6 +25,7 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     assert!(cache.record_details(&requested[..1], std::slice::from_ref(&returned), &tracking));
     assert!(!cache.record_details(&requested[1..], &[], &tracking));
     assert!(cache.missing_queries(&tasks).is_empty());
+    assert!(!cache.confirmed(&tasks));
     let partial = cache.stop_details("stop", &tasks);
     assert_eq!(partial.parcels.len(), 1);
     assert_eq!(partial.parcels[0].id, "DROP_OFF");
@@ -40,6 +41,13 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
         }],
         &tracking
     ));
+    assert!(cache.confirmed(&tasks));
+    let counts: HashMap<_, _> = cache.health().into_iter().collect();
+    assert_eq!(counts["tasks_requested"], 4);
+    assert_eq!(counts["tasks_omitted"], 2);
+    assert_eq!(counts["tasks_recovered"], 1);
+    assert_eq!(counts["tasks_without_tote"], 0);
+    assert!(cache.health().iter().all(|(_, value)| *value == 0));
     let complete = cache.stop_details("stop", &tasks);
     assert_eq!(complete.parcels.len(), 2);
     assert!(complete.parcels[1].access_codes.is_empty());

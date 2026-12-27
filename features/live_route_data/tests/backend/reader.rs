@@ -772,7 +772,15 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         request,
         held.native.as_ref().map(|h| &h.native),
     );
-    READER.kept(&reading, read).await.unwrap();
+    let first: std::collections::HashMap<_, _> = READER
+        .kept(&reading, read)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(first["native_requests"], 3); // page key and both lists
+    assert_eq!(first["gps_requests"], 0);
+    assert_eq!(first["gps_missing"], 2);
     let routes = map::routes(&store, &state, &member, None).unwrap().0;
     assert_eq!(routes.drivers.len(), 2);
     let first_id = routes.drivers[0].id.clone();
@@ -804,7 +812,16 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert!(Arc::ptr_eq(&a1, &a2));
     assert_ne!(a1.id, b1.id);
     // A new poll clears cached routes so the next open reads fresh stops.
-    refreshed.publish(&dsp);
+    let counts: std::collections::HashMap<_, _> = refreshed.publish(&dsp).into_iter().collect();
+    assert_eq!(counts["gps_located"], 1);
+    assert_eq!(counts["gps_missing"], 1);
+    assert!(counts["gps_oldest_ms"] >= 10_000);
+    let traffic: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
+    assert_eq!(traffic["native_requests"], 3);
+    assert_eq!(traffic["gps_requests"], 1);
+    assert_eq!(traffic["itinerary_requests"], 2);
+    assert!(traffic["native_received_bytes"] > 0 && traffic["native_sent_bytes"] > 0);
+    assert!(held.map.traffic.take().is_empty());
     let new_roster = map::gps::updates(&state, member.clone(), access, one.cursor)
         .await
         .unwrap();

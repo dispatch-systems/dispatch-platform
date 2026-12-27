@@ -1,9 +1,7 @@
 use super::*;
 use serde_json::json;
 
-#[test]
-fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
-    let now = 1_800_000_000_000_i64;
+fn lists() -> source::Lists {
     let request = source::Request {
         collection: source::Collection::Routes,
         mode: source::Mode::Snapshot,
@@ -15,7 +13,13 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
         service_area_id: Some("area-1".into()),
         provider: Some("company-1".into()),
     };
-    let lists = source::fixture(&request).unwrap().lists;
+    source::fixture(&request).unwrap().lists
+}
+
+#[test]
+fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
+    let now = 1_800_000_000_000_i64;
+    let lists = lists();
     let mut drivers = shape::drivers(&lists);
     for d in &mut drivers {
         d.shown.position = LivePoint::at(45.0, -120.0);
@@ -64,4 +68,65 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
     gps.expire(now + LIFETIME_MS);
     assert!(gps.samples.is_empty());
     assert_eq!(gps.revision, 4);
+}
+
+#[test]
+fn rescue_during_a_batch_only_discards_discontinuous_assignments() {
+    let mut lists = lists();
+    let now = lists.finished_at;
+    let rows: Vec<_> = (0..55)
+        .map(|i| {
+            json!({
+                "itineraryId":format!("route-{i}"),"transporterId":format!("person-{i}"),
+                "companyId":lists.scope.provider
+            })
+        })
+        .collect();
+    lists.summaries["itinerarySummaries"] = json!(rows);
+    let sent = shape::drivers(&lists);
+    let mut active = shape::drivers(&lists);
+    active[1].transporter = "replacement".into();
+    let points: Vec<_> = sent
+        .iter()
+        .map(|d| {
+            json!({"transporterId":d.transporter,
+        "epochTimestamp":now, "geocode":{"latitude":42.0,"longitude":-122.25}})
+        })
+        .collect();
+    let body = json!({"transportersLocation":points});
+    let mut gps = Positions::default();
+    assert!(gps.merge(&lists.scope, continuous(&sent, &active), &body, now));
+    assert_eq!(gps.samples.len(), 54);
+    assert!(!gps.samples.contains_key("route-1"));
+    // A driver returning before the reply still starts a new assignment.
+    active[1].transporter = sent[1].transporter.clone();
+    active[1].shown.assignment_at += 1;
+    assert!(!gps.merge(&lists.scope, continuous(&sent, &active), &body, now));
+    assert!(!gps.samples.contains_key("route-1"));
+}
+
+#[test]
+fn package_changes_reopen_enrichment_but_delivery_progress_and_stop_regrouping_do_not() {
+    let mut lists = lists();
+    let original = shape::drivers(&lists);
+    let next = |lists: &source::Lists| {
+        let mut drivers = shape::drivers(lists);
+        let mut driver = drivers.remove(0);
+        driver.inherit_enrichment(&original[0]);
+        driver
+    };
+    original[0].enrichment.complete();
+    let row = &mut lists.summaries["itinerarySummaries"][0];
+    row["packageSummary"]["DELIVERED"] = json!(1);
+    row["stopProgress"]["total"] = json!(1);
+    assert!(!next(&lists).enrichment.due());
+    lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(3);
+    let changed = next(&lists);
+    original[0].enrichment.complete();
+    assert!(changed.enrichment.due());
+    lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(2);
+    lists.summaries["itinerarySummaries"][0]["rescueActions"] = json!([{"action":"RECEIVE"}]);
+    assert!(next(&lists).enrichment.due());
+    assert!(original[0].enrichment.reopen());
+    assert!(original[0].enrichment.due());
 }

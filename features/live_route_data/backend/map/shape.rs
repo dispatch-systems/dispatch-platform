@@ -9,7 +9,7 @@ use dispatch_cortex::{
 use dispatch_routes::{LiveItineraryTask, live_stops, stamp, work_phone_digits};
 use dispatch_vans_contract as fleet;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::ShiftCache;
 
@@ -74,7 +74,52 @@ fn person<'a>(
         .filter(|p| matches_scope(p, scope))
 }
 
+// Package membership changes independently of GPS and delivery progress. A
+// grouped stop can split or merge without changing the parcels on the truck.
+#[derive(PartialEq)]
+struct Load {
+    packages: Option<i32>,
+    locations: Option<i32>,
+    stops_without_package_count: Option<i32>,
+    routes: Vec<String>,
+    rescues: Value,
+}
+impl Load {
+    fn from(row: &Value) -> Self {
+        let mut routes: Vec<_> = row["routes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| text(&r["routeId"]))
+            .chain(
+                row["routeCodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(text),
+            )
+            .chain(text(&row["routeCode"]))
+            .collect();
+        routes.sort_unstable();
+        routes.dedup();
+        let packages = count(&row["totalPackages"]);
+        Self {
+            packages,
+            locations: count(&row["totalLocations"]),
+            stops_without_package_count: if packages.is_none() {
+                count(&row["stopProgress"]["total"])
+            } else {
+                None
+            },
+            routes,
+            rescues: row["rescueActions"].clone(),
+        }
+    }
+}
+
 pub(super) struct Driver {
+    load: Load,
+    pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
     vin: Option<String>,
     pub shown: LiveDriver,
@@ -132,6 +177,8 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     .max(0)
             });
             Some(Driver {
+                load: Load::from(row),
+                enrichment: Arc::default(),
                 transporter,
                 vin: text(&row["vinNumber"])
                     .filter(|vin| vin.len() <= 128)
@@ -167,6 +214,12 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
 }
 
 impl Driver {
+    pub fn inherit_enrichment(&mut self, previous: &Self) {
+        if self.load == previous.load {
+            self.enrichment = previous.enrichment.clone();
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.shown.id
     }

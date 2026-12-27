@@ -48,6 +48,7 @@ const NOT_FOUND: Code = Code::new("not_found");
 
 #[derive(Default)]
 pub(super) struct Day {
+    pub(super) traffic: routes::Traffic,
     latest: Mutex<Option<Arc<Roster>>>,
     // Also serializes the last request of one poll with the first of the next.
     turn: Arc<AsyncMutex<()>>,
@@ -144,7 +145,8 @@ impl Publication {
         }
     }
 
-    pub(super) fn publish(mut self, dsp: &str) {
+    pub(super) fn publish(mut self, dsp: &str) -> dispatch_core::manifest::Counts {
+        let mut counts = Vec::new();
         let state = self.roster.server.upgrade();
         let mut days = DAYS.lock().expect("live days");
         days.retain(|_, day| day.strong_count() != 0);
@@ -156,6 +158,7 @@ impl Publication {
             if let Some(previous) = latest.as_ref() {
                 self.roster.carry_shift(previous);
             }
+            counts.extend(self.roster.health());
             *latest = Some(Arc::new(self.roster));
             days.insert(dsp.to_owned(), Arc::downgrade(&self.day));
         }
@@ -167,6 +170,7 @@ impl Publication {
                 maybe_snapshot_totes(state, dsp.to_owned(), self.day);
             }
         }
+        counts
     }
 }
 
@@ -354,6 +358,26 @@ pub(crate) async fn detail(
             _ => break answer,
         }
     };
+    // A rescue can exchange packages without changing any list totals. Use
+    // an already opened itinerary as a second membership signal.
+    drop(_turn);
+    drop(_interactive);
+    if answer.is_ok()
+        && !state.config.fixture
+        && let Some(driver) = roster.driver(&id)
+        && let Some((_, tasks)) = roster.pending_tasks(&id)
+        && !roster.shift.confirmed(&tasks)
+        && driver.enrichment.reopen()
+    {
+        let day = DAYS
+            .lock()
+            .expect("live days")
+            .get(&dsp)
+            .and_then(Weak::upgrade);
+        if let Some(day) = day {
+            maybe_snapshot_totes(state.clone(), dsp.clone(), day);
+        }
+    }
     match answer {
         Err(error) if error.is(Code::CaptchaRequired) => {
             let (state, revision) = (state.clone(), roster.revision);
@@ -449,7 +473,7 @@ pub(crate) async fn stop_details(
     }
 }
 
-/// Opportunistically captures tote labels and notes once per active route in the morning before
+/// Opportunistically captures tote labels and notes for each new or changed load before
 /// drivers deliver and Cortex clears `bagName`. Runs one route at a time, cancels and yields
 /// immediately if an interactive viewer arrives, pauses on any throttle or schedule close, and
 /// never opens a browser.
@@ -488,15 +512,16 @@ fn bg_authorized(
     )?;
     let schedule = READER.schedule(db, dsp)?.ok_or_else(unavailable)?;
     let cur = current(db, state, dsp, schedule)?.ok_or_else(unavailable)?;
-    let same_route = (Arc::ptr_eq(&cur, roster) || roster.same_assignment(&cur, route_id))
-        && cur
-            .driver(route_id)
-            .is_some_and(|d| d.transporter == transporter);
+    let same_route = cur
+        .driver(route_id)
+        .zip(roster.driver(route_id))
+        .is_some_and(|(now, old)| {
+            now.transporter == transporter && Arc::ptr_eq(&now.enrichment, &old.enrichment)
+        });
     ensure(same_route, "live_routes_unavailable", 503)
 }
 
 async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
-    let mut deferred = std::collections::HashSet::new();
     loop {
         if day.interactive_waiters.load(Ordering::Acquire) > 0 {
             return;
@@ -505,23 +530,28 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
             Some(r) => r,
             None => return,
         };
-        let next_route = roster.drivers.iter().find_map(|d| {
+        if !roster.shift.has_room() {
+            return;
+        }
+        let next_route = roster.drivers.iter().find(|d| {
             let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            (in_progress && !deferred.contains(d.id()) && roster.shift.needs_snapshot(d.id()))
-                .then(|| (d.id().to_owned(), d.transporter.clone()))
+            in_progress && d.enrichment.due()
         });
-        let Some((route_id, transporter)) = next_route else {
+        let Some(driver) = next_route else {
             return;
         };
+        let id = driver.id();
         let outcome =
-            snapshot_one_route(&state, &dsp, &day, &roster, &route_id, &transporter).await;
+            snapshot_one_route(&state, &dsp, &day, &roster, id, &driver.transporter).await;
         // A partial run can still have captured several successful batches.
-        roster.hydrate_cached_route(&route_id);
+        roster.hydrate_cached_route(id);
         match outcome {
-            SnapshotOutcome::Done => tokio::task::yield_now().await,
+            SnapshotOutcome::Done => {
+                driver.enrichment.complete();
+                tokio::task::yield_now().await;
+            }
             SnapshotOutcome::Defer => {
-                roster.shift.defer(&route_id);
-                deferred.insert(route_id);
+                driver.enrichment.defer();
                 tokio::task::yield_now().await;
             }
             SnapshotOutcome::Stop => return,
@@ -604,7 +634,7 @@ async fn snapshot_one_route(
 
     // Reuse an interactive read of this poll, and let an interactive open reuse our read.
     if let Some(tasks) = roster.pending_tasks(route_id) {
-        return snapshot_batches(state, day, roster, route_id, tasks, &check).await;
+        return snapshot_batches(state, day, roster, tasks, &check).await;
     }
     let capture = {
         let Ok(_turn) = day.turn.clone().try_lock_owned() else {
@@ -661,7 +691,7 @@ async fn snapshot_one_route(
     let Some(tasks) = roster.pending_tasks(route_id) else {
         return SnapshotOutcome::Defer;
     };
-    snapshot_batches(state, day, roster, route_id, tasks, &check).await
+    snapshot_batches(state, day, roster, tasks, &check).await
 }
 
 fn batches(
@@ -676,7 +706,6 @@ async fn snapshot_batches(
     state: &Arc<State>,
     day: &Day,
     roster: &Roster,
-    route_id: &str,
     (rms_route_id, undelivered): (Option<String>, Vec<shape::StopTaskRef>),
     check: &routes::Authority,
 ) -> SnapshotOutcome {
@@ -740,10 +769,9 @@ async fn snapshot_batches(
     if check().await.is_err() {
         return SnapshotOutcome::Stop;
     }
-    if !complete {
+    if !complete || !roster.shift.confirmed(&undelivered) {
         return SnapshotOutcome::Defer;
     }
-    roster.shift.mark_snapshotted(route_id);
     SnapshotOutcome::Done
 }
 
@@ -808,13 +836,15 @@ impl Roster {
         rms_route_id: Option<String>,
         stops: HashMap<String, Vec<shape::StopTaskRef>>,
     ) {
-        self.route_tasks.lock().expect("live route tasks").insert(
-            itinerary_id.to_owned(),
-            RouteTaskIndex {
-                rms_route_id,
-                stops,
-            },
-        );
+        let route = RouteTaskIndex {
+            rms_route_id,
+            stops,
+        };
+        self.shift.inspected(&route);
+        self.route_tasks
+            .lock()
+            .expect("live route tasks")
+            .insert(itinerary_id.to_owned(), route);
     }
 
     fn pending_tasks(&self, id: &str) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
