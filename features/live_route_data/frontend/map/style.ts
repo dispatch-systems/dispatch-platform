@@ -1,120 +1,749 @@
-import { Fill, Stroke, Style, Text } from 'ol/style.js';
-import type { StyleFunction } from 'ol/style/Style.js';
+import type {
+  DataDrivenPropertyValueSpecification,
+  ExpressionSpecification,
+  FilterSpecification,
+  LayerSpecification,
+  StyleSpecification,
+  VectorSourceSpecification,
+} from 'maplibre-gl';
+import { interFontUrl } from './tiles.js';
 
-// OpenMapTiles layer names. Reuse the same paint for a class at a given zoom.
-export function streetStyle(dark: boolean): StyleFunction {
-  const fill = (day: string, night: string, z: number) =>
-    new Style({ fill: new Fill({ color: dark ? night : day }), zIndex: z });
-  const park = fill('#d8eadc', '#17392f', 1);
-  const land = fill('#eceff3', '#1b2535', 0);
-  const water = fill('#b6d9f7', '#103454', 2);
-  const building = fill('#dce2e9', '#303e51', 3);
-  const roadColor = dark ? '#435269' : '#ffffff';
-  const outline = dark ? '#131e2f' : '#ced5df';
-  const lines = new Map<string, Style[]>();
-  const border = (color: string, width: number) =>
-    new Style({ stroke: new Stroke({ color, width }), zIndex: 6 });
-  const countryLine = border(dark ? '#808da2' : '#929fb3', 1.5);
-  const stateLine = border(dark ? '#53647c' : '#b8c3d2', 1);
-  const highway = border(dark ? '#3c4c63' : '#fff', 1.3);
-  const place = (font: string, color: string, zIndex: number) =>
-    new Style({
-      zIndex,
-      text: new Text({
-        font: font + ' Inter, sans-serif',
-        fill: new Fill({ color }),
-        stroke: new Stroke({ color: dark ? '#172333ee' : '#f5f8fcee', width: 3 }),
-        padding: [3, 6, 3, 6],
-      }),
+const SOURCE = 'streets';
+export const MARKERS_SOURCE = 'markers';
+export const ACTIVE_MARKERS_SOURCE = 'markers-active';
+export const DELIVERY_SOURCE = 'delivery-locations';
+
+export const MARKER_HIT_LAYERS = [
+  'markers-active-circle',
+  'markers-next-circle',
+  'markers-b3-circle',
+  'markers-b2-circle',
+  'markers-b1-circle',
+] as const;
+
+export type MarkerFeature = {
+  type: 'Feature';
+  geometry: { type: 'Point'; coordinates: [number, number] };
+  properties: {
+    id: string;
+    kind: 'driver' | 'van' | 'stop';
+    label: string;
+    color: string;
+    textColor: string;
+    priority: number;
+    next?: boolean;
+  };
+};
+
+export type MarkerCollection = {
+  type: 'FeatureCollection';
+  features: MarkerFeature[];
+};
+
+export const EMPTY_GEOJSON: MarkerCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+export type DeliveryFeature =
+  | {
+      type: 'Feature';
+      geometry: { type: 'LineString'; coordinates: [[number, number], [number, number]] };
+      properties: { color: string; opacity: number };
+    }
+  | {
+      type: 'Feature';
+      geometry: { type: 'Point'; coordinates: [number, number] };
+      properties: { color: string; opacity: number };
+    };
+
+export type DeliveryCollection = {
+  type: 'FeatureCollection';
+  features: DeliveryFeature[];
+};
+
+export const EMPTY_DELIVERY: DeliveryCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+const PARK_CLASSES = [
+  'grass',
+  'park',
+  'wood',
+  'forest',
+  'cemetery',
+  'pitch',
+  'playground',
+  'farmland',
+];
+const MAJOR_ROADS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
+const MINOR_ROADS = ['minor', 'residential', 'unclassified'];
+
+const parkFilter: FilterSpecification = ['in', ['get', 'class'], ['literal', PARK_CLASSES]];
+const nonParkFilter: FilterSpecification = ['!', parkFilter];
+
+const dotRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 10, 8.5], 15],
+  14.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 12, 10.5], 15],
+  16.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 14, 12.5], 15],
+  18,
+  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 15, 13.5], 15],
+];
+
+const ringRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 12.5, 10.5],
+    17,
+  ],
+  14.5,
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 14.5, 12.5],
+    17,
+  ],
+  16.5,
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 16.5, 14.5],
+    17,
+  ],
+  18,
+  [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], 17.5, 15.5],
+    17,
+  ],
+];
+
+const nextHaloRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  16.5,
+  14.5,
+  19,
+  16.5,
+  21.5,
+  18,
+  23,
+];
+
+const nextRingRadius: ExpressionSpecification = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  12.5,
+  14.5,
+  15,
+  16.5,
+  17,
+  18,
+  18,
+];
+
+const labelSize: DataDrivenPropertyValueSpecification<number> = [
+  'interpolate',
+  ['linear'],
+  ['zoom'],
+  12.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 9, 13],
+  14.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 10, 13],
+  16.5,
+  ['case', ['==', ['get', 'kind'], 'stop'], 11, 13],
+  18,
+  ['case', ['==', ['get', 'kind'], 'stop'], 12, 13],
+];
+
+function markerBand(
+  prefix: string,
+  source: string,
+  dark: boolean,
+  filter?: FilterSpecification,
+  highlighted = false,
+): LayerSpecification[] {
+  const card = dark ? '#171c26' : '#ffffff';
+  const foreground = dark ? '#edf1f7' : '#171b25';
+  const base = filter ? { filter } : {};
+  const layers: LayerSpecification[] = [
+    {
+      id: `${prefix}-shadow`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': dotRadius,
+        'circle-color': '#10182745',
+        'circle-blur': 0.45,
+        'circle-translate': [0, 1.5],
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+  ];
+  if (highlighted) {
+    layers.push({
+      id: `${prefix}-ring`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': ringRadius,
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-color': foreground,
+        'circle-stroke-width': 2.2,
+        'circle-pitch-alignment': 'viewport',
+      },
     });
-  const country = place('650 15px', dark ? '#c8d3e4' : '#53647d', 15);
-  const state = place('550 11px', dark ? '#8fa3bf' : '#75869e', 13);
-  const city = place('550 12px', dark ? '#e0e8f4' : '#394c65', 14);
-  const label = new Text({
-    placement: 'line',
-    overflow: false,
-    repeat: 340,
-    font: '500 11px Inter, sans-serif',
-    fill: new Fill({ color: dark ? '#d1dbe9' : '#516071' }),
-    stroke: new Stroke({ color: dark ? '#213045ed' : '#fffffff0', width: 3 }),
-  });
-  const street = new Style({ text: label, zIndex: 12 });
-  const house = new Text({
-    font: '10px Inter, sans-serif',
-    fill: new Fill({ color: dark ? '#aab6c6' : '#697789' }),
-  });
-  const number = new Style({ text: house, zIndex: 11 });
-  return (feature, resolution) => {
-    const layer = String(feature.get('layer')),
-      kind = String(feature.get('class'));
-    if (layer === 'landcover' || layer === 'landuse')
-      return [
-        'grass',
-        'park',
-        'wood',
-        'forest',
-        'cemetery',
-        'pitch',
-        'playground',
-        'farmland',
-      ].includes(kind)
-        ? park
-        : land;
-    if (layer === 'water') return water;
-    if (layer === 'boundary' && resolution > 25 && !feature.get('maritime')) {
-      if (feature.get('admin_level') === 2) return countryLine;
-      if (feature.get('admin_level') === 4) return stateLine;
-    }
-    if (layer === 'place' && resolution > 19) {
-      const rank = Number(feature.get('rank'));
-      const name = String(feature.get('name:en') ?? feature.get('name') ?? '');
-      if (kind === 'country' && resolution > 3000 && rank <= 2) {
-        country.getText()!.setText(name.toUpperCase());
-        return country;
-      }
-      if (kind === 'state' && resolution > 400 && resolution < 9000) {
-        state.getText()!.setText(name);
-        return state;
-      }
-      const maxRank = resolution > 10000 ? 2 : resolution > 4000 ? 3 : resolution > 1500 ? 5 : 10;
-      if ((kind === 'city' || (kind === 'town' && resolution < 250)) && rank <= maxRank) {
-        city.getText()!.setText(name);
-        return city;
-      }
-    }
-    if (layer === 'building' && resolution < 3.5) return building;
-    if (layer === 'housenumber' && resolution < 0.48) {
-      house.setText(String(feature.get('housenumber') ?? ''));
-      return number;
-    }
-    if (layer === 'transportation_name' && resolution < 19 && feature.get('name')) {
-      label.setText(String(feature.get('name')));
-      return street;
-    }
-    if (layer !== 'transportation') return;
-    if (resolution > 150) {
-      if (resolution < 3000 && (kind === 'motorway' || kind === 'trunk')) return highway;
-      return;
-    }
-    const major = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'].includes(kind);
-    const minor = ['minor', 'residential', 'unclassified'].includes(kind);
-    if (!major && !minor && !(kind === 'service' && resolution < 3)) return;
-    const width = Math.min(
-      42,
-      Math.max(major ? 4 : minor ? 2 : 1, Math.round((major ? 15 : minor ? 8 : 4) / resolution)),
+  } else if (prefix === 'markers-next') {
+    layers.push(
+      {
+        id: `${prefix}-halo`,
+        type: 'circle',
+        source,
+        ...base,
+        paint: {
+          'circle-radius': nextHaloRadius,
+          'circle-color': '#2563eb',
+          'circle-opacity': dark ? 0.28 : 0.22,
+          'circle-pitch-alignment': 'viewport',
+        },
+      },
+      {
+        id: `${prefix}-ring`,
+        type: 'circle',
+        source,
+        ...base,
+        paint: {
+          'circle-radius': nextRingRadius,
+          'circle-color': 'rgba(0, 0, 0, 0)',
+          'circle-stroke-color': dark ? '#93c5fd' : '#2563eb',
+          'circle-stroke-width': 2,
+          'circle-stroke-opacity': 0.92,
+          'circle-pitch-alignment': 'viewport',
+        },
+      },
     );
-    const z = major ? 8 : minor ? 6 : 4;
-    const key = z + '-' + width;
-    let styles = lines.get(key);
-    if (!styles) {
-      const edge = (color: string, w: number, zIndex: number) =>
-        new Style({ stroke: new Stroke({ color, width: w }), zIndex });
-      styles = [
-        edge(outline, width + 1.7, z),
-        edge(major ? (dark ? '#5b6b80' : '#fff9eb') : roadColor, width, z + 1),
-      ];
-      lines.set(key, styles);
-    }
-    return styles;
+  } else if (prefix === 'markers-van') {
+    layers.push({
+      id: `${prefix}-ring`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': 17,
+        'circle-color': 'rgba(0, 0, 0, 0)',
+        'circle-stroke-color': foreground,
+        'circle-stroke-width': 2.2,
+        'circle-pitch-alignment': 'viewport',
+      },
+    });
+  }
+  const prominent = highlighted || prefix === 'markers-next' || prefix === 'markers-van';
+  layers.push(
+    {
+      id: `${prefix}-circle`,
+      type: 'circle',
+      source,
+      ...base,
+      paint: {
+        'circle-radius': dotRadius,
+        'circle-color': ['get', 'color'],
+        'circle-stroke-color': card,
+        'circle-stroke-width': prominent ? 2.1 : 1.7,
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+    {
+      id: `${prefix}-label`,
+      type: 'symbol',
+      source,
+      ...base,
+      layout: {
+        'text-field': ['get', 'label'],
+        'text-font': ['Inter'],
+        'text-size': labelSize,
+        'text-allow-overlap': prominent,
+        'text-ignore-placement': prominent,
+        'text-padding': 0,
+      },
+      paint: {
+        'text-color': ['get', 'textColor'],
+      },
+    },
+  );
+  return layers;
+}
+
+function deliveryLineLayers(dark: boolean): LayerSpecification[] {
+  return [
+    {
+      id: 'delivery-line-casing',
+      type: 'line',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': dark ? '#0f172a' : '#ffffff',
+        'line-width': 4.5,
+        'line-opacity': ['*', ['get', 'opacity'], 0.85],
+      },
+    },
+    {
+      id: 'delivery-line',
+      type: 'line',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: {
+        'line-color': ['get', 'color'],
+        'line-width': 2.2,
+        'line-dasharray': [2.4, 2],
+        'line-opacity': ['get', 'opacity'],
+      },
+    },
+  ];
+}
+
+function deliveryPointLayers(dark: boolean): LayerSpecification[] {
+  const card = dark ? '#171c26' : '#ffffff';
+  return [
+    {
+      id: 'delivery-actual-dot',
+      type: 'circle',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 8.5,
+        'circle-color': ['get', 'color'],
+        'circle-opacity': ['get', 'opacity'],
+        'circle-stroke-color': card,
+        'circle-stroke-width': 2.2,
+        'circle-stroke-opacity': ['get', 'opacity'],
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+    {
+      id: 'delivery-actual-core',
+      type: 'circle',
+      source: DELIVERY_SOURCE,
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 3,
+        'circle-color': '#ffffff',
+        'circle-opacity': ['get', 'opacity'],
+        'circle-pitch-alignment': 'viewport',
+      },
+    },
+  ];
+}
+
+function markerLayers(dark: boolean): LayerSpecification[] {
+  return [
+    ...markerBand('markers-b1', MARKERS_SOURCE, dark, ['<=', ['get', 'priority'], 2]),
+    ...markerBand('markers-b2', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 3]),
+    ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 4]),
+    ...markerBand('markers-next', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 5]),
+    ...markerBand('markers-van', MARKERS_SOURCE, dark, ['>=', ['get', 'priority'], 6]),
+    ...deliveryLineLayers(dark),
+    ...markerBand('markers-active', ACTIVE_MARKERS_SOURCE, dark, undefined, true),
+    ...deliveryPointLayers(dark),
+  ];
+}
+
+export function emptyStyle(
+  dark: boolean,
+  markers: MarkerCollection = EMPTY_GEOJSON,
+  active: MarkerCollection = EMPTY_GEOJSON,
+  delivery: DeliveryCollection = EMPTY_DELIVERY,
+): StyleSpecification {
+  return {
+    version: 8,
+    'font-faces': { Inter: interFontUrl() },
+    sources: {
+      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+      [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
+    },
+    layers: [
+      {
+        id: 'background',
+        type: 'background',
+        paint: { 'background-color': dark ? '#1e2b3c' : '#eef2f6' },
+      },
+      ...markerLayers(dark),
+    ],
+  };
+}
+
+export function streetStyle(
+  dark: boolean,
+  source: VectorSourceSpecification,
+  markers: MarkerCollection = EMPTY_GEOJSON,
+  active: MarkerCollection = EMPTY_GEOJSON,
+  delivery: DeliveryCollection = EMPTY_DELIVERY,
+): StyleSpecification {
+  const bg = dark ? '#1e2b3c' : '#eef2f6';
+  const land = dark ? '#1b2535' : '#eceff3';
+  const park = dark ? '#17392f' : '#d8eadc';
+  const water = dark ? '#103454' : '#b6d9f7';
+  const building = dark ? '#303e51' : '#dce2e9';
+  const roadColor = dark ? '#435269' : '#ffffff';
+  const majorColor = dark ? '#5b6b80' : '#fff9eb';
+  const outline = dark ? '#131e2f' : '#ced5df';
+  const placeHalo = dark ? '#172333ee' : '#f5f8fcee';
+  const streetHalo = dark ? '#213045ed' : '#fffffff0';
+
+  const layers: LayerSpecification[] = [
+    { id: 'background', type: 'background', paint: { 'background-color': bg } },
+    {
+      id: 'landcover-land',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landcover',
+      filter: nonParkFilter,
+      paint: { 'fill-color': land },
+    },
+    {
+      id: 'landuse-land',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landuse',
+      filter: nonParkFilter,
+      paint: { 'fill-color': land },
+    },
+    {
+      id: 'landcover-park',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landcover',
+      filter: parkFilter,
+      paint: { 'fill-color': park },
+    },
+    {
+      id: 'landuse-park',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'landuse',
+      filter: parkFilter,
+      paint: { 'fill-color': park },
+    },
+    {
+      id: 'water',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'water',
+      paint: { 'fill-color': water },
+    },
+    {
+      id: 'building',
+      type: 'fill',
+      source: SOURCE,
+      'source-layer': 'building',
+      minzoom: 14.4,
+      paint: { 'fill-color': building },
+    },
+    {
+      id: 'boundary-state',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'boundary',
+      maxzoom: 11.6,
+      filter: ['all', ['==', ['get', 'admin_level'], 4], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': dark ? '#53647c' : '#b8c3d2', 'line-width': 1 },
+    },
+    {
+      id: 'boundary-country',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'boundary',
+      maxzoom: 11.6,
+      filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
+      paint: { 'line-color': dark ? '#808da2' : '#929fb3', 'line-width': 1.5 },
+    },
+    {
+      id: 'highway-overview',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 4.7,
+      maxzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]],
+      paint: { 'line-color': dark ? '#3c4c63' : '#ffffff', 'line-width': 1.3 },
+    },
+    {
+      id: 'road-service-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 14.6,
+      filter: ['==', ['get', 'class'], 'service'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 3.2, 17, 7.5, 20, 26],
+      },
+    },
+    {
+      id: 'road-service',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 14.6,
+      filter: ['==', ['get', 'class'], 'service'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': roadColor,
+        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 1.5, 17, 5.8, 20, 24],
+      },
+    },
+    {
+      id: 'road-minor-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          3.5,
+          13,
+          4.2,
+          15,
+          7.2,
+          17,
+          18,
+          19.5,
+          44,
+        ],
+      },
+    },
+    {
+      id: 'road-minor',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': roadColor,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          2,
+          13,
+          2.6,
+          15,
+          5.5,
+          17,
+          16.2,
+          19.5,
+          42,
+        ],
+      },
+    },
+    {
+      id: 'road-major-casing',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': outline,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          5.7,
+          13,
+          6.8,
+          15,
+          11.2,
+          17,
+          27,
+          19,
+          44,
+        ],
+      },
+    },
+    {
+      id: 'road-major',
+      type: 'line',
+      source: SOURCE,
+      'source-layer': 'transportation',
+      minzoom: 9,
+      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': majorColor,
+        'line-width': [
+          'interpolate',
+          ['exponential', 2],
+          ['zoom'],
+          9,
+          4,
+          13,
+          5.1,
+          15,
+          9.5,
+          17,
+          25,
+          19,
+          42,
+        ],
+      },
+    },
+    {
+      id: 'housenumber',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'housenumber',
+      minzoom: 17.3,
+      filter: ['has', 'housenumber'],
+      layout: {
+        'text-field': ['to-string', ['get', 'housenumber']],
+        'text-font': ['Inter'],
+        'text-size': 10,
+      },
+      paint: { 'text-color': dark ? '#aab6c6' : '#697789' },
+    },
+    {
+      id: 'street-label',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'transportation_name',
+      minzoom: 12,
+      filter: ['has', 'name'],
+      layout: {
+        'symbol-placement': 'line',
+        'symbol-spacing': 340,
+        'text-field': ['to-string', ['get', 'name']],
+        'text-font': ['Inter'],
+        'text-size': 11,
+        'text-max-angle': 30,
+      },
+      paint: {
+        'text-color': dark ? '#d1dbe9' : '#516071',
+        'text-halo-color': streetHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-state',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      minzoom: 3.1,
+      maxzoom: 7.6,
+      filter: ['==', ['get', 'class'], 'state'],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-font': ['Inter'],
+        'text-size': 11,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#8fa3bf' : '#75869e',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-city',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      maxzoom: 12,
+      filter: [
+        'all',
+        [
+          'any',
+          ['==', ['get', 'class'], 'city'],
+          ['all', ['==', ['get', 'class'], 'town'], ['>=', ['zoom'], 8.3]],
+        ],
+        [
+          '<=',
+          ['coalesce', ['to-number', ['get', 'rank']], 99],
+          ['step', ['zoom'], 2, 3, 3, 4.3, 5, 5.7, 10],
+        ],
+      ],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-font': ['Inter'],
+        'text-size': 12,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#e0e8f4' : '#394c65',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    {
+      id: 'place-country',
+      type: 'symbol',
+      source: SOURCE,
+      'source-layer': 'place',
+      maxzoom: 4.7,
+      filter: [
+        'all',
+        ['==', ['get', 'class'], 'country'],
+        ['<=', ['coalesce', ['to-number', ['get', 'rank']], 99], 2],
+      ],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
+        'text-transform': 'uppercase',
+        'text-font': ['Inter'],
+        'text-size': 15,
+        'text-padding': 4,
+      },
+      paint: {
+        'text-color': dark ? '#c8d3e4' : '#53647d',
+        'text-halo-color': placeHalo,
+        'text-halo-width': 1.5,
+      },
+    },
+    ...markerLayers(dark),
+  ];
+
+  return {
+    version: 8,
+    'font-faces': { Inter: interFontUrl() },
+    sources: {
+      [SOURCE]: source,
+      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
+      [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
+    },
+    layers,
   };
 }

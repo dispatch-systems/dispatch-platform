@@ -19,7 +19,8 @@ use super::capture::{
     itineraries_listed,
 };
 use super::protocol::{
-    CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, itinerary_path, owned_by, parsed,
+    CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, TR_DETAILS, itinerary_path, owned_by,
+    parsed,
 };
 use crate as cortex;
 use crate::connection::{
@@ -64,6 +65,22 @@ const PAGE_LIMIT: usize = 8 * 1024 * 1024;
 const KEY_BYTES: usize = 1024;
 /// The application's name for itself, on every request it signs.
 const USER_REF: &str = "cortex-webapp-user";
+
+/// One task asked of Cortex's `trDetails` endpoint.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskDetailQuery {
+    pub tr_id: String,
+    pub task_type: String,
+}
+
+/// Tote bag label, customer delivery notes, and access codes returned by `trDetails`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TaskDetail {
+    pub tr_id: String,
+    pub bag: Option<String>,
+    pub notes: Vec<String>,
+    pub access_codes: Vec<String>,
+}
 
 /// The itineraries a reader wants of a day, each by its id and driver, as it finds them in the
 /// day's list, which it is handed whole. Its error ends the read.
@@ -173,10 +190,20 @@ impl Key {
         })
     }
     /// The address and headers of a GET of `endpoint` with `params`, signed as the
-    /// application signs it: method, path, the query sorted by name, the session and the
-    /// moment, with the session's key.
+    /// application signs it.
     fn sign(
         &self,
+        origin: &str,
+        endpoint: &str,
+        params: &[(&str, &str)],
+    ) -> (String, Vec<(String, String)>) {
+        self.sign_method("GET", origin, endpoint, params)
+    }
+    /// The address and headers of a signed Cortex execution request: method, path, the
+    /// query sorted by name, the session and the moment, with the session's key.
+    fn sign_method(
+        &self,
+        method: &str,
         origin: &str,
         endpoint: &str,
         params: &[(&str, &str)],
@@ -188,7 +215,7 @@ impl Key {
             .finish();
         let stamp = now().to_string();
         let canonical = [
-            "GET",
+            method,
             endpoint,
             &query,
             &format!("x-cortex-session:{}", self.session),
@@ -200,8 +227,13 @@ impl Key {
         let mut mac = <Hmac<sha2::Sha256> as KeyInit>::new_from_slice(self.secret.as_bytes())
             .expect("HMAC takes a key of any length");
         mac.update(canonical.as_bytes());
+        let url = if query.is_empty() {
+            format!("{origin}{endpoint}")
+        } else {
+            format!("{origin}{endpoint}?{query}")
+        };
         (
-            format!("{origin}{endpoint}?{query}"),
+            url,
             vec![
                 ("user-ref".into(), USER_REF.into()),
                 (
@@ -467,6 +499,53 @@ impl Native {
         .await
     }
 
+    /// Whether the account gate for `scope` is currently cooling down or narrowed by a throttle.
+    /// Background callers check this before scheduling opportunistic reads.
+    pub fn gate_constrained(&self, scope: &Scope) -> bool {
+        let gate = gate::of(&self.origin, &scope.provider);
+        gate.cooling() || gate.narrowed()
+    }
+
+    /// Reads tote bags, customer notes, and access codes for `tasks` on one RMS route via
+    /// `POST /operations/execution/api/tasks/trDetails`, sharing the account throttle gate.
+    pub async fn read_task_details(
+        &mut self,
+        scope: &Scope,
+        check: &Authority,
+        rms_route_id: &str,
+        tasks: &[TaskDetailQuery],
+    ) -> std::result::Result<Vec<TaskDetail>, Failure> {
+        use super::capture::token;
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !token(rms_route_id, 128) {
+            return Err(Failure::Invalid);
+        }
+        let entries: Vec<Value> = tasks
+            .iter()
+            .filter(|q| token(&q.tr_id, 128) && token(&q.task_type, 64))
+            .map(|q| json!({ "trId": q.tr_id, "taskType": q.task_type }))
+            .collect();
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let body = json!({
+            "documentId": rms_route_id,
+            "documentType": "RMSRoute",
+            "trIdAndTaskTypes": entries,
+        })
+        .to_string();
+        self.keyed(scope, check, None, move |reading| {
+            let body = body.clone();
+            Box::pin(async move {
+                let wire = reading.post_json(TR_DETAILS, body, MAX_BODY).await?;
+                decoded(wire, MAX_BODY, parse_task_details).await
+            })
+        })
+        .await
+    }
+
     /// The day's list for `scope`, and of its itineraries those `wanted` picks from it, each
     /// its driver's: for a reader that needs only some routes of a day, as the meal collection
     /// does.
@@ -675,6 +754,20 @@ impl Reading<'_> {
                 self.throttle.refused(endpoint, error)
             })
     }
+    /// `endpoint` posted as JSON, signed and downloaded as it came.
+    async fn post_json(
+        &self,
+        endpoint: &'static str,
+        body: String,
+        limit: usize,
+    ) -> std::result::Result<Wire, Failure> {
+        let _admitted = self.throttle.admitted(self.check).await?;
+        let (url, headers) = self.key.sign_method("POST", self.origin, endpoint, &[]);
+        self.http
+            .post_wire(&url, body, &headers, &self.referer, limit)
+            .await
+            .map_err(|error| self.throttle.refused(endpoint, error))
+    }
     /// A list, holding its `entries`, asked again while Cortex is briefly unavailable or
     /// redirects: a redirect that lasts sends the session to sign in.
     async fn list(
@@ -797,6 +890,68 @@ impl Reading<'_> {
                 failure.unwrap_or_else(|| Error::new("routes_capture_invalid", 502).into())
             })
     }
+}
+
+/// Parses Cortex's `POST /operations/execution/api/tasks/trDetails` payload into tote bag,
+/// deduplicated customer notes, and access codes per `trId`.
+fn parse_task_details(text: String) -> Result<Vec<TaskDetail>> {
+    let body = parsed(&text, "trDetails")?;
+    let mut out = Vec::new();
+    for item in body["trDetails"].as_array().into_iter().flatten() {
+        let Some(tr_id) = item["trId"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let bag = item["bagName"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= 64)
+            .map(str::to_owned);
+        let mut notes = Vec::new();
+        let mut push_note = |raw: &str| {
+            let s = raw.trim();
+            if !s.is_empty()
+                && s.len() <= 1024
+                && !notes.iter().any(|existing: &String| existing == s)
+            {
+                notes.push(s.to_owned());
+            }
+        };
+        if let Some(instructions) = item["instructions"].as_str() {
+            push_note(instructions);
+        }
+        for note in item["packageNotes"].as_array().into_iter().flatten() {
+            for content in note["noteContent"].as_array().into_iter().flatten() {
+                if let Some(s) = content.as_str() {
+                    push_note(s);
+                }
+            }
+        }
+        let access = &item["addressAccessibility"];
+        if let Some(hint) = access["deliveryHint"].as_str() {
+            push_note(hint);
+        }
+        let mut access_codes = Vec::new();
+        for code in access["accessCode"].as_array().into_iter().flatten() {
+            if let Some(s) = code.as_str().map(str::trim)
+                && !s.is_empty()
+                && s.len() <= 128
+                && !access_codes.iter().any(|existing: &String| existing == s)
+            {
+                access_codes.push(s.to_owned());
+            }
+        }
+        out.push(TaskDetail {
+            tr_id: tr_id.to_owned(),
+            bag,
+            notes,
+            access_codes,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

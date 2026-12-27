@@ -1,5 +1,6 @@
+import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import type { LiveRouteDetail, LiveRoutes } from './index.js';
+import type { LiveRouteDetail, LiveRoutes, LiveStopDetails } from './index.js';
 
 const fleet = '/api/dsp/live-routes';
 
@@ -16,4 +17,12 @@ export function useRoute(id: string | undefined, intervalSeconds: number, openin
     undefined,
     path + '@' + opening,
   );
+}
+export function fetchStopDetails(
+  routeId: string,
+  stopId: string,
+  signal?: AbortSignal,
+): Promise<LiveStopDetails> {
+  const path = fleet + '/' + encodeURIComponent(routeId) + '/stops/' + encodeURIComponent(stopId);
+  return api<LiveStopDetails>(path, undefined, signal);
 }

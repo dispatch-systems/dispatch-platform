@@ -11,6 +11,7 @@ use dispatch_core::{Error, Result};
 use dispatch_cortex::routes::{Capture, ItineraryCapture};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 /// One itinerary's own rows, and its driver's record: what the day's list gives of it alone,
 /// which is all live route data keeps, or with its response.
@@ -85,10 +86,18 @@ pub(super) fn flag(value: &Value) -> Option<i64> {
 /// the drivers it names.
 pub struct Shaper {
     summaries: Map<String, Value>,
-    people: Vec<Value>,
+    people: HashMap<String, Value>,
 }
 impl Shaper {
     pub fn new(summaries: &Value) -> Self {
+        let mut people = HashMap::new();
+        for person in summaries["transporters"].as_array().into_iter().flatten() {
+            if let Some(id) = person["transporterId"].as_str() {
+                people
+                    .entry(id.to_owned())
+                    .or_insert_with(|| person.clone());
+            }
+        }
         Self {
             summaries: summaries["itinerarySummaries"]
                 .as_array()
@@ -96,10 +105,7 @@ impl Shaper {
                 .flatten()
                 .filter_map(|v| Some((v["itineraryId"].as_str()?.to_owned(), v.clone())))
                 .collect(),
-            people: summaries["transporters"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
+            people,
         }
     }
     /// One itinerary's rows. Its stops and tasks, most of its response, are read straight into
@@ -150,9 +156,14 @@ impl Shaper {
         let summary = self.summary(id);
         let person = self
             .people
-            .iter()
-            .chain(transporters.as_array().into_iter().flatten())
-            .find(|t| t["transporterId"] == json!(transporter_id))
+            .get(transporter_id)
+            .or_else(|| {
+                transporters
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|t| t["transporterId"].as_str() == Some(transporter_id))
+            })
             .cloned()
             .unwrap_or(Value::Null);
         let driver_name = match (text(&person["firstName"]), text(&person["lastName"])) {
@@ -192,13 +203,19 @@ impl Shaper {
     /// day's list's record of them, else `own`'s, the drivers the itinerary's response names; none
     /// when neither shows one.
     pub(super) fn work_phone(&self, driver: &str, own: &Value) -> Option<String> {
-        let shown = |records: &[Value]| {
-            let record = records
-                .iter()
-                .find(|r| r["transporterId"] == json!(driver))?;
-            digits(record["workPhoneNumber"].as_str()?)
-        };
-        shown(&self.people).or_else(|| shown(own.as_array().map_or(&[], Vec::as_slice)))
+        if let Some(phone) = self
+            .people
+            .get(driver)
+            .and_then(|r| r["workPhoneNumber"].as_str())
+            .and_then(digits)
+        {
+            return Some(phone);
+        }
+        own.as_array()?
+            .iter()
+            .find(|r| r["transporterId"].as_str() == Some(driver))
+            .and_then(|r| r["workPhoneNumber"].as_str())
+            .and_then(digits)
     }
 }
 

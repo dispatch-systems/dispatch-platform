@@ -1,8 +1,38 @@
-import { useState } from 'react';
-import { ChevronDown, MapPinOff, Package, Smartphone, Truck } from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  MapPinOff,
+  Package,
+  Smartphone,
+  Truck,
+} from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveDriver } from '../api/index.js';
-import { initials, pace, paceLabel, paces, valid, type Clock, type Pace } from './model.js';
+import type { HoverStore } from './hover.js';
+import {
+  defaultSortDir,
+  driverSorts,
+  initials,
+  pace,
+  paceLabel,
+  paces,
+  sortDrivers,
+  valid,
+  type Clock,
+  type DriverSort,
+  type Pace,
+  type SortDir,
+} from './model.js';
 
 function Progress({ driver: d }: { driver: LiveDriver }) {
   const percent = (n: number) => Math.max(0, Math.min(100, (n * 100) / Math.max(1, d.total))) + '%';
@@ -28,7 +58,10 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
       <div className="lr-line">
         <Face driver={d} />
         <div className="lr-grow">
-          <h2>{d.name}</h2>
+          <div className="lr-line lr-summary-title">
+            <h2>{d.name}</h2>
+            <span className="lr-badge">{paceLabel(d)}</span>
+          </div>
           <div className="lr-meta">
             {d.route && <strong>{d.route}</strong>}
             {d.van && (
@@ -45,7 +78,6 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
             )}
           </div>
         </div>
-        <span className="lr-badge">{paceLabel(d)}</span>
       </div>
       <div className="lr-totals">
         <span>
@@ -61,12 +93,12 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
       <div className="lr-meta lr-packages">
         <span>
           <Package />
-          <b>{d.packages}</b> packages
+          <b>{d.packages}</b> pkgs
         </span>
         <span>
           <b>{Math.max(0, d.packages - d.delivered - d.issues)}</b> left
         </span>
-        {!!d.issues && <span className="lr-issue">{d.issues} not delivered</span>}
+        {!!d.issues && <span className="lr-issue">{d.issues} issues</span>}
       </div>
     </div>
   );
@@ -78,96 +110,190 @@ type FleetProps = {
   time: Clock;
   search: string;
   onSearch: (value: string) => void;
-  hovered?: string;
-  highlight: (id?: string) => void;
+  hover: HoverStore;
   choose: (id: string) => void;
 };
 
-export function Fleet({
+const DriverRow = memo(function DriverRow({
+  driver: d,
+  hover,
+  time,
+  choose,
+}: {
+  driver: LiveDriver;
+  hover: HoverStore;
+  time: Clock;
+  choose: (id: string) => void;
+}) {
+  const hot = useSyncExternalStore(
+    useCallback((cb) => hover.subscribeKey(d.id, cb), [hover, d.id]),
+    () => hover.get() === d.id,
+  );
+  const actual = Math.max(0, Math.min(100, (d.completed * 100) / Math.max(1, d.total)));
+  const planned =
+    d.delta != null
+      ? Math.max(0, Math.min(100, ((d.completed - d.delta) * 100) / Math.max(1, d.total)))
+      : null;
+  const behind = planned != null && planned > actual;
+  const pctLabel = d.total > 0 ? `${Math.round(actual)}% · ${paceLabel(d)}` : paceLabel(d);
+
+  return (
+    <button
+      className="lr-driver"
+      data-pace={pace(d)}
+      data-highlight={hot}
+      onPointerEnter={() => hover.set(d.id)}
+      onPointerLeave={() => hover.clear(d.id)}
+      onClick={() => choose(d.id)}
+    >
+      <span className="lr-driver-top">
+        {d.route && <strong className="lr-route-chip">{d.route}</strong>}
+        <b>{d.name}</b>
+        {!valid(d.position) && <MapPinOff size={14} aria-label="Position unavailable" />}
+        <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
+      </span>
+      <span className="lr-bar" aria-hidden="true">
+        {behind && (
+          <span
+            className="lr-bar-gap"
+            style={{ left: `${actual}%`, width: `${planned - actual}%` }}
+          />
+        )}
+        <span className="lr-bar-fill" style={{ width: `${actual}%` }} />
+        {planned != null && <i className="lr-bar-tick" style={{ left: `${planned}%` }} />}
+        <span className="lr-bar-lbl">
+          <span>{pctLabel}</span>
+          <span>
+            {d.completed}/{d.total}
+          </span>
+        </span>
+      </span>
+      <span className="lr-driver-sub">
+        <span>
+          <strong>
+            {d.delivered}/{d.packages}
+          </strong>{' '}
+          deliveries
+          {!!d.issues && (
+            <>
+              {' · '}
+              <span className="lr-issue">
+                {d.issues} {d.issues === 1 ? 'issue' : 'issues'}
+              </span>
+            </>
+          )}
+        </span>
+        {d.van && (
+          <span className="lr-van">
+            <Truck size={11} />
+            Van {d.van}
+          </span>
+        )}
+      </span>
+    </button>
+  );
+});
+
+export const Fleet = memo(function Fleet({
   drivers,
   empty,
   time,
   search,
   onSearch,
-  hovered,
-  highlight,
+  hover,
   choose,
 }: FleetProps) {
-  const [closed, setClosed] = useState<Partial<Record<Pace, boolean>>>({});
+  const [sortBy, setSortBy] = useState<DriverSort>('pace');
+  const [sortDir, setSortDir] = useState<SortDir>(defaultSortDir.pace);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const sortRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!sortRef.current?.contains(event.target as Node)) setMenuOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const sorted = useMemo(() => sortDrivers(drivers, sortBy, sortDir), [drivers, sortBy, sortDir]);
+
+  function selectSort(key: DriverSort) {
+    if (key === sortBy) {
+      setSortDir((current) => (current === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(key);
+      setSortDir(defaultSortDir[key]);
+    }
+    setMenuOpen(false);
+  }
+
+  const Direction = sortDir === 'asc' ? ArrowUp : ArrowDown;
+
   return (
     <>
-      <SearchInput
-        type="search"
-        label="Search drivers"
-        placeholder="Search drivers"
-        value={search}
-        onChange={onSearch}
-      />
-      <div className="lr-scroll" key={search}>
-        {(Object.keys(paces) as Pace[]).map((group) => {
-          const rows = drivers
-            .filter((d) => pace(d) === group)
-            .sort((a, b) => (a.delta ?? 0) - (b.delta ?? 0));
-          if (!rows.length) return null;
-          const open = !!search || !closed[group];
-          return (
-            <section className="lr-group" key={group} data-pace={group}>
-              <button
-                className="lr-group-label"
-                aria-expanded={open}
-                disabled={!!search}
-                onClick={() => setClosed({ ...closed, [group]: open })}
-              >
-                <i className="lr-swatch" />
-                {paces[group]}
-                <span>{rows.length}</span>
-                <ChevronDown size={15} />
-              </button>
-              <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
-                <div>
-                  {rows.map((d) => (
-                    <button
-                      key={d.id}
-                      className="lr-driver lr-line"
-                      data-highlight={hovered === d.id}
-                      onPointerEnter={() => highlight(d.id)}
-                      onPointerLeave={() => highlight()}
-                      onClick={() => choose(d.id)}
-                    >
-                      <Face driver={d} />
-                      <span className="lr-grow">
-                        <span className="lr-line">
-                          <b>{d.name}</b>
-                          {!valid(d.position) && (
-                            <MapPinOff size={15} aria-label="Position unavailable" />
-                          )}
-                          <span className="lr-finish">
-                            {d.finishAt != null && <>Finish {time(d.finishAt)}</>}
-                          </span>
-                        </span>
-                        <span className="lr-meta">
-                          {d.route && <strong>{d.route}</strong>}
-                          <Progress driver={d} />
-                          <span>
-                            {d.completed}/{d.total}
-                          </span>
-                          <span className="lr-badge">{paceLabel(d)}</span>
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </section>
-          );
-        })}
-        {!drivers.length && (
+      <div className="lr-search lr-fleet-tools">
+        <SearchInput
+          type="search"
+          label="Search drivers"
+          placeholder="Search drivers"
+          value={search}
+          onChange={onSearch}
+        />
+        <div className="lr-sort" ref={sortRef}>
+          <button
+            type="button"
+            className="lr-sort-trigger"
+            aria-label="Sort drivers"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            <ArrowUpDown size={13} />
+            <span>{driverSorts[sortBy]}</span>
+            <Direction size={12} />
+          </button>
+          {menuOpen && (
+            <div className="lr-sort-menu" role="menu" aria-label="Sort drivers by">
+              {(Object.keys(driverSorts) as DriverSort[]).map((key) => {
+                const active = key === sortBy;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={active}
+                    className="lr-sort-item"
+                    onClick={() => selectSort(key)}
+                  >
+                    <span>{driverSorts[key]}</span>
+                    {active && <Direction size={13} />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="lr-scroll" key={search + sortBy + sortDir}>
+        {sorted.map((d) => (
+          <DriverRow key={d.id} driver={d} hover={hover} time={time} choose={choose} />
+        ))}
+        {!sorted.length && (
           <div className="lr-empty">{empty ? 'No live routes' : 'No matching drivers'}</div>
         )}
       </div>
     </>
   );
-}
+});
 
 const filters: Pace[] = ['ahead', 'behind', 'late', 'done', 'unknown'];
 

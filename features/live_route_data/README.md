@@ -8,14 +8,14 @@ live route data is emptied once it is. Until then, or left out, it stays in live
 the next day's first read empties it. It reads within the server through core's live readers
 (`core/collection/backend/readers/`), never as jobs.
 
-- **Switch:** `live_route_data`, off for every DSP until the platform owner switches it on. It needs
+- **Switch:** `live_route_data` ("Live Routes"), off for every DSP until the platform owner switches it on. It needs
   a route source (Cortex), which switches on with it. A development or preview DSP's demo leaves it
   off, as it reads a provider: switch it on to try it, with a station and Cortex connected. In
   fixture mode each read is Cortex's fixture day, its two drivers each on a work phone of their
   own. It depends on Routes, which keeps what it reads, and on
   Cortex, which it reads.
-- The independent `live_route_data.map` switch adds Live Routes. Its `live_route_data.view`
-  permission lets a member see the map. The separate `live_route_data.manage` permission is
+- The independent `live_route_data.map` ("Maps") switch adds the Live Routes map page. Its `live_route_data.view`
+  permission ("View Maps") lets a member see the map. The separate `live_route_data.manage` permission ("Manage Live Routes") is
   for settings. Neither grants the other. Only owners hold them until a role grants them.
 - **Settings:** `live_route_data.collection`, "Collection", on its own page of Settings (Settings,
   Features, Live Route Data: `?tab=live-route-data`), behind `live_route_data.manage`
@@ -114,17 +114,29 @@ the dashboard read cache or browser.
   while keeping the map, its controls and the dispatcher's chosen view.
 - `GET /api/dsp/live-routes/{id}` opens one listed itinerary. Its native read shares the
   account gate and checks the session, member, switches, connection revision, scope and current
-  roster after admission and before returning data. A missing, stale or foreign route returns 404. The reader allows one selection at a time per DSP and shares its most recent answer
-  until another selection or the next poll. Waiting and reading together have a twelve-second
-  limit. Throttling slows the account's reads. A person challenge leaves the connection to
-  its owner as on a list read. No browser opens for a selection.
+  roster after admission and before returning data. A missing, stale or foreign route returns 404.
+  The reader caches up to 32 opened itineraries per poll across viewers, answering cached hits
+  without waiting on other viewers' reads, and clears them on the next poll or a person challenge.
+  Waiting and reading together have a twelve-second limit. Throttling slows the account's reads.
+  A person challenge leaves the connection to its owner as on a list read. No browser opens for a
+  selection.
+- `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
+  for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.
+  Captured totes and notes live in a bounded, interned in-memory shift cache (`RwLock`) shared
+  across viewers for the day; once a tote label is captured before delivery it stays sticky for
+  the shift even after Cortex clears `bagName` upon delivery, and resets on a new day or
+  connection change. While the map switch is on and the account gate is unthrottled, active routes
+  are snapshotted at most once per shift in the background so delivered stops retain their tote
+  history without polling.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
   No map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.
 
-The dashboard uses OpenLayers to draw OpenFreeMap streets. A live page requests TileJSON and
-vector tiles from `tiles.openfreemap.org` without cookies or a referrer. The tile indexes disclose
-the area in view. Driver and stop markers, addresses and package details stay in Dispatch.
+The dashboard uses MapLibre GL JS to draw OpenFreeMap streets, driver dots and stop markers on
+WebGL. A live page requests TileJSON and vector tiles from `tiles.openfreemap.org` without cookies
+or a referrer. The tile indexes disclose the area in view. Driver and stop markers, addresses and
+package details stay in Dispatch. Map labels render locally using the dashboard's bundled Inter
+font.
 The local demo uses public zoom-14 OpenFreeMap tiles from the `20261220_080001_pt` snapshot,
 columns 2893 through 2896 and rows 5980 through 5982. The street segments in
 `frontend/map/streets.json` come from those tiles. Only fictional drivers, stops and packages

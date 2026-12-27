@@ -13,7 +13,7 @@ pub use capture::{
     Capture, Collection, Compressed, Encoding, ItineraryCapture, JOB_KIND, Lists, MAX_BODY,
     MAX_CAPTURE_BYTES, MAX_ITINERARIES, Mode, Request, fixture, listed, token,
 };
-pub use native::{Failure, Native, Wanted};
+pub use native::{Failure, Native, TaskDetail, TaskDetailQuery, Wanted};
 use serde::{Deserialize, Serialize};
 
 /// How a day's itineraries are read.

@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) const SUMMARIES: &str = "/operations/execution/api/summaries";
 pub(super) const ROUTE_SUMMARIES: &str = "/operations/execution/api/route-summaries";
 pub(super) const ITINERARY: &str = "/operations/execution/api/itineraries/";
+pub(super) const TR_DETAILS: &str = "/operations/execution/api/tasks/trDetails";
 /// Where the application's API action asks for itinerary `id`.
 pub(crate) fn itinerary_path(id: &str) -> String {
     format!(

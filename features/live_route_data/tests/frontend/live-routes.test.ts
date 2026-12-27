@@ -1,7 +1,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { LiveDriver, LiveParcel, LiveStop } from '../../api/index.js';
-import { pace, paceLabel, stopState, valid, visibleStops } from '../../frontend/model.js';
+import {
+  deliveryScans,
+  distanceFeet,
+  formatDistance,
+  formatOutcome,
+  formatReason,
+  issueCode,
+  nextStop,
+  pace,
+  paceLabel,
+  parseTote,
+  sortDrivers,
+  stopIssueTags,
+  stopLocations,
+  stopState,
+  valid,
+  visibleStops,
+} from '../../frontend/model.js';
+
+const baseParcel: LiveParcel = {
+  id: '1',
+  tracking: 'TBA012',
+  addressId: null,
+  address: null,
+  plannedPosition: null,
+  driverAid: null,
+  tote: null,
+  notes: [],
+  accessCodes: [],
+  animal: false,
+  detailsLoaded: true,
+  status: 'delivered',
+  reason: null,
+  startAt: null,
+  endAt: null,
+  executedAt: null,
+  position: null,
+  task: null,
+};
 
 const driver: LiveDriver = {
   id: 'one',
@@ -36,17 +74,7 @@ test('completed routes override pace and the actual gap wins over a general risk
 });
 
 test('a partially delivered stop stays in Issues and either tracking number finds the whole stop', () => {
-  const parcel: LiveParcel = {
-    id: '1',
-    tracking: 'TBA012',
-    status: 'delivered',
-    order: null,
-    reason: null,
-    startAt: null,
-    endAt: null,
-    executedAt: null,
-    task: null,
-  };
+  const parcel: LiveParcel = { ...baseParcel };
   const partial: LiveStop = {
     id: 'a',
     number: 7,
@@ -74,12 +102,211 @@ test('a partially delivered stop stays in Issues and either tracking number find
     number: 1,
     packages: [{ ...parcel, id: '5', task: 'PICK_UP', status: 'picked_up' }],
   };
-  const stops = [pickup, partial, delivered, left];
+  const stops = [left, pickup, delivered, partial];
   assert.equal(stopState(pickup), 'completed');
   assert.equal(stopState(partial), 'issue');
+  assert.equal(nextStop(stops), left);
+  assert.equal(nextStop([pickup, delivered, partial]), undefined);
+  assert.deepEqual(visibleStops(stops, 'all', ''), [pickup, partial, delivered, left]);
   assert.deepEqual(visibleStops(stops, 'completed', ''), [delivered, pickup]);
   assert.deepEqual(visibleStops(stops, 'left', ''), [left]);
   assert.deepEqual(visibleStops(stops, 'left', 'tba012'), [pickup, partial]);
   for (const query of ['tba345', '#7'])
     assert.deepEqual(visibleStops(stops, 'left', query), [partial]);
+});
+
+test('deliveryScans clusters nearby scan points and flags far or issue scans', () => {
+  const planned = { latitude: 43.62, longitude: -116.39 };
+  const closeA = { latitude: 43.6201, longitude: -116.39 };
+  const closeB = { latitude: 43.620105, longitude: -116.39 };
+  const far = { latitude: 43.6205, longitude: -116.39 };
+  const base: LiveParcel = {
+    ...baseParcel,
+    id: 'p1',
+    tracking: 'TBA1',
+    executedAt: 1,
+    position: closeA,
+    task: 'Delivery',
+  };
+  const stop: LiveStop = {
+    id: 's1',
+    number: 10,
+    address: '100 Main St',
+    position: planned,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [base, { ...base, id: 'p2', position: closeB }, { ...base, id: 'p3', position: far }],
+  };
+  const scans = deliveryScans(stop);
+  assert.equal(scans.length, 2);
+  assert.equal(scans[0]!.far, false);
+  assert.equal(scans[1]!.far, true);
+  assert.ok(distanceFeet(planned, closeA) > 30 && distanceFeet(planned, closeA) < 45);
+  assert.equal(formatDistance(38.4), '38 ft');
+  assert.equal(formatDistance(1584), '0.3 mi');
+});
+
+test('sortDrivers orders by pace, natural route code, name, finish time, stops left and issues', () => {
+  const a: LiveDriver = {
+    ...driver,
+    id: 'a',
+    name: 'Zoe Ray',
+    route: 'CX10',
+    delta: 5,
+    completed: 12,
+    total: 20,
+    finishAt: 300,
+    issues: 0,
+  };
+  const b: LiveDriver = {
+    ...driver,
+    id: 'b',
+    name: 'Amy Lin',
+    route: 'CX2',
+    delta: -12,
+    completed: 5,
+    total: 25,
+    finishAt: 500,
+    issues: 3,
+  };
+  const c: LiveDriver = {
+    ...driver,
+    id: 'c',
+    name: 'Max Cole',
+    route: null,
+    delta: null,
+    pace: null,
+    completed: 10,
+    total: 15,
+    finishAt: null,
+    issues: 1,
+  };
+  const ids = (list: LiveDriver[]) => list.map((d) => d.id);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'asc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'desc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'route', 'asc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'route', 'desc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'name', 'asc')), ['b', 'c', 'a']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'finish', 'asc')), ['a', 'b', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'left', 'desc')), ['b', 'a', 'c']);
+  assert.deepEqual(ids(sortDrivers([a, b, c], 'issues', 'desc')), ['b', 'c', 'a']);
+});
+
+test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and deduplicate per stop', () => {
+  assert.equal(issueCode('ACCESS_PROBLEM'), 'UTA');
+  assert.equal(issueCode('ADDRESS_NOT_FOUND'), 'UTL');
+  assert.equal(issueCode('INCORRECT_ADDRESS'), 'UTL');
+  assert.equal(issueCode('NO_SECURE_LOCATION'), 'NSL');
+  assert.equal(issueCode('BAD_WEATHER'), 'BW');
+  assert.equal(issueCode('UNSAFE_DUE_TO_DOG'), 'DOG');
+  assert.equal(issueCode('DAMAGED'), 'DAM');
+  assert.equal(issueCode('MISSING'), 'Missing');
+  assert.equal(issueCode('LOST'), 'Missing');
+  assert.equal(issueCode('OUT_OF_DELIVERY_TIME'), 'OODT');
+  assert.equal(issueCode('OUT_OF_DRIVE_TIME'), 'OODT');
+  assert.equal(issueCode('PAST_DELIVERY_WINDOW'), 'OODT');
+  assert.equal(issueCode('BUSINESS_CLOSED'), 'BC');
+  assert.equal(issueCode('CUSTOMER_UNAVAILABLE'), 'CU');
+  assert.equal(issueCode('CUSTOMER_REFUSED'), 'CR');
+  assert.equal(issueCode('LOCKER_FULL'), 'LF');
+  assert.equal(issueCode('LOCKER_ISSUE'), 'LI');
+  assert.equal(issueCode('OTP_UNAVAILABLE'), 'OTP');
+  assert.equal(issueCode('ORDER_CANCELLED'), 'CAN');
+  assert.equal(issueCode('PICKUP_FAILED'), 'Pickup Failed');
+  assert.equal(issueCode('INACCESSIBLE_DELIVERY_LOCATION'), 'UTA');
+  assert.equal(issueCode('MISSING_OR_INCORRECT_ACCESS_CODE'), 'UTA');
+  assert.equal(issueCode('OBJECT_MISSING'), 'Missing');
+  assert.equal(issueCode('TR_CANCELLED'), 'CAN');
+  assert.equal(issueCode('NO_LOCKER_AVAILABLE'), 'LF');
+  assert.equal(issueCode('OTP_NOT_AVAILABLE'), 'OTP');
+  assert.equal(formatReason('BUSINESS_CLOSED'), 'Business closed');
+  assert.equal(formatReason('OTP_UNAVAILABLE'), 'OTP unavailable');
+  assert.equal(
+    formatOutcome({ ...baseParcel, status: 'delivered', reason: 'DELIVERED_TO_DOORSTEP' }),
+    'Front door',
+  );
+  assert.equal(
+    formatOutcome({ ...baseParcel, status: 'delivered', reason: 'DELIVERED_TO_MAIL_ROOM' }),
+    'Mailroom',
+  );
+  assert.deepEqual(parseTote('Yellow 427'), { color: '#eab308', label: 'YEL 427' });
+  assert.deepEqual(parseTote('Green 118'), { color: '#10b981', label: 'GRE 118' });
+  assert.equal(parseTote('N/A'), null);
+  const parcel: LiveParcel = {
+    ...baseParcel,
+    id: '1',
+    tracking: 'TBA1',
+    status: 'issue',
+    reason: 'ACCESS_PROBLEM',
+    task: 'Delivery',
+  };
+  const p1Planned = { latitude: 43.62, longitude: -116.39 };
+  const p2Planned = { latitude: 43.6202, longitude: -116.39 };
+  const stop: LiveStop = {
+    id: 's1',
+    number: 46,
+    address: '722 N Crestmont Dr',
+    position: p1Planned,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [
+      {
+        ...parcel,
+        address: '722 N Crestmont Dr',
+        plannedPosition: p1Planned,
+        position: { latitude: 43.62008, longitude: -116.39 },
+        notes: ['Gate #12'],
+        accessCodes: ['#12'],
+        animal: true,
+      },
+      {
+        ...parcel,
+        id: '2',
+        reason: 'ACCESS_PROBLEM',
+        address: '722 N Crestmont Dr',
+        notes: ['Gate #12'],
+      },
+      {
+        ...parcel,
+        id: '3',
+        reason: 'DAMAGED',
+        address: '726 N Crestmont Dr',
+        plannedPosition: p2Planned,
+      },
+      {
+        ...parcel,
+        id: '4',
+        status: 'delivered',
+        reason: 'DELIVERED_TO_DOORSTEP',
+        address: '726 N Crestmont Dr',
+        plannedPosition: p2Planned,
+        position: { latitude: 43.6203, longitude: -116.39 },
+      },
+    ],
+  };
+  assert.deepEqual(stopIssueTags(stop), [
+    { code: 'UTA', full: 'Access problem' },
+    { code: 'DAM', full: 'Damaged' },
+  ]);
+  const grouped = stopLocations(stop);
+  assert.equal(grouped.multiLocation, true);
+  assert.equal(grouped.animal, true);
+  assert.equal(grouped.groups.length, 2);
+  assert.equal(grouped.groups[0]!.index, 1);
+  assert.equal(grouped.groups[1]!.index, 2);
+  assert.deepEqual(grouped.groups[1]!.planned, p2Planned);
+  assert.equal(grouped.groups[0]!.scans[0]!.locIndex, 1);
+  assert.equal(grouped.groups[1]!.scans[0]!.locIndex, 2);
+  assert.ok(grouped.groups[0]!.maxFeet! > 20 && grouped.groups[0]!.maxFeet! < 40);
+  assert.deepEqual(grouped.groups[0]!.notes, ['Gate #12']);
+  assert.deepEqual(grouped.groups[0]!.accessCodes, ['#12']);
+  // Distinct addressIds keep separate locations even when display strings match.
+  const sameTextStop: LiveStop = {
+    ...stop,
+    packages: [
+      { ...parcel, id: 'u1', addressId: 'addr-1', address: '123 Main St' },
+      { ...parcel, id: 'u2', addressId: 'addr-2', address: '123 Main St' },
+    ],
+  };
+  assert.equal(stopLocations(sameTextStop).groups.length, 2);
 });

@@ -1,29 +1,70 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, Minus, Plus, Scan, Package } from 'lucide-react';
-import Map from 'ol/Map.js';
-import View from 'ol/View.js';
-import { zoomByDelta } from 'ol/interaction/Interaction.js';
-import { defaults } from 'ol/interaction/defaults.js';
-import { easeOut } from 'ol/easing.js';
+import {
+  Map as MapLibreMap,
+  type GeoJSONSource,
+  type VectorSourceSpecification,
+} from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
-import { initials, pace, paceLabel, stopState, valid } from '../model.js';
-import { duration, focus, project } from './camera.js';
-import { streets, sampleExtent } from './tiles.js';
+import type { HoverStore } from '../hover.js';
+import {
+  formatDistance,
+  initials,
+  nextStop,
+  pace,
+  paceLabel,
+  stopLocations,
+  stopState,
+  valid,
+  type DeliveryScan,
+  type Pace,
+  type StopLocationGroup,
+  type StopState,
+} from '../model.js';
+import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
+import {
+  ACTIVE_MARKERS_SOURCE,
+  DELIVERY_SOURCE,
+  EMPTY_DELIVERY,
+  EMPTY_GEOJSON,
+  MARKER_HIT_LAYERS,
+  MARKERS_SOURCE,
+  emptyStyle,
+  streetStyle,
+  type DeliveryCollection,
+  type DeliveryFeature,
+  type MarkerCollection,
+  type MarkerFeature,
+} from './style.js';
+import { sampleBounds, tileSource, transformTileRequest } from './tiles.js';
 
-type Marker = {
-  key: string;
-  position: LivePoint;
-  content: ReactNode;
-  priority: number;
-  tip: boolean;
+type MarkerRecord = {
+  id: string;
+  kind: 'driver' | 'van' | 'stop';
+  lngLat: [number, number];
+  title: string;
+  packages?: number;
+  stop?: LiveStop;
+  feature: MarkerFeature;
 };
-type FleetCamera = {
+
+type FleetCamera = CameraTarget & {
   key: 'overview' | 'fleet';
-  center: number[];
-  resolution: number;
-  size: number[];
+  width: number;
+  height: number;
 };
+
 type Props = {
   fixture: boolean;
   loading: boolean;
@@ -31,216 +72,706 @@ type Props = {
   driver?: LiveDriver;
   stops: LiveStop[];
   stop?: LiveStop;
-  hovered?: string;
-  highlight: (id?: string) => void;
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
+  hover: HoverStore;
   chooseDriver: (id?: string) => void;
   chooseStop: (stop: LiveStop) => void;
   legend: ReactNode;
 };
 
-function markers({
+const PACE_COLORS: Record<Pace, { color: string; textColor: string }> = {
+  ahead: { color: '#088357', textColor: '#ffffff' },
+  behind: { color: '#ffcf33', textColor: '#513601' },
+  late: { color: '#d42f42', textColor: '#ffffff' },
+  done: { color: '#2062e5', textColor: '#ffffff' },
+  unknown: { color: '#687280', textColor: '#ffffff' },
+};
+
+const STATE_COLORS: Record<StopState, string> = {
+  left: '#088357',
+  issue: '#d42f42',
+  completed: '#687280',
+};
+const NEXT_STOP_COLOR = '#2563eb';
+
+const darkTheme = () => document.documentElement.dataset.theme === 'dark';
+
+function stopDiameter(zoom: number) {
+  if (zoom <= 12.5) return 17;
+  if (zoom >= 18) return 27;
+  if (zoom < 14.5) return 17 + ((zoom - 12.5) / 2) * 4;
+  if (zoom < 16.5) return 21 + ((zoom - 14.5) / 2) * 4;
+  return 25 + ((zoom - 16.5) / 1.5) * 2;
+}
+
+function positionTip(
+  node: HTMLElement,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  size: number,
+) {
+  node.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0)';
+  node.style.setProperty('--pin-size', size.toFixed(1) + 'px');
+  node.dataset.below = String(y < 94 || (width < 540 && y < height - 82));
+  node.dataset.side = x > 268 ? 'left' : x < width - 268 ? 'right' : '';
+  node.style.setProperty('--tip-offset', Math.max(118 - x, Math.min(width - 118 - x, 0)) + 'px');
+}
+
+function buildActiveGeoJson(
+  byId: Map<string, MarkerRecord>,
+  stopId?: string,
+  hoveredId?: string,
+): MarkerCollection {
+  const features: MarkerFeature[] = [];
+  if (stopId) {
+    const active = byId.get(stopId);
+    if (active && active.kind === 'stop') features.push(active.feature);
+  }
+  if (hoveredId && hoveredId !== stopId) {
+    const hovered = byId.get(hoveredId);
+    if (hovered && hovered.kind !== 'van') features.push(hovered.feature);
+  }
+  return features.length ? { type: 'FeatureCollection', features } : EMPTY_GEOJSON;
+}
+
+function buildDeliveryGeoJson(scans: DeliveryScan[], focusLoc?: string): DeliveryCollection {
+  if (!scans.length) return EMPTY_DELIVERY;
+  const features: DeliveryFeature[] = [];
+  for (const scan of scans) {
+    const actual: [number, number] = [scan.point.longitude, scan.point.latitude];
+    const color = scan.far ? '#d42f42' : '#088357';
+    const opacity = !focusLoc || focusLoc === scan.locKey ? 1 : 0.2;
+    if (scan.planned) {
+      const planned: [number, number] = [scan.planned.longitude, scan.planned.latitude];
+      features.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: [planned, actual] },
+        properties: { color, opacity },
+      });
+    }
+    features.push({
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: actual },
+      properties: { color, opacity },
+    });
+  }
+  return features.length ? { type: 'FeatureCollection', features } : EMPTY_DELIVERY;
+}
+
+function setGeoJson(
+  scene: MapLibreMap | null,
+  sourceId: string,
+  data: MarkerCollection | DeliveryCollection,
+) {
+  const source = scene?.getSource<GeoJSONSource>(sourceId);
+  if (source) void source.setData(data);
+}
+
+const MapTooltips = memo(function MapTooltips({
+  hover,
+  stop,
+  groups,
+  multiLocation,
+  scans,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
+  byId,
+  overlay,
+  syncRef,
+}: {
+  hover: HoverStore;
+  stop?: LiveStop;
+  groups: StopLocationGroup[];
+  multiLocation: boolean;
+  scans: DeliveryScan[];
+  focusLoc?: string;
+  onHoverLoc: (key?: string) => void;
+  onToggleLoc: (key: string) => void;
+  byId: Map<string, MarkerRecord>;
+  overlay: HTMLDivElement;
+  syncRef: RefObject<() => void>;
+}) {
+  const stopId = stop?.id;
+  const hoveredId = useSyncExternalStore(hover.subscribe, hover.get);
+  const tips: MarkerRecord[] = [];
+  if (stopId) {
+    const active = byId.get(stopId);
+    if (active && active.kind === 'stop') tips.push(active);
+  }
+  if (hoveredId && hoveredId !== stopId) {
+    const hovered = byId.get(hoveredId);
+    if (hovered && hovered.kind !== 'van') tips.push(hovered);
+  }
+  const singlePlanned =
+    stop && !multiLocation
+      ? (groups[0]?.planned ?? (valid(stop.position) ? stop.position : null))
+      : null;
+  const showSinglePlanned = !!(singlePlanned && scans.length);
+  const plannedGroups = multiLocation ? groups.filter((g) => valid(g.planned)) : [];
+
+  useLayoutEffect(() => {
+    syncRef.current();
+  }, [
+    tips.length,
+    stopId,
+    hoveredId,
+    byId,
+    groups,
+    multiLocation,
+    scans,
+    showSinglePlanned,
+    syncRef,
+  ]);
+
+  if (!tips.length && !scans.length && !plannedGroups.length) return null;
+  return createPortal(
+    <>
+      {tips.map((tip) => (
+        <div
+          key={tip.id}
+          className="lr-tip-anchor"
+          data-marker={tip.id}
+          data-kind={tip.kind}
+          style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
+        >
+          <span className="lr-tip" role="status">
+            <span>{tip.title}</span>
+            {tip.packages != null && (
+              <>
+                <Package size={13} />
+                {tip.packages}
+              </>
+            )}
+          </span>
+        </div>
+      ))}
+      {showSinglePlanned && (
+        <div className="lr-loc-anchor" data-loc="planned" style={{ zIndex: 6 }}>
+          <span className="lr-loc-pill lr-loc-planned">Planned</span>
+        </div>
+      )}
+      {plannedGroups.map((group) => {
+        const hot = focusLoc === group.key;
+        const dim = !!focusLoc && focusLoc !== group.key;
+        return (
+          <div
+            key={`planned-${group.key}`}
+            className="lr-loc-anchor"
+            data-loc={`planned-${group.index - 1}`}
+            data-dim={dim || undefined}
+            style={{ zIndex: hot ? 8 : 6 }}
+          >
+            <button
+              type="button"
+              className="lr-loc-sq"
+              data-hot={hot || undefined}
+              aria-label={`Planned location ${group.index}: ${group.address}`}
+              onPointerEnter={() => onHoverLoc(group.key)}
+              onPointerLeave={() => onHoverLoc(undefined)}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleLoc(group.key);
+              }}
+            >
+              {group.index}
+            </button>
+          </div>
+        );
+      })}
+      {scans.map((scan, index) => {
+        const hot = multiLocation && focusLoc === scan.locKey;
+        const dim = multiLocation && !!focusLoc && focusLoc !== scan.locKey;
+        return (
+          <div
+            key={`actual-${index}`}
+            className="lr-loc-anchor"
+            data-loc={`actual-${index}`}
+            data-dim={dim || undefined}
+            style={{ zIndex: hot ? 8 : 6 }}
+          >
+            {multiLocation ? (
+              <button
+                type="button"
+                className="lr-loc-pill lr-loc-actual lr-loc-interactive"
+                data-far={scan.far || undefined}
+                data-hot={hot || undefined}
+                onPointerEnter={() => onHoverLoc(scan.locKey)}
+                onPointerLeave={() => onHoverLoc(undefined)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleLoc(scan.locKey);
+                }}
+              >
+                <span className="lr-loc-pill-num">{scan.locIndex}</span>
+                <span>Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}</span>
+              </button>
+            ) : (
+              <span className="lr-loc-pill lr-loc-actual" data-far={scan.far || undefined}>
+                Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </>,
+    overlay,
+  );
+});
+
+// The WebGL scene, interaction handlers and camera survive selection, polls and list changes.
+export const RouteMap = memo(function RouteMap({
+  fixture,
+  loading,
   drivers,
   driver,
   stops,
   stop,
-  hovered,
-  highlight,
+  focusLoc,
+  onHoverLoc,
+  onToggleLoc,
+  hover,
   chooseDriver,
   chooseStop,
+  legend,
 }: Props) {
-  const dots: Marker[] = [];
-  for (const d of driver ? [driver] : drivers) {
-    if (!valid(d.position)) continue;
-    const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
-    const face = (
-      <span className="lr-dot lr-initials" data-pace={pace(d)}>
-        {initials(d.name)}
-      </span>
-    );
-    dots.push({
-      key: 'd' + d.id,
-      tip: !driver && hovered === d.id,
-      position: d.position,
-      priority: driver ? 5 : hovered === d.id ? 8 : 1,
-      content: driver ? (
-        <span aria-label={d.name} className="lr-van">
-          {face}
-        </span>
-      ) : (
-        <button
-          type="button"
-          aria-label={title}
-          onClick={() => chooseDriver(d.id)}
-          onPointerEnter={() => highlight(d.id)}
-          onPointerLeave={() => highlight()}
-        >
-          {face}
-          {hovered === d.id && <span className="lr-tip">{title}</span>}
-        </button>
-      ),
-    });
-  }
-  for (const s of stops) {
-    if (!valid(s.position)) continue;
-    const active = stop?.id === s.id,
-      hover = hovered === s.id;
-    const state = stopState(s);
-    const title = [s.number, s.address].filter(Boolean).join(' · ');
-    dots.push({
-      key: 's' + s.id,
-      tip: active || hover,
-      position: s.position,
-      priority: hover ? 8 : active ? 7 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
-      content: (
-        <button
-          type="button"
-          aria-label={'Stop ' + title}
-          aria-pressed={active}
-          onPointerEnter={() => highlight(s.id)}
-          onPointerLeave={() => highlight()}
-          onClick={() => chooseStop(s)}
-        >
-          <span className="lr-dot lr-number" data-state={state}>
-            {s.number}
-          </span>
-          {(hover || active) && (
-            <span className="lr-tip">
-              <span>{title}</span>
-              <Package size={13} />
-              {s.packages.length}
-            </span>
-          )}
-        </button>
-      ),
-    });
-  }
-  return dots;
-}
-
-function centerPoints({ driver, drivers, stops }: Props) {
-  return driver
-    ? [driver.position, ...stops.map((s) => s.position)]
-    : drivers.map((d) => d.position);
-}
-
-// The layer, interaction handlers and camera survive selection, polls and list changes.
-export function RouteMap(props: Props) {
-  const { fixture, drivers, driver, stop, chooseDriver, legend, loading, stops } = props;
   const target = useRef<HTMLDivElement>(null);
-  const map = useRef<Map | null>(null);
-  const [overlay] = useState(() => document.createElement('div'));
+  const map = useRef<MapLibreMap | null>(null);
+  const sourceRef = useRef<VectorSourceSpecification | null>(null);
+  const [overlay] = useState(() => {
+    const el = document.createElement('div');
+    el.className = 'lr-overlay';
+    return el;
+  });
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const last = useRef<string>(undefined);
   const fleetCamera = useRef<FleetCamera>(undefined);
-  const dots = markers(props);
-  const fitted = centerPoints(props);
+  const pendingCamera = useRef<CameraTarget>(undefined);
+
+  const { markersGeoJson, byId } = useMemo(() => {
+    const features: MarkerFeature[] = [];
+    const lookup = new Map<string, MarkerRecord>();
+    const nextId = nextStop(stops)?.id;
+    for (const d of driver ? [driver] : drivers) {
+      if (!valid(d.position)) continue;
+      const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
+      const kind = driver ? 'van' : 'driver';
+      const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
+      const palette = PACE_COLORS[pace(d)];
+      const feature: MarkerFeature = {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: lngLat },
+        properties: {
+          id: d.id,
+          kind,
+          label: initials(d.name),
+          color: palette.color,
+          textColor: palette.textColor,
+          priority: kind === 'van' ? 6 : 1,
+        },
+      };
+      features.push(feature);
+      lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
+    }
+    for (const s of stops) {
+      if (!valid(s.position)) continue;
+      const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
+      const state = stopState(s);
+      const isNext = s.id === nextId;
+      const title = [s.number, s.address].filter(Boolean).join(' · ');
+      const feature: MarkerFeature = {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: lngLat },
+        properties: {
+          id: s.id,
+          kind: 'stop',
+          label: String(s.number),
+          color: isNext ? NEXT_STOP_COLOR : STATE_COLORS[state],
+          textColor: '#ffffff',
+          priority: isNext ? 5 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
+          next: isNext || undefined,
+        },
+      };
+      features.push(feature);
+      lookup.set(s.id, {
+        id: s.id,
+        kind: 'stop',
+        lngLat,
+        title,
+        packages: s.packages.length,
+        stop: s,
+        feature,
+      });
+    }
+    return {
+      markersGeoJson: features.length
+        ? ({ type: 'FeatureCollection', features } satisfies MarkerCollection)
+        : EMPTY_GEOJSON,
+      byId: lookup,
+    };
+  }, [drivers, driver, stops]);
+
+  const fitted = useMemo<(LivePoint | null)[]>(
+    () =>
+      driver ? [driver.position, ...stops.map((s) => s.position)] : drivers.map((d) => d.position),
+    [driver, drivers, stops],
+  );
+
+  const locInfo = useMemo(() => (stop ? stopLocations(stop) : null), [stop]);
+  const groups = useMemo(() => locInfo?.groups ?? [], [locInfo]);
+  const multiLocation = locInfo?.multiLocation ?? false;
+  const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
+  const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(scans, focusLoc), [scans, focusLoc]);
+
+  const markersRef = useRef(markersGeoJson);
+  markersRef.current = markersGeoJson;
+  const byIdRef = useRef(byId);
+  byIdRef.current = byId;
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  const stopIdRef = useRef(stop?.id);
+  stopIdRef.current = stop?.id;
+  const groupsRef = useRef(groups);
+  groupsRef.current = groups;
+  const scansRef = useRef(scans);
+  scansRef.current = scans;
+  const deliveryRef = useRef(deliveryGeoJson);
+  deliveryRef.current = deliveryGeoJson;
+  const hoverRef = useRef(hover);
+  hoverRef.current = hover;
+  const chooseDriverRef = useRef(chooseDriver);
+  chooseDriverRef.current = chooseDriver;
+  const chooseStopRef = useRef(chooseStop);
+  chooseStopRef.current = chooseStop;
+
+  const syncTipsRef = useRef<() => void>(() => {});
+  const syncActiveRef = useRef<() => void>(() => {});
+
   useLayoutEffect(() => {
-    const scene = new Map({
-      target: target.current!,
-      controls: [],
-      interactions: defaults({
-        altShiftDragRotate: false,
-        pinchRotate: false,
-        zoomDuration: duration(230),
-      }),
-      view: new View({
-        enableRotation: false,
-        minZoom: 2,
-        maxZoom: 21,
-        extent: fixture ? sampleExtent : undefined,
-        center: fixture ? project({ longitude: -116.39, latitude: 43.618 }) : [0, 0],
-        zoom: fixture ? 14 : 2,
-      }),
+    const container = target.current!;
+    const initialActive = buildActiveGeoJson(
+      byIdRef.current,
+      stopIdRef.current,
+      hoverRef.current.get(),
+    );
+    const scene = new MapLibreMap({
+      container,
+      style: emptyStyle(darkTheme(), markersRef.current, initialActive, deliveryRef.current),
+      attributionControl: false,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      renderWorldCopies: false,
+      minZoom: 1,
+      maxZoom: 20,
+      maxBounds: fixture ? sampleBounds : undefined,
+      center: fixture ? [-116.39, 43.618] : [0, 0],
+      zoom: fixture ? 13 : 1,
+      transformRequest: transformTileRequest,
     });
+    scene.touchZoomRotate.disableRotation();
     map.current = scene;
-    scene.getOverlayContainer()!.append(overlay);
-    // A native click can follow a drag when the same dot stays under the pointer.
-    let dragged = false;
-    const start = () => {
-      dragged = false;
+    const canvasContainer = scene.getCanvasContainer();
+    canvasContainer.append(overlay);
+
+    let width = container.clientWidth;
+    let height = container.clientHeight;
+    let dragging = false;
+    let mapHovered: string | undefined;
+
+    const syncTips = () => {
+      const count = overlay.children.length;
+      if (!count) return;
+      if (!width || !height) {
+        width = container.clientWidth;
+        height = container.clientHeight;
+        if (!width || !height) return;
+      }
+      const zoom = scene.getZoom();
+      const mapLookup = byIdRef.current;
+      const selectedStop = stopRef.current;
+      const currentGroups = groupsRef.current;
+      const currentScans = scansRef.current;
+      const singlePlannedPoint =
+        currentGroups.length === 1 && valid(currentGroups[0]!.planned)
+          ? currentGroups[0]!.planned
+          : selectedStop && valid(selectedStop.position)
+            ? selectedStop.position
+            : null;
+      const plannedPt = singlePlannedPoint
+        ? scene.project([singlePlannedPoint.longitude, singlePlannedPoint.latitude])
+        : null;
+      const firstScanPt = currentScans[0]
+        ? scene.project([currentScans[0].point.longitude, currentScans[0].point.latitude])
+        : null;
+      const stopSize = stopDiameter(zoom);
+      for (let i = 0; i < count; i++) {
+        const node = overlay.children[i] as HTMLElement;
+        const id = node.dataset.marker;
+        if (id) {
+          const item = mapLookup.get(id);
+          if (!item) continue;
+          const pixel = scene.project(item.lngLat);
+          const size = item.kind === 'stop' ? stopSize : 30;
+          positionTip(node, pixel.x, pixel.y, width, height, size);
+          continue;
+        }
+        const loc = node.dataset.loc;
+        if (loc === 'planned' && plannedPt) {
+          node.style.transform = 'translate3d(' + plannedPt.x + 'px,' + plannedPt.y + 'px,0)';
+          node.style.setProperty('--pin-size', stopSize.toFixed(1) + 'px');
+          const tipSide = plannedPt.x > 268 ? 'left' : plannedPt.x < width - 268 ? 'right' : '';
+          let pos = firstScanPt && firstScanPt.y < plannedPt.y ? 'below' : 'above';
+          if (!tipSide) pos = plannedPt.x < 96 ? 'right' : 'left';
+          else if (pos === 'above' && plannedPt.y < 52) pos = 'below';
+          else if (pos === 'below' && plannedPt.y > height - 48) pos = 'above';
+          node.dataset.pos = pos;
+          continue;
+        }
+        if (loc?.startsWith('planned-')) {
+          const group = currentGroups[Number(loc.slice(8))];
+          if (!group || !valid(group.planned)) continue;
+          const pt = scene.project([group.planned.longitude, group.planned.latitude]);
+          node.style.transform = 'translate3d(' + pt.x + 'px,' + pt.y + 'px,0)';
+          node.style.setProperty('--pin-size', '22px');
+          continue;
+        }
+        if (loc?.startsWith('actual-')) {
+          const scan = currentScans[Number(loc.slice(7))];
+          if (!scan) continue;
+          const scanPt = scene.project([scan.point.longitude, scan.point.latitude]);
+          const originPt = valid(scan.planned)
+            ? scene.project([scan.planned.longitude, scan.planned.latitude])
+            : plannedPt;
+          node.style.transform = 'translate3d(' + scanPt.x + 'px,' + scanPt.y + 'px,0)';
+          node.style.setProperty('--pin-size', '18px');
+          const dx = originPt ? scanPt.x - originPt.x : 0;
+          const dy = originPt ? scanPt.y - originPt.y : 1;
+          let pos: 'above' | 'below' | 'left' | 'right';
+          if (originPt && Math.abs(dx) > Math.abs(dy) * 1.35) {
+            pos =
+              dx >= 0
+                ? scanPt.x < width - 125
+                  ? 'right'
+                  : 'left'
+                : scanPt.x > 125
+                  ? 'left'
+                  : 'right';
+          } else {
+            pos = dy < 0 ? 'above' : 'below';
+            if (pos === 'below' && scanPt.y > height - 44) pos = 'above';
+            else if (pos === 'above' && scanPt.y < 44) pos = 'below';
+          }
+          node.dataset.pos = pos;
+        }
+      }
     };
-    const guard = (e: MouseEvent) => {
-      if (dragged && e.detail > 0) e.stopPropagation();
+
+    const syncActive = () => {
+      const activeData = buildActiveGeoJson(
+        byIdRef.current,
+        stopIdRef.current,
+        hoverRef.current.get(),
+      );
+      setGeoJson(scene, ACTIVE_MARKERS_SOURCE, activeData);
     };
-    overlay.addEventListener('pointerdown', start);
-    overlay.addEventListener('click', guard, true);
-    scene.on('pointerdrag', () => {
-      dragged = true;
+
+    syncTipsRef.current = syncTips;
+    syncActiveRef.current = syncActive;
+
+    const hitAt = (point: { x: number; y: number }): MarkerRecord | undefined => {
+      const hits = scene.queryRenderedFeatures([point.x, point.y], {
+        layers: [...MARKER_HIT_LAYERS],
+      });
+      for (const hit of hits) {
+        const props = hit.properties as Record<string, unknown> | undefined;
+        const kind = props?.kind;
+        const id = props?.id;
+        if (kind === 'van' || typeof id !== 'string') continue;
+        const record = byIdRef.current.get(id);
+        if (record) return record;
+      }
+      return undefined;
+    };
+
+    const cancelPending = () => {
+      pendingCamera.current = undefined;
+    };
+    const onResize = () => {
+      width = container.clientWidth;
+      height = container.clientHeight;
+      syncTips();
+    };
+    const clearMapHover = () => {
+      canvasContainer.style.cursor = '';
+      if (mapHovered !== undefined) {
+        const prev = mapHovered;
+        mapHovered = undefined;
+        hoverRef.current.clear(prev);
+      }
+    };
+
+    canvasContainer.addEventListener('pointerleave', clearMapHover);
+    scene.on('dragstart', () => {
+      dragging = true;
+      clearMapHover();
+      hoverRef.current.set(undefined);
+      cancelPending();
+    });
+    scene.on('dragend', () => {
+      dragging = false;
+    });
+    scene.on('wheel', cancelPending);
+    scene.on('touchstart', cancelPending);
+    scene.on('mousemove', (e) => {
+      if (dragging) return;
+      const record = hitAt(e.point);
+      const next = record?.id;
+      canvasContainer.style.cursor = next ? 'pointer' : '';
+      if (next === mapHovered) return;
+      const prev = mapHovered;
+      mapHovered = next;
+      if (next !== undefined) hoverRef.current.set(next);
+      else if (prev !== undefined) hoverRef.current.clear(prev);
+    });
+    scene.on('click', (e) => {
+      const record = hitAt(e.point);
+      if (!record) return;
+      if (record.kind === 'driver') chooseDriverRef.current(record.id);
+      else if (record.stop) chooseStopRef.current(record.stop);
     });
     scene.on('dblclick', (e) => {
-      if (e.originalEvent.target instanceof Node && overlay.contains(e.originalEvent.target))
-        e.stopPropagation();
+      cancelPending();
+      if (hitAt(e.point)) e.preventDefault();
     });
-    scene.renderSync();
+    scene.on('move', syncTips);
+    scene.on('moveend', () => {
+      pendingCamera.current = undefined;
+      syncTips();
+    });
+    scene.on('resize', onResize);
+
+    const unsubscribeHover = hoverRef.current.subscribe(() => {
+      syncActive();
+    });
+
+    const observer = new MutationObserver(() => {
+      const activeData = buildActiveGeoJson(
+        byIdRef.current,
+        stopIdRef.current,
+        hoverRef.current.get(),
+      );
+      if (sourceRef.current) {
+        scene.setStyle(
+          streetStyle(
+            darkTheme(),
+            sourceRef.current,
+            markersRef.current,
+            activeData,
+            deliveryRef.current,
+          ),
+          {
+            diff: true,
+          },
+        );
+      } else {
+        scene.setStyle(
+          emptyStyle(darkTheme(), markersRef.current, activeData, deliveryRef.current),
+        );
+      }
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
     return () => {
-      overlay.removeEventListener('pointerdown', start);
-      overlay.removeEventListener('click', guard, true);
+      unsubscribeHover();
+      observer.disconnect();
+      canvasContainer.removeEventListener('pointerleave', clearMapHover);
       overlay.remove();
-      scene.dispose();
+      scene.remove();
       map.current = null;
+      sourceRef.current = null;
       last.current = undefined;
       fleetCamera.current = undefined;
+      pendingCamera.current = undefined;
+      syncTipsRef.current = () => {};
+      syncActiveRef.current = () => {};
     };
   }, [fixture, overlay]);
 
-  useLayoutEffect(() => {
-    const scene = map.current!;
+  useEffect(() => {
+    const scene = map.current;
+    if (!scene) return;
     const controller = new AbortController();
-    void streets(fixture, controller.signal, setFailed)
-      .then((layer) => {
-        if (!controller.signal.aborted) scene.addLayer(layer);
+    const onError = (event: { error?: unknown }) => {
+      if (!controller.signal.aborted && event.error) setFailed(true);
+    };
+    scene.on('error', onError);
+    void tileSource(fixture, controller.signal)
+      .then((source) => {
+        if (controller.signal.aborted) return;
+        sourceRef.current = source;
+        const activeData = buildActiveGeoJson(
+          byIdRef.current,
+          stopIdRef.current,
+          hoverRef.current.get(),
+        );
+        scene.setStyle(
+          streetStyle(darkTheme(), source, markersRef.current, activeData, deliveryRef.current),
+        );
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => {
       controller.abort();
-      scene.getLayers().clear();
+      scene.off('error', onError);
     };
   }, [fixture, retry]);
 
+  // Push GeoJSON markers to GPU only when drivers/stops change (never on hover).
   useLayoutEffect(() => {
-    const scene = map.current!;
-    const projected = dots.map((dot) => project(dot.position));
-    // OpenLayers' render transform includes fractional zoom, drag and interrupted flights.
-    // Place the centers in that same frame, without easing or collision offsets of their own.
-    const draw = () => {
-      const view = scene.getView();
-      const size = scene.getSize();
-      const zoom = view.getZoom() ?? 0;
-      overlay.style.setProperty(
-        '--stop-size',
-        zoom < 14.5 ? '17px' : zoom < 16 ? '21px' : zoom < 18 ? '25px' : '27px',
-      );
-      projected.forEach((point, i) => {
-        const node = overlay.children[i] as HTMLElement;
-        const pixel = scene.getPixelFromCoordinate(point);
-        if (!node || !pixel || !size) return;
-        const x = pixel[0]!,
-          y = pixel[1]!;
-        node.style.transform = 'translate(' + x + 'px,' + y + 'px)';
-        if (!dots[i]?.tip) return;
-        node.dataset.below = String(y < 94 || (size[0]! < 540 && y < size[1]! - 82));
-        node.dataset.side = x > 268 ? 'left' : x < size[0]! - 268 ? 'right' : '';
-        node.style.setProperty(
-          '--tip-offset',
-          Math.max(118 - x, Math.min(size[0]! - 118 - x, 0)) + 'px',
-        );
-      });
-    };
-    scene.on('postrender', draw);
-    draw();
-    return () => scene.un('postrender', draw);
-  }, [dots, overlay]);
+    setGeoJson(map.current, MARKERS_SOURCE, markersGeoJson);
+    syncActiveRef.current();
+  }, [markersGeoJson]);
+
+  // Push delivery scan overlay when the selected stop or its scans change.
+  useLayoutEffect(() => {
+    setGeoJson(map.current, DELIVERY_SOURCE, deliveryGeoJson);
+  }, [deliveryGeoJson]);
+
+  // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
+  // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
+  const stopLat = stop?.position?.latitude;
+  const stopLng = stop?.position?.longitude;
+  useLayoutEffect(() => {
+    syncActiveRef.current();
+    const scene = map.current;
+    if (scene && stopLat != null && stopLng != null) {
+      const point: LivePoint = { latitude: stopLat, longitude: stopLng };
+      if (valid(point)) {
+        const target = reveal(scene, point);
+        if (target) pendingCamera.current = target;
+      }
+    }
+  }, [stop?.id, stopLat, stopLng]);
 
   useLayoutEffect(() => {
-    // Fit once per navigation, leaving the dispatcher's camera alone on refresh.
-    const key = driver ? JSON.stringify([driver.id, stop?.id, !!stops.length]) : 'fleet';
-    const scene = map.current!;
-    const view = scene.getView();
-    const size = scene.getSize();
-    if (!size?.[0] || !size[1] || loading || last.current === key) return;
+    // Fit once per navigation, leaving the dispatcher's camera alone on refresh or stop selection.
+    const key = driver ? JSON.stringify([driver.id, !!stops.length]) : 'fleet';
+    const scene = map.current;
+    if (!scene) return;
+    const container = scene.getContainer();
+    const width = container.clientWidth;
+    const height = container.clientHeight;
+    if (!width || !height || loading || last.current === key) return;
     const hasPoints = fitted.some(valid);
     const saved = fleetCamera.current;
     if (!driver && saved && drivers.length) {
@@ -248,14 +779,8 @@ export function RouteMap(props: Props) {
       // Mapped stops can arrive before GPS. Returning to the overview must
       // never count as fitting the first driver positions.
       const firstFit = saved.key === 'overview' && hasPoints;
-      if (!firstFit && saved.size[0] === size[0] && saved.size[1] === size[1]) {
-        view.cancelAnimations();
-        view.animate({
-          center: saved.center,
-          resolution: saved.resolution,
-          duration: duration(490),
-          easing: easeOut,
-        });
+      if (!firstFit && saved.width === width && saved.height === height) {
+        pendingCamera.current = moveCamera(scene, saved, 490);
         last.current = saved.key;
         return;
       }
@@ -266,33 +791,45 @@ export function RouteMap(props: Props) {
     if (driver && (last.current === 'overview' || last.current === 'fleet')) {
       // Opening a route cancels any fleet fit in progress. Save its destination
       // before that happens. Manual navigation cancels the fit and clears it.
-      const { center, resolution, nextCenter, nextResolution } = view.getState();
-      const camera =
-        nextCenter && nextResolution
-          ? { center: nextCenter, resolution: nextResolution }
-          : { center, resolution };
-      fleetCamera.current = { key: last.current, size, ...camera };
+      const center = scene.getCenter();
+      const camera = pendingCamera.current ?? {
+        center: [center.lng, center.lat] as [number, number],
+        zoom: scene.getZoom(),
+      };
+      fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    const selected = stop?.position;
-    const single = !!selected && valid(selected);
-    focus(scene, single ? [selected] : fitted, single, last.current !== undefined);
+    pendingCamera.current = focus(scene, fitted, last.current !== undefined);
     last.current = hasPoints ? key : 'overview';
-  }, [drivers.length, driver, stop, stops, fitted, loading]);
+  }, [drivers.length, driver, stops, fitted, loading]);
 
   function zoom(by: number) {
-    zoomByDelta(map.current!.getView(), by, undefined, duration(260));
+    const scene = map.current;
+    if (!scene) return;
+    const targetZoom = Math.max(1, Math.min(20, scene.getZoom() + by));
+    const center = scene.getCenter();
+    pendingCamera.current = moveCamera(
+      scene,
+      { center: [center.lng, center.lat], zoom: targetZoom },
+      240,
+    );
   }
+
   return (
     <section className="lr-map" aria-label="Route map">
       <div className="lr-map-target" ref={target} tabIndex={0} aria-label="Map" />
-      {createPortal(
-        dots.map((dot) => (
-          <div className="lr-marker" key={dot.key} style={{ zIndex: dot.priority }}>
-            {dot.content}
-          </div>
-        )),
-        overlay,
-      )}
+      <MapTooltips
+        hover={hover}
+        stop={stop}
+        groups={groups}
+        multiLocation={multiLocation}
+        scans={scans}
+        focusLoc={focusLoc}
+        onHoverLoc={onHoverLoc}
+        onToggleLoc={onToggleLoc}
+        byId={byId}
+        overlay={overlay}
+        syncRef={syncTipsRef}
+      />
       <div className="lr-map-top">
         {driver ? (
           <button type="button" className="lr-back" onClick={() => chooseDriver()}>
@@ -318,7 +855,9 @@ export function RouteMap(props: Props) {
         <button
           title="Fit map"
           aria-label="Fit map"
-          onClick={() => focus(map.current!, fitted, false, true)}
+          onClick={() => {
+            if (map.current) pendingCamera.current = focus(map.current, fitted, true);
+          }}
         >
           <Scan />
         </button>
@@ -344,4 +883,4 @@ export function RouteMap(props: Props) {
       </div>
     </section>
   );
-}
+});

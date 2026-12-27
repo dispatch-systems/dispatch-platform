@@ -1,9 +1,12 @@
 //! The day's live reader owns the map. The index cannot keep a stopped reader, its
 //! roster or its session alive. Only a kept poll replaces the roster.
+mod cache;
 mod shape;
 
+use cache::{RouteTaskIndex, ShiftCache};
+
 use super::{reader::READER, settings};
-use crate::api::types::{LiveRouteDetail, LiveRoutes};
+use crate::api::types::{LiveRouteDetail, LiveRoutes, LiveStopDetails};
 use dispatch_core::{
     Code, Error, Result, State,
     accounts::Context,
@@ -20,14 +23,26 @@ use dispatch_cortex::{
     routes::{self, Failure, Lists, Native, Request},
 };
 use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    collections::{BTreeMap, HashMap, VecDeque},
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
-use tokio::{sync::Mutex as AsyncMutex, time::timeout_at};
+use tokio::{
+    sync::{Mutex as AsyncMutex, Notify},
+    time::timeout_at,
+};
 
 pub(crate) const SWITCH: &str = "live_route_data.map";
 const DEADLINE: Duration = Duration::from_secs(12);
+/// Tight per-request timeout for opportunistic background tote capture so it never stalls
+/// an interactive click or live poll.
+const BG_STEP_DEADLINE: Duration = Duration::from_secs(6);
+const CACHED_ROUTES: usize = 32;
+/// Max `trId`s sent per `POST /operations/execution/api/tasks/trDetails` batch.
+const TR_DETAILS_BATCH: usize = 100;
 const NOT_FOUND: Code = Code::new("not_found");
 
 #[derive(Default)]
@@ -35,6 +50,10 @@ pub(super) struct Day {
     latest: Mutex<Option<Arc<Roster>>>,
     // Also serializes the last request of one poll with the first of the next.
     turn: Arc<AsyncMutex<()>>,
+    shift: Arc<ShiftCache>,
+    snapshotting: AtomicBool,
+    interactive_waiters: Arc<AtomicUsize>,
+    cancel_bg: Arc<Notify>,
 }
 static DAYS: Mutex<BTreeMap<String, Weak<Day>>> = Mutex::new(BTreeMap::new());
 
@@ -46,14 +65,39 @@ struct Roster {
     started: i64,
     updated: i64,
     drivers: Vec<shape::Driver>,
+    shown_with_vans: Mutex<Option<Vec<crate::api::types::LiveDriver>>>,
+    cached: Mutex<VecDeque<Arc<LiveRouteDetail>>>,
+    /// Current-poll stop membership per opened itinerary (cleared on every poll refresh).
+    route_tasks: Mutex<HashMap<String, RouteTaskIndex>>,
+    shift: Arc<ShiftCache>,
     turn: Arc<AsyncMutex<()>>,
+    interactive_waiters: Arc<AtomicUsize>,
+    cancel_bg: Arc<Notify>,
     selected: AsyncMutex<Selected>,
 }
 
 #[derive(Default)]
 struct Selected {
     native: Option<Native>,
-    detail: Option<Arc<LiveRouteDetail>>,
+}
+
+/// Signals background tote snapshots to yield/cancel while an interactive viewer needs `turn`.
+struct InteractiveGuard {
+    waiters: Arc<AtomicUsize>,
+}
+impl InteractiveGuard {
+    fn enter(roster: &Roster) -> Self {
+        roster.interactive_waiters.fetch_add(1, Ordering::AcqRel);
+        roster.cancel_bg.notify_waiters();
+        Self {
+            waiters: roster.interactive_waiters.clone(),
+        }
+    }
+}
+impl Drop for InteractiveGuard {
+    fn drop(&mut self) {
+        self.waiters.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 pub(super) struct Publication {
@@ -80,16 +124,25 @@ impl Publication {
                 started: lists.started_at,
                 updated: lists.finished_at,
                 drivers: shape::drivers(lists),
+                shown_with_vans: Mutex::new(None),
+                cached: Mutex::new(VecDeque::new()),
+                route_tasks: Mutex::new(HashMap::new()),
+                shift: day.shift.clone(),
                 turn: day.turn.clone(),
+                interactive_waiters: day.interactive_waiters.clone(),
+                cancel_bg: day.cancel_bg.clone(),
                 selected: AsyncMutex::new(Selected {
                     native: native.map(Native::following),
-                    detail: None,
                 }),
             },
         }
     }
 
     pub(super) fn publish(self, dsp: &str) {
+        self.day
+            .shift
+            .sync_shift(&self.roster.scope.date, self.roster.revision);
+        let state = self.roster.server.upgrade();
         let mut days = DAYS.lock().expect("live days");
         days.retain(|_, day| day.strong_count() != 0);
         let mut latest = self.day.latest.lock().expect("live roster");
@@ -99,6 +152,13 @@ impl Publication {
         {
             *latest = Some(Arc::new(self.roster));
             days.insert(dsp.to_owned(), Arc::downgrade(&self.day));
+        }
+        drop(latest);
+        drop(days);
+        if let Some(state) = state
+            && !state.config.fixture
+        {
+            maybe_snapshot_totes(state, dsp.to_owned(), self.day);
         }
     }
 }
@@ -169,7 +229,7 @@ pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<Live
     };
     Ok(LiveRoutes {
         drivers: match &roster {
-            Some(r) => shape::shown(db, dsp, &r.drivers)?,
+            Some(r) => r.shown(db, dsp)?,
             None => Vec::new(),
         },
         updated_at: roster.map(|r| r.updated),
@@ -179,8 +239,16 @@ pub(crate) fn routes(db: &Store, state: &State, member: &Context) -> Result<Live
     })
 }
 
-/// Each caller proves membership independently, including waiters sharing an answer.
-fn selected(db: &Store, state: &State, member: &Context, id: &str) -> Result<Arc<Roster>> {
+/// Each caller revalidates session, membership and `View Maps` inside the read before
+/// serving cached or freshly read route data.
+fn selected(
+    db: &Store,
+    state: &State,
+    access: Dsp,
+    member: &Context,
+    id: &str,
+) -> Result<Arc<Roster>> {
+    let member = access.revalidate(db, member)?;
     ensure(member.has(SWITCH), NOT_FOUND.as_str(), 404)?;
     let dsp = &member.dsp.id;
     let schedule = READER.schedule(db, dsp)?.ok_or_else(missing)?;
@@ -202,8 +270,7 @@ struct Attempt {
 
 impl Attempt {
     fn check(&self, db: &Store) -> Result<()> {
-        let member = self.access.revalidate(db, &self.member)?;
-        let current = selected(db, &self.state, &member, &self.id)?;
+        let current = selected(db, &self.state, self.access, &self.member, &self.id)?;
         if Arc::ptr_eq(&current, &self.roster) {
             return Ok(());
         }
@@ -229,10 +296,16 @@ pub(crate) async fn detail(
 ) -> Result<Arc<LiveRouteDetail>> {
     let (server, who, asked) = (state.clone(), member.clone(), id.clone());
     let mut roster = state
-        .read(move |db| selected(db, &server, &who, &asked))
+        .read(move |db| selected(db, &server, access, &who, &asked))
         .await?;
+    // Cached routes for the current poll answer concurrently without waiting behind
+    // another viewer's in-flight Cortex fetch.
+    if let Some(detail) = roster.cached(&id) {
+        return Ok(detail);
+    }
     let dsp = member.dsp.id.clone();
     let until = tokio::time::Instant::now() + DEADLINE;
+    let _interactive = InteractiveGuard::enter(&roster);
     let _turn = timeout_at(until, roster.turn.clone().lock_owned())
         .await
         .map_err(|_| unavailable())?;
@@ -274,6 +347,364 @@ pub(crate) async fn detail(
     }
 }
 
+/// On-demand tote bags, customer notes, and access codes for one stop on an opened route.
+/// Stop membership is always scoped to the current poll's roster; sticky parcel details
+/// answer straight from the shift cache when already captured (0 Cortex calls), and
+/// concurrent clicks on an uncached stop coalesce behind a single Cortex `trDetails` POST.
+pub(crate) async fn stop_details(
+    state: &Arc<State>,
+    access: Dsp,
+    member: Context,
+    id: String,
+    stop_id: String,
+) -> Result<LiveStopDetails> {
+    let (server, who, asked) = (state.clone(), member.clone(), id.clone());
+    let mut roster = state
+        .read(move |db| selected(db, &server, access, &who, &asked))
+        .await?;
+    if !roster.has_route_index(&id) {
+        detail(state, access, member.clone(), id.clone()).await?;
+        let (server, who, asked) = (state.clone(), member.clone(), id.clone());
+        roster = state
+            .read(move |db| selected(db, &server, access, &who, &asked))
+            .await?;
+    }
+    let (rms_route_id, tasks) = roster.route_stop_tasks(&id, &stop_id).ok_or_else(missing)?;
+    let missing_tasks = roster.shift.missing_queries(&tasks);
+    if missing_tasks.is_empty() || demo(&state.config) || rms_route_id.is_none() {
+        return Ok(roster.shift.stop_details(&stop_id, &tasks));
+    }
+
+    let dsp = member.dsp.id.clone();
+    let until = tokio::time::Instant::now() + DEADLINE;
+    let _interactive = InteractiveGuard::enter(&roster);
+    let _turn = timeout_at(until, roster.turn.clone().lock_owned())
+        .await
+        .map_err(|_| unavailable())?;
+    let answer = loop {
+        let attempt = Arc::new(Attempt {
+            state: state.clone(),
+            access,
+            member: member.clone(),
+            id: id.clone(),
+            roster: roster.clone(),
+            replacement: OnceLock::new(),
+        });
+        let gate = attempt.clone();
+        let check = move || gate.clone().revalidate();
+        let answer = timeout_at(until, async {
+            if !roster.has_route_index(&id) {
+                roster.open(&id, &check).await?;
+            }
+            let (rms_route_id, tasks) =
+                roster.route_stop_tasks(&id, &stop_id).ok_or_else(missing)?;
+            let Some(rms_route_id) = rms_route_id else {
+                check().await?;
+                return Ok(roster.shift.stop_details(&stop_id, &tasks));
+            };
+            roster
+                .fetch_stop_details(&id, &stop_id, &rms_route_id, &tasks, &check)
+                .await
+        })
+        .await
+        .map_err(|_| unavailable())?;
+        match attempt.replacement.get() {
+            Some(next) if matches!(&answer, Err(error) if error.is(NOT_FOUND)) => {
+                roster = next.clone();
+            }
+            _ => break answer,
+        }
+    };
+    match answer {
+        Err(error) if error.is(Code::CaptchaRequired) => {
+            let (state, revision) = (state.clone(), roster.revision);
+            Err(tokio::spawn(
+                async move { state.left_to_owner(&dsp, cortex::PROVIDER, revision).await },
+            )
+            .await
+            .map_err(|_| unavailable())?)
+        }
+        answer => answer,
+    }
+}
+
+/// Opportunistically captures tote labels and notes once per active route in the morning before
+/// drivers deliver and Cortex clears `bagName`. Runs one route at a time, cancels and yields
+/// immediately if an interactive viewer arrives, pauses on any throttle or schedule close, and
+/// never opens a browser.
+fn maybe_snapshot_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
+    if day
+        .snapshotting
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    tokio::spawn(async move {
+        struct Reset(Arc<Day>);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                self.0.snapshotting.store(false, Ordering::Release);
+            }
+        }
+        let _reset = Reset(day.clone());
+        snapshot_day_totes(state, dsp, day).await;
+    });
+}
+
+fn bg_authorized(
+    db: &Store,
+    state: &State,
+    dsp: &str,
+    roster: &Arc<Roster>,
+    route_id: &str,
+    transporter: &str,
+) -> Result<()> {
+    ensure(
+        db.feature_enabled(dsp, SWITCH)?,
+        "live_routes_unavailable",
+        503,
+    )?;
+    let schedule = READER.schedule(db, dsp)?.ok_or_else(unavailable)?;
+    let cur = current(db, state, dsp, schedule)?.ok_or_else(unavailable)?;
+    let same_route = (Arc::ptr_eq(&cur, roster) || roster.same_assignment(&cur, route_id))
+        && cur
+            .driver(route_id)
+            .is_some_and(|d| d.transporter == transporter);
+    ensure(same_route, "live_routes_unavailable", 503)
+}
+
+async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
+    let mut deferred = std::collections::HashSet::new();
+    loop {
+        if day.interactive_waiters.load(Ordering::Acquire) > 0 {
+            return;
+        }
+        let roster = match day.latest.lock().expect("live roster").clone() {
+            Some(r) => r,
+            None => return,
+        };
+        let next_route = roster.drivers.iter().find_map(|d| {
+            let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
+            (in_progress && !deferred.contains(d.id()) && day.shift.needs_snapshot(d.id()))
+                .then(|| (d.id().to_owned(), d.transporter.clone()))
+        });
+        let Some((route_id, transporter)) = next_route else {
+            return;
+        };
+        let outcome =
+            snapshot_one_route(&state, &dsp, &day, &roster, &route_id, &transporter).await;
+        match outcome {
+            SnapshotOutcome::Done => tokio::task::yield_now().await,
+            SnapshotOutcome::Defer => {
+                deferred.insert(route_id);
+                tokio::task::yield_now().await;
+            }
+            SnapshotOutcome::Stop => return,
+            SnapshotOutcome::Captcha => {
+                let revision = roster.revision;
+                let _ = state.left_to_owner(&dsp, cortex::PROVIDER, revision).await;
+                return;
+            }
+        }
+    }
+}
+
+enum SnapshotOutcome {
+    Done,
+    Defer,
+    Stop,
+    Captcha,
+}
+
+enum BgStep<T> {
+    Ready(T),
+    Cancelled,
+    TimedOut,
+}
+
+async fn bg_step<T, F>(day: &Day, fut: F) -> BgStep<T>
+where
+    F: std::future::Future<Output = T>,
+{
+    let notified = day.cancel_bg.notified();
+    if day.interactive_waiters.load(Ordering::Acquire) > 0 {
+        return BgStep::Cancelled;
+    }
+    let deadline = tokio::time::Instant::now() + BG_STEP_DEADLINE;
+    tokio::select! {
+        biased;
+        _ = notified => BgStep::Cancelled,
+        res = timeout_at(deadline, fut) => match res {
+            Ok(value) => BgStep::Ready(value),
+            Err(_) => BgStep::TimedOut,
+        },
+    }
+}
+
+async fn snapshot_one_route(
+    state: &Arc<State>,
+    dsp: &str,
+    day: &Arc<Day>,
+    roster: &Arc<Roster>,
+    route_id: &str,
+    transporter: &str,
+) -> SnapshotOutcome {
+    let check = {
+        let srv = state.clone();
+        let dsp_id = dsp.to_owned();
+        let roster = roster.clone();
+        let route_id = route_id.to_owned();
+        let transporter = transporter.to_owned();
+        move || -> Pending<'static, ()> {
+            let (srv, dsp_id, roster, route_id, transporter) = (
+                srv.clone(),
+                dsp_id.clone(),
+                roster.clone(),
+                route_id.clone(),
+                transporter.clone(),
+            );
+            Box::pin(async move {
+                let state = srv.clone();
+                srv.read(move |db| {
+                    bg_authorized(db, &state, &dsp_id, &roster, &route_id, &transporter)
+                })
+                .await
+            })
+        }
+    };
+
+    if check().await.is_err() || day.interactive_waiters.load(Ordering::Acquire) > 0 {
+        return SnapshotOutcome::Stop;
+    }
+
+    // Step 1: acquire turn briefly for the itinerary GET, cancelling immediately if a viewer arrives.
+    let capture = {
+        let Ok(_turn) = day.turn.clone().try_lock_owned() else {
+            return SnapshotOutcome::Stop;
+        };
+        let mut selected = roster.selected.lock().await;
+        let Some(native) = selected.native.as_mut() else {
+            return SnapshotOutcome::Stop;
+        };
+        if native.gate_constrained(&roster.scope) {
+            return SnapshotOutcome::Stop;
+        }
+        let res = match bg_step(
+            day,
+            native.read_one(&roster.scope, &check, route_id, transporter),
+        )
+        .await
+        {
+            BgStep::Ready(res) => res,
+            BgStep::Cancelled => return SnapshotOutcome::Stop,
+            BgStep::TimedOut => return SnapshotOutcome::Defer,
+        };
+        match res {
+            Ok(capture) => capture,
+            Err(Failure::Stopped(err)) if err.is(Code::CaptchaRequired) => {
+                selected.native = None;
+                roster.clear_cache();
+                return SnapshotOutcome::Captcha;
+            }
+            Err(Failure::Throttled(_)) => {
+                state.readers_wake.notify_one();
+                return SnapshotOutcome::Stop;
+            }
+            Err(_) => return SnapshotOutcome::Stop,
+        }
+    };
+
+    if check().await.is_err() {
+        return SnapshotOutcome::Stop;
+    }
+    let at = db::now();
+    let shift = roster.shift.clone();
+    let shaped = match tokio::task::spawn_blocking(move || shape::detail(capture, at, &shift)).await
+    {
+        Ok(Ok(shaped)) => shaped,
+        _ => return SnapshotOutcome::Stop,
+    };
+    if check().await.is_err() {
+        return SnapshotOutcome::Stop;
+    }
+    let Some(rms_route_id) = shaped.rms_route_id else {
+        roster.shift.mark_snapshotted(route_id);
+        return SnapshotOutcome::Done;
+    };
+
+    // Step 2: batch undelivered tasks in chunks of 100, releasing `turn` between batches so
+    // interactive requests never wait behind background work.
+    let undelivered: Vec<shape::StopTaskRef> = shaped
+        .stop_tasks
+        .values()
+        .flatten()
+        .filter(|t| !t.delivered)
+        .cloned()
+        .collect();
+    let queries = roster.shift.missing_queries(&undelivered);
+    let tracking_by_tr: HashMap<&str, &str> = undelivered
+        .iter()
+        .filter_map(|t| Some((t.tr_id.as_deref()?, t.tracking.as_deref()?)))
+        .collect();
+    for chunk in queries.chunks(TR_DETAILS_BATCH) {
+        if day.interactive_waiters.load(Ordering::Acquire) > 0 || check().await.is_err() {
+            return SnapshotOutcome::Stop;
+        }
+        let details = {
+            let Ok(_turn) = day.turn.clone().try_lock_owned() else {
+                return SnapshotOutcome::Stop;
+            };
+            let mut selected = roster.selected.lock().await;
+            let Some(native) = selected.native.as_mut() else {
+                return SnapshotOutcome::Stop;
+            };
+            if native.gate_constrained(&roster.scope) {
+                return SnapshotOutcome::Stop;
+            }
+            let res = match bg_step(
+                day,
+                native.read_task_details(&roster.scope, &check, &rms_route_id, chunk),
+            )
+            .await
+            {
+                BgStep::Ready(res) => res,
+                BgStep::Cancelled => return SnapshotOutcome::Stop,
+                BgStep::TimedOut => return SnapshotOutcome::Defer,
+            };
+            match res {
+                Ok(details) => details,
+                Err(Failure::Stopped(err)) if err.is(Code::CaptchaRequired) => {
+                    selected.native = None;
+                    roster.clear_cache();
+                    return SnapshotOutcome::Captcha;
+                }
+                Err(Failure::Stopped(_)) => return SnapshotOutcome::Stop,
+                Err(Failure::Throttled(_)) => {
+                    state.readers_wake.notify_one();
+                    return SnapshotOutcome::Stop;
+                }
+                Err(_) => {
+                    roster.shift.mark_snapshotted(route_id);
+                    return SnapshotOutcome::Stop;
+                }
+            }
+        };
+        if check().await.is_err() {
+            return SnapshotOutcome::Stop;
+        }
+        roster
+            .shift
+            .record_details(chunk, &details, &tracking_by_tr);
+        tokio::task::yield_now().await;
+    }
+    if check().await.is_err() {
+        return SnapshotOutcome::Stop;
+    }
+    roster.shift.mark_snapshotted(route_id);
+    SnapshotOutcome::Done
+}
+
 impl Roster {
     fn driver(&self, id: &str) -> Option<&shape::Driver> {
         self.drivers.iter().find(|driver| driver.id() == id)
@@ -290,13 +721,93 @@ impl Roster {
                 .is_some_and(|(old, new)| old.transporter == new.transporter)
     }
 
+    fn shown(&self, db: &Store, dsp: &str) -> Result<Vec<crate::api::types::LiveDriver>> {
+        if !shape::vans_available(db, dsp)? {
+            return Ok(shape::without_vans(&self.drivers));
+        }
+        if let Some(cached) = self
+            .shown_with_vans
+            .lock()
+            .expect("live shown")
+            .as_ref()
+            .cloned()
+        {
+            return Ok(cached);
+        }
+        let built = shape::shown(db, dsp, &self.drivers)?;
+        *self.shown_with_vans.lock().expect("live shown") = Some(built.clone());
+        Ok(built)
+    }
+
+    fn cached(&self, id: &str) -> Option<Arc<LiveRouteDetail>> {
+        let mut cache = self.cached.lock().expect("live route cache");
+        let index = cache.iter().position(|entry| entry.id == id)?;
+        let detail = cache.remove(index)?;
+        cache.push_back(detail.clone());
+        Some(detail)
+    }
+
+    fn remember(&self, detail: Arc<LiveRouteDetail>) {
+        let mut cache = self.cached.lock().expect("live route cache");
+        if let Some(index) = cache.iter().position(|entry| entry.id == detail.id) {
+            cache.remove(index);
+        } else if cache.len() >= CACHED_ROUTES {
+            cache.pop_front();
+        }
+        cache.push_back(detail);
+    }
+
+    fn remember_route_tasks(
+        &self,
+        itinerary_id: &str,
+        rms_route_id: Option<String>,
+        stops: HashMap<String, Vec<shape::StopTaskRef>>,
+    ) {
+        self.route_tasks.lock().expect("live route tasks").insert(
+            itinerary_id.to_owned(),
+            RouteTaskIndex {
+                rms_route_id,
+                stops,
+            },
+        );
+    }
+
+    fn has_route_index(&self, itinerary_id: &str) -> bool {
+        self.route_tasks
+            .lock()
+            .expect("live route tasks")
+            .contains_key(itinerary_id)
+    }
+
+    fn route_stop_tasks(
+        &self,
+        itinerary_id: &str,
+        stop_id: &str,
+    ) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
+        let guard = self.route_tasks.lock().expect("live route tasks");
+        let route = guard.get(itinerary_id)?;
+        let tasks = route.stops.get(stop_id)?;
+        Some((route.rms_route_id.clone(), tasks.clone()))
+    }
+
+    fn update_cached_stop(&self, route_id: &str, stop_details: &LiveStopDetails) {
+        let mut cache = self.cached.lock().expect("live route cache");
+        if let Some(entry) = cache.iter_mut().find(|entry| entry.id == route_id) {
+            *entry = Arc::new(ShiftCache::apply_stop_details(entry, stop_details));
+        }
+    }
+
+    fn clear_cache(&self) {
+        self.cached.lock().expect("live route cache").clear();
+        self.route_tasks.lock().expect("live route tasks").clear();
+        self.shift.clear();
+    }
+
     async fn open(&self, id: &str, check: &routes::Authority) -> Result<Arc<LiveRouteDetail>> {
         let mut selected = self.selected.lock().await;
-        if let Some(detail) = &selected.detail
-            && detail.id == id
-        {
+        if let Some(detail) = self.cached(id) {
             check().await?;
-            return Ok(detail.clone());
+            return Ok(detail);
         }
         let driver = self.driver(id).ok_or_else(missing)?;
         let server = self.server.upgrade().ok_or_else(missing)?;
@@ -319,7 +830,7 @@ impl Roster {
                 Err(Failure::Stopped(error)) => {
                     if error.is(Code::CaptchaRequired) {
                         selected.native = None;
-                        selected.detail = None;
+                        self.clear_cache();
                     }
                     return Err(error);
                 }
@@ -331,12 +842,61 @@ impl Roster {
             }
         };
         let at = db::now();
-        let detail = tokio::task::spawn_blocking(move || shape::detail(capture, at))
+        let shift = self.shift.clone();
+        let shaped = tokio::task::spawn_blocking(move || shape::detail(capture, at, &shift))
             .await
             .map_err(|_| unavailable())??;
         check().await?;
-        let detail = Arc::new(detail);
-        selected.detail = Some(detail.clone());
+        self.remember_route_tasks(id, shaped.rms_route_id, shaped.stop_tasks);
+        let detail = Arc::new(shaped.detail);
+        self.remember(detail.clone());
         Ok(detail)
+    }
+
+    async fn fetch_stop_details(
+        &self,
+        route_id: &str,
+        stop_id: &str,
+        rms_route_id: &str,
+        tasks: &[shape::StopTaskRef],
+        check: &routes::Authority,
+    ) -> Result<LiveStopDetails> {
+        let mut selected = self.selected.lock().await;
+        // Re-check after acquiring the lock: another viewer may have fetched this stop already.
+        let missing_tasks = self.shift.missing_queries(tasks);
+        if missing_tasks.is_empty() {
+            check().await?;
+            return Ok(self.shift.stop_details(stop_id, tasks));
+        }
+        let server = self.server.upgrade().ok_or_else(missing)?;
+        let native = selected.native.as_mut().ok_or_else(unavailable)?;
+        let details = match native
+            .read_task_details(&self.scope, check, rms_route_id, &missing_tasks)
+            .await
+        {
+            Ok(details) => details,
+            Err(Failure::Stopped(error)) => {
+                if error.is(Code::CaptchaRequired) {
+                    selected.native = None;
+                    self.clear_cache();
+                }
+                return Err(error);
+            }
+            Err(Failure::Throttled(error)) => {
+                server.readers_wake.notify_one();
+                return Err(error);
+            }
+            Err(_) => return Err(unavailable()),
+        };
+        check().await?;
+        let tracking_by_tr: HashMap<&str, &str> = tasks
+            .iter()
+            .filter_map(|t| Some((t.tr_id.as_deref()?, t.tracking.as_deref()?)))
+            .collect();
+        self.shift
+            .record_details(&missing_tasks, &details, &tracking_by_tr);
+        let stop_details = self.shift.stop_details(stop_id, tasks);
+        self.update_cached_stop(route_id, &stop_details);
+        Ok(stop_details)
     }
 }

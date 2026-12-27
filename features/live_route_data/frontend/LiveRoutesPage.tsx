@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { ErrorBox, Header, Loading } from '../../../core/shell/frontend/ui/index.js';
-import { useFleet, useRoute } from '../api/client.js';
-import type { LiveRoutes, LiveStop } from '../api/index.js';
+import { fetchStopDetails, useFleet, useRoute } from '../api/client.js';
+import type { LiveParcelDetails, LiveRoutes, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
+import { HoverStore } from './hover.js';
 import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
-import { clockIn, matchesDriver, pace, stopState, type Pace, type StopState } from './model.js';
+import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
 
 function Board({ data }: { data: LiveRoutes }) {
   const [sample] = useState(() => (data.fixture ? demo(Date.now()) : null));
@@ -16,9 +17,18 @@ function Board({ data }: { data: LiveRoutes }) {
   const [group, setGroup] = useState<Pace>();
   const [selection, setDriver] = useState<{ id?: string; opening: number }>({ opening: 0 });
   const [stopId, setStop] = useState<string>();
-  const [tab, setTab] = useState<StopState>();
+  const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
-  const [hovered, highlight] = useState<string>();
+  const [hover] = useState(() => new HoverStore());
+  const [stopExtras, setStopExtras] = useState<{
+    scope: string;
+    byParcel: Record<string, LiveParcelDetails>;
+    covered: Record<string, boolean>;
+  }>({ scope: '', byParcel: {}, covered: {} });
+  const [loadingStopId, setLoadingStopId] = useState<string>();
+  const [hoverLoc, setHoverLoc] = useState<string>();
+  const [lockedLoc, setLockedLoc] = useState<string>();
+  const focusLoc = hoverLoc ?? lockedLoc;
   const driver = drivers.find((d) => d.id === selection.id);
   const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
   const simulated = useMemo(
@@ -27,32 +37,122 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const route =
     simulated ?? (!detail.error && detail.data?.id === driver?.id ? detail.data : undefined);
-  const stops = route?.stops ?? [];
-  const stop = stops.find((s) => s.id === stopId);
+  const routeScope = route ? `${route.id}@${route.updatedAt ?? ''}` : '';
+  const activeExtras = stopExtras.scope === routeScope ? stopExtras : null;
+  const stops = useMemo(() => {
+    const raw = route?.stops ?? [];
+    if (!route || !activeExtras) return raw;
+    return raw.map((s) => {
+      let changed = false;
+      const packages = s.packages.map((p) => {
+        if (p.detailsLoaded) return p;
+        const extra = activeExtras.byParcel[p.id];
+        if (!extra) return p;
+        changed = true;
+        return {
+          ...p,
+          tote: p.tote ?? extra.tote,
+          notes: p.notes.length ? p.notes : extra.notes,
+          accessCodes: p.accessCodes.length ? p.accessCodes : extra.accessCodes,
+          detailsLoaded: true,
+        };
+      });
+      return changed ? { ...s, packages } : s;
+    });
+  }, [route, activeExtras]);
+  const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
+  const needsStopFetch = Boolean(
+    !sample &&
+    driver &&
+    stop &&
+    routeScope &&
+    stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
+  );
+  useEffect(() => {
+    if (!needsStopFetch || !driver || !stop) {
+      setLoadingStopId(undefined);
+      return;
+    }
+    const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
+    const controller = new AbortController();
+    setLoadingStopId(stop.id);
+    fetchStopDetails(driver.id, stop.id, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setStopExtras((prev) => {
+          const base =
+            prev.scope === routeScope ? prev : { scope: routeScope, byParcel: {}, covered: {} };
+          const byParcel = { ...base.byParcel };
+          const covered = { ...base.covered };
+          for (const id of requestedIds) covered[id] = true;
+          for (const parcel of res.parcels) {
+            byParcel[parcel.id] = parcel;
+            covered[parcel.id] = true;
+          }
+          return { scope: routeScope, byParcel, covered };
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingStopId((curr) => (curr === stop.id ? undefined : curr));
+        }
+      });
+    return () => controller.abort();
+  }, [needsStopFetch, driver, stop, routeScope]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
-  const matching = drivers.filter((d) => matchesDriver(d, query.trim().toLowerCase()));
-  const visible = matching.filter((d) => !group || pace(d) === group);
-  const state = tab ?? (stops.some((s) => stopState(s) === 'left') ? 'left' : 'completed');
+  const normalizedQuery = query.trim().toLowerCase();
+  const matching = useMemo(
+    () => drivers.filter((d) => matchesDriver(d, normalizedQuery)),
+    [drivers, normalizedQuery],
+  );
+  const visible = useMemo(
+    () => matching.filter((d) => !group || pace(d) === group),
+    [matching, group],
+  );
+  const state: StopTab = tab ?? 'all';
 
-  function filter(value: StopState | undefined, text: string) {
-    setTab(value);
-    setSearch(text);
-    setStop(undefined);
-    highlight(undefined);
-  }
-  function chooseDriver(id?: string) {
-    setDriver((previous) => ({ id, opening: previous.opening + 1 }));
-    filter(undefined, '');
-  }
-  const chooseStop = useCallback((s?: LiveStop) => {
-    setStop(s?.id);
-    highlight(undefined);
+  const filter = useCallback(
+    (value: StopTab | undefined, text: string) => {
+      setTab(value);
+      setSearch(text);
+      setStop(undefined);
+      hover.set(undefined);
+    },
+    [hover],
+  );
+  const chooseDriver = useCallback(
+    (id?: string) => {
+      setDriver((previous) => ({ id, opening: previous.opening + 1 }));
+      filter(undefined, '');
+    },
+    [filter],
+  );
+  const chooseStop = useCallback(
+    (s?: LiveStop) => {
+      setStop(s?.id);
+      setHoverLoc(undefined);
+      setLockedLoc(undefined);
+      hover.set(undefined);
+    },
+    [hover],
+  );
+  const toggleLoc = useCallback((key: string) => {
+    setLockedLoc((curr) => (curr === key ? undefined : key));
   }, []);
-  function fromMap(s: LiveStop) {
-    setSearch('');
-    setTab(stopState(s));
-    chooseStop(s);
-  }
+  const fromMap = useCallback(
+    (s: LiveStop) => {
+      setSearch('');
+      setTab((current) => ((current ?? 'all') === 'all' ? 'all' : stopState(s)));
+      chooseStop(s);
+    },
+    [chooseStop],
+  );
+  const legend = useMemo(
+    () => <Legend drivers={matching} selected={group} toggle={setGroup} />,
+    [matching, group],
+  );
+  const activeTab = stop && !search && state !== 'all' ? stopState(stop) : state;
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
@@ -63,8 +163,7 @@ function Board({ data }: { data: LiveRoutes }) {
             time={time}
             search={query}
             onSearch={setQuery}
-            hovered={hovered}
-            highlight={highlight}
+            hover={hover}
             choose={chooseDriver}
           />
         </section>
@@ -75,12 +174,15 @@ function Board({ data }: { data: LiveRoutes }) {
               <StopList
                 stops={stops}
                 selected={stop}
+                loadingStopId={loadingStopId}
+                focusLoc={focusLoc}
+                onHoverLoc={setHoverLoc}
+                onToggleLoc={toggleLoc}
                 search={search}
-                tab={stop && !search ? stopState(stop) : state}
+                tab={activeTab}
                 filter={filter}
                 select={chooseStop}
-                hovered={hovered}
-                highlight={highlight}
+                hover={hover}
                 time={time}
               />
             ) : detail.error ? (
@@ -98,11 +200,13 @@ function Board({ data }: { data: LiveRoutes }) {
         driver={driver}
         stops={stops}
         stop={stop}
-        hovered={hovered}
-        highlight={highlight}
+        focusLoc={focusLoc}
+        onHoverLoc={setHoverLoc}
+        onToggleLoc={toggleLoc}
+        hover={hover}
         chooseDriver={chooseDriver}
         chooseStop={fromMap}
-        legend={<Legend drivers={matching} selected={group} toggle={setGroup} />}
+        legend={legend}
       />
     </div>
   );
