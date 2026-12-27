@@ -8,7 +8,7 @@ import {
   openDsp,
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import type { LiveDriver, LiveRouteDetail, LiveRoutes } from '../../api/index.js';
+import type { LiveDriver, LiveRouteDetail, LiveRoutes, LiveUpdates } from '../../api/index.js';
 
 function tileAt([lon, lat]: [number, number], zoom: number) {
   const n = 2 ** zoom;
@@ -102,7 +102,7 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
           cursor: '1:1',
           fleet: null,
           positions: [{ id: alex.id, position: alex.position, positionAt: Date.now() }],
-        },
+        } satisfies LiveUpdates,
       });
     } else {
       await fail;

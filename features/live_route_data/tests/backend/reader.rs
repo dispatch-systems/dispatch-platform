@@ -666,6 +666,8 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     replace.send(changed).unwrap();
     assert_eq!(open(&first.id).await.err().unwrap().status, 404);
     restored.publish(&dsp);
+    let back = roster();
+    assert_ne!(first.assignment_at, back.drivers[0].assignment_at);
     replace.send(refreshed).unwrap();
     let (one, two) = tokio::join!(open(&first.id), open(&first.id));
     let (one, two) = (one.unwrap(), two.unwrap());
