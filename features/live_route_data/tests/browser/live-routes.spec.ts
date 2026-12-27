@@ -196,6 +196,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   page,
   dispatch,
 }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const map = await openMap(page, dispatch);
   const fleetList = page.getByRole('region', { name: 'Drivers' });
   await fleetList.getByRole('button', { name: 'Sort drivers' }).click();
@@ -216,8 +217,6 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   const list = page.getByRole('region', { name: 'Driver stops' });
   const stopSearch = list.getByRole('searchbox', { name: 'Search stops' });
   const stopCenter = async (num: number) => {
-    await stopSearch.hover();
-    await stopSearch.fill('#' + num);
     const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
     await row.hover();
     const box = (await tip(new RegExp(`^${num} ·`)).boundingBox())!;
@@ -228,6 +227,15 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   // Opening a driver defaults to All scrolled straight to their current stop.
   await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
   // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
+  await stopSearch.fill('#40');
+  const sharedStreet = (await list
+    .getByRole('button', { name: /^40 / })
+    .locator('b')
+    .textContent())!
+    .replace(/ \(\+\d+\)$/, '')
+    .replace(/^\d+\s+/, '')
+    .trim();
+  await stopSearch.fill(sharedStreet);
   const aligned = async () => {
     const a = await stopCenter(40);
     const b = await stopCenter(41);
@@ -241,6 +249,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await list.getByRole('button', { name: 'Next stop' }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
   await map.getByRole('button', { name: 'Fit map' }).click();
+  await stopSearch.fill(sharedStreet);
   let issuePoint = { x: NaN, y: NaN };
   await expect
     .poll(async () => {
@@ -266,7 +275,7 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await expect(list.getByText(/^TBA/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
-  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await stopSearch.fill(sharedStreet);
   let seed = 6721;
   for (let i = 0; i < 5; i++) {
     seed = (seed * 16807) % 2147483647;
