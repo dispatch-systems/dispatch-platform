@@ -192,7 +192,20 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await expect.poll(() => pinBox(openAlex, /Alex Gray/)).toEqual(zoomed);
 });
 
-test('the fleet map opens a route, keeps stops in place and shows issue packages in the linked list', async ({
+async function stopCenter(
+  list: ReturnType<Page['getByRole']>,
+  map: ReturnType<Page['getByRole']>,
+  num: number,
+) {
+  const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
+  await row.hover();
+  const box = (await map
+    .locator('.lr-tip-anchor', { hasText: new RegExp(`^${num} ·`) })
+    .boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+test('the fleet map opens a route and shows issue packages in the linked list', async ({
   page,
   dispatch,
 }) => {
@@ -216,44 +229,21 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await page.mouse.click(devonBox.x + devonBox.width / 2, devonBox.y + devonBox.height / 2);
   const list = page.getByRole('region', { name: 'Driver stops' });
   const stopSearch = list.getByRole('searchbox', { name: 'Search stops' });
-  const stopCenter = async (num: number) => {
-    const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
-    await row.hover();
-    const box = (await tip(new RegExp(`^${num} ·`)).boundingBox())!;
-    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  };
   const allTab = list.getByRole('button', { name: /^All / });
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   // Opening a driver defaults to All scrolled straight to their current stop.
   await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
-  // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
-  await stopSearch.fill('#40');
-  const sharedStreet = (await list
-    .getByRole('button', { name: /^40 / })
-    .locator('b')
-    .textContent())!
-    .replace(/ \(\+\d+\)$/, '')
-    .replace(/^\d+\s+/, '')
-    .trim();
-  await stopSearch.fill(sharedStreet);
-  const aligned = async () => {
-    const a = await stopCenter(40);
-    const b = await stopCenter(41);
-    return Math.abs(a.x - b.x) < 0.1 && Math.abs(a.y - b.y) < 0.1;
-  };
-  await expect.poll(aligned).toBe(true);
-  await stopSearch.fill('');
   await list.getByRole('button', { name: /^103 / }).click();
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
   await list.getByRole('button', { name: 'Next stop' }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
   await map.getByRole('button', { name: 'Fit map' }).click();
-  await stopSearch.fill(sharedStreet);
+  await stopSearch.fill('#40');
   let issuePoint = { x: NaN, y: NaN };
   await expect
     .poll(async () => {
-      const next = await stopCenter(40);
+      const next = await stopCenter(list, map, 40);
       const settled =
         Math.abs(next.x - issuePoint.x) < 0.5 && Math.abs(next.y - issuePoint.y) < 0.5;
       issuePoint = next;
@@ -275,7 +265,36 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await expect(list.getByText(/^TBA/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+});
+
+test('the route map keeps same-building stops aligned across resizes, zooms and a cancelled drag', async ({
+  page,
+  dispatch,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const map = await openMap(page, dispatch);
+  const fleetList = page.getByRole('region', { name: 'Drivers' });
+  const devonRow = fleetList.getByRole('button', { name: /Devon Whitaker/ });
+  const devonPin = map.locator('.lr-tip-anchor', { hasText: /Devon Whitaker/ });
+  await devonRow.click();
+  const list = page.getByRole('region', { name: 'Driver stops' });
+  const stopSearch = list.getByRole('searchbox', { name: 'Search stops' });
+  // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
+  await stopSearch.fill('#40');
+  const sharedStreet = (await list
+    .getByRole('button', { name: /^40 / })
+    .locator('b')
+    .textContent())!
+    .replace(/ \(\+\d+\)$/, '')
+    .replace(/^\d+\s+/, '')
+    .trim();
   await stopSearch.fill(sharedStreet);
+  const aligned = async () => {
+    const a = await stopCenter(list, map, 40);
+    const b = await stopCenter(list, map, 41);
+    return Math.abs(a.x - b.x) < 0.1 && Math.abs(a.y - b.y) < 0.1;
+  };
+  await expect.poll(aligned).toBe(true);
   let seed = 6721;
   for (let i = 0; i < 5; i++) {
     seed = (seed * 16807) % 2147483647;
