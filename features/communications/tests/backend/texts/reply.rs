@@ -618,6 +618,7 @@ async fn an_answer_after_midnight_in_the_two_hours_after_a_late_stop_is_the_driv
     // Yesterday, Avery had 0101 and texted at 11 PM, unanswered as the day stopped at 11:30.
     let avery = &[("A1", "2065550101")];
     read_live(&dsp, Some(&yesterday.to_string()), phones(avery));
+    support::start_live(&dsp, at(&zone, yesterday, 9, 0));
     watch_live_day(&state, &dsp, late).await.unwrap();
     let asked = texted(&state, &dsp, "+12065550101", "Locked out of the van", late).await;
     let conversation = filed(&state, &dsp, &asked).await.id;
@@ -645,6 +646,30 @@ async fn an_answer_after_midnight_in_the_two_hours_after_a_late_stop_is_the_driv
         .await
         .unwrap();
     assert_eq!(standing, ConversationState::Responded);
+
+    // The next shift clears yesterday before its first read is kept. Even inside the two
+    // hours, Avery's earlier assignment in history must not become the reply destination.
+    watch_live_day(&state, &dsp, now()).await.unwrap();
+    support::failing(&dsp, false);
+    phoned(
+        &state,
+        &dsp,
+        None,
+        Vec::new(),
+        vec![saved(yesterday, &[("A1", "2065550202")])],
+    )
+    .await;
+    let refused = send(
+        &state,
+        &c,
+        support::OWN,
+        &conversation,
+        "Did you get it?",
+        (&[], None),
+    )
+    .await;
+    assert_eq!(refused.unwrap_err().code, "communications_no_work_phone");
+    assert_eq!(support::sent(&state, &dsp).await.len(), 1);
 }
 
 #[tokio::test]

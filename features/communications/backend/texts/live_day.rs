@@ -338,7 +338,11 @@ fn after_stop(
         Some(read) if read.stopped_at.is_none() => return Ok(None),
         Some(read) => (date(&read.day)?, read.stopped_at),
         None => match db.communications_live_day(dsp)? {
-            Some(kept) if !kept.over => (date(&kept.day)?, kept.ended_at),
+            // Older releases recorded the end but no start. Once we saw a live start,
+            // a missing read can mean the next shift cleared it before keeping its own.
+            Some(kept) if !kept.over && kept.started_at.is_none() && kept.ended_at.is_some() => {
+                (date(&kept.day)?, kept.ended_at)
+            }
             _ => return Ok(None),
         },
     };
