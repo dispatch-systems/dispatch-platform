@@ -9,6 +9,7 @@ use serde::Serialize;
 )]
 #[serde(rename_all = "camelCase")]
 pub struct LiveRoutes {
+    pub cursor: String,
     pub drivers: Vec<LiveDriver>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub updated_at: Option<i64>,
@@ -37,6 +38,9 @@ pub struct LiveDriver {
     pub total: i32,
     pub packages: i32,
     pub delivered: i32,
+    pub remaining: i32,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub position_at: Option<i64>,
     pub issues: i32,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub finish_at: Option<i64>,
@@ -142,4 +146,31 @@ pub struct LiveParcelDetails {
     pub tote: Option<String>,
     pub notes: Vec<String>,
     pub access_codes: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUpdates {
+    pub cursor: String,
+    pub fleet: Option<LiveRoutes>,
+    pub positions: Vec<LivePosition>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePosition {
+    pub id: String,
+    pub position: Option<LivePoint>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub position_at: Option<i64>,
 }

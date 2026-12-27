@@ -1,4 +1,6 @@
 export type { LiveRoutes } from './generated/LiveRoutes.js';
+export type { LiveUpdates } from './generated/LiveUpdates.js';
+export type { LivePosition } from './generated/LivePosition.js';
 export type { LiveDriver } from './generated/LiveDriver.js';
 export type { LiveRouteDetail } from './generated/LiveRouteDetail.js';
 export type { LiveStop } from './generated/LiveStop.js';

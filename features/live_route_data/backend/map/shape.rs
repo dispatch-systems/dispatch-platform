@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use super::ShiftCache;
 
 impl LivePoint {
-    fn at(latitude: f64, longitude: f64) -> Option<Self> {
+    pub(super) fn at(latitude: f64, longitude: f64) -> Option<Self> {
         ((-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)).then_some(
             Self {
                 latitude,
@@ -38,13 +38,13 @@ fn count(value: &Value) -> Option<i32> {
     i32::try_from(value.as_u64()?).ok()
 }
 
-fn matches_scope(row: &Value, scope: &Scope) -> bool {
+pub(super) fn matches_scope(row: &Value, scope: &Scope) -> bool {
     (row["companyId"].is_null() || row["companyId"] == scope.provider)
         && (row["serviceAreaId"].is_null() || row["serviceAreaId"] == scope.service_area_id)
 }
 
 /// A repeated key cannot identify a driver's location or itinerary unambiguously.
-fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
+pub(super) fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
     let mut found = HashMap::new();
     for row in list.as_array().into_iter().flatten() {
         if let Some(id) = row[key].as_str() {
@@ -101,6 +101,30 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
             let completed = count(&row["stopProgress"]["completed"]);
             let planned = count(&row["plannedCompletedStops"]);
             let packages = &row["packageSummary"];
+            let total = count(&row["totalPackages"]).unwrap_or(0);
+            let delivered = count(&packages["DELIVERED"]).unwrap_or(0);
+            // Cortex categories are counts of exceptions. A reattempt can still be remaining.
+            let issues = [
+                "UNDELIVERABLE",
+                "REATTEMPTABLE",
+                "MISSING",
+                "RETURNED",
+                "PICKUP_FAILED",
+                "LOST",
+                "DAMAGED",
+                "REJECTED",
+                "NOT_DELIVERED",
+                "BACK_TO_ORIGIN",
+                "DELIVERY_ATTEMPTED",
+            ]
+            .into_iter()
+            .filter_map(|key| count(&packages[key]))
+            .fold(0i32, i32::saturating_add);
+            let remaining = count(&packages["REMAINING"]).unwrap_or_else(|| {
+                (total - delivered)
+                    .saturating_sub(count(&packages["UNDELIVERABLE"]).unwrap_or(0))
+                    .max(0)
+            });
             Some(Driver {
                 transporter,
                 vin: text(&row["vinNumber"])
@@ -123,9 +147,11 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     delta: completed.zip(planned).map(|(done, planned)| done - planned),
                     completed: completed.unwrap_or(0),
                     total: count(&row["stopProgress"]["total"]).unwrap_or(0),
-                    packages: count(&row["totalPackages"]).unwrap_or(0),
-                    delivered: count(&packages["DELIVERED"]).unwrap_or(0),
-                    issues: count(&packages["UNDELIVERABLE"]).unwrap_or(0),
+                    packages: total,
+                    delivered,
+                    remaining,
+                    issues,
+                    position_at: None,
                     finish_at: stamp(&row["projectedCompletionTime"]),
                 },
             })
@@ -170,9 +196,8 @@ pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<Liv
 #[derive(Clone)]
 pub(super) struct StopTaskRef {
     pub parcel_id: String,
-    pub tr_id: Option<String>,
+    pub query: Option<dispatch_cortex::routes::TaskDetailQuery>,
     pub tracking: Option<String>,
-    pub task_type: String,
     pub delivered: bool,
 }
 
@@ -213,21 +238,22 @@ fn parcel(
 ) -> (LiveParcel, StopTaskRef) {
     let task = live.task;
     let status = parcel_status(task.task_state.as_deref(), task.execution_status.as_deref());
+    let query = live
+        .tr_id
+        .map(|tr_id| dispatch_cortex::routes::TaskDetailQuery {
+            tr_id,
+            task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
+        });
     if let Some(container) = live.container.as_deref() {
-        shift.record_tote(
-            live.tr_id.as_deref(),
-            task.tracking_id.as_deref(),
-            container,
-        );
+        shift.record_tote(query.clone(), task.tracking_id.as_deref(), container);
     }
-    let cached = shift.lookup(live.tr_id.as_deref(), task.tracking_id.as_deref());
+    let cached = shift.lookup(query.as_ref(), task.tracking_id.as_deref());
     let tote = live.container.or(cached.tote);
-    let details_loaded = cached.fetched || live.tr_id.is_none();
+    let details_loaded = cached.fetched || query.is_none();
     let task_ref = StopTaskRef {
         parcel_id: task.task_id.clone(),
-        tr_id: live.tr_id,
+        query,
         tracking: task.tracking_id.clone(),
-        task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
         delivered: status == "delivered",
     };
     let planned_position = live

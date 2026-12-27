@@ -43,6 +43,10 @@ test(
       return jobSucceeded(owner, '/api/dsp/routes/jobs', queued.value[0].id, 120000);
     };
     const job = await collected(day);
+    assert.equal(
+      site.sessions.some(({ path }) => path.endsWith('/transporters/locationUpdate')),
+      false,
+    );
     // The page carried no key: the application's signatures read the day, and moves the rest.
     assert.equal(job.metrics.at(-1).method, 'routes_signed_moved');
     assert.equal(job.metrics.at(-1).fallback, 'routes_native_no_key');

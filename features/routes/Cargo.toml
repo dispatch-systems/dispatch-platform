@@ -23,7 +23,7 @@ jiff = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 # Its answers keep the order their fields are written in.
-serde_json = { workspace = true, features = ["preserve_order"] }
+serde_json = { workspace = true, features = ["preserve_order", "raw_value"] }
 tokio = { workspace = true }
 ts-rs = { workspace = true, optional = true }
 dispatch-routes-contract = { path = "contract" }

@@ -64,6 +64,7 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
           </div>
           <div className="lr-meta">
             {d.route && <strong>{d.route}</strong>}
+            {d.positionAt != null && <span>GPS {time(d.positionAt)}</span>}
             {d.van && (
               <span>
                 <Truck />
@@ -96,7 +97,7 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
           <b>{d.packages}</b> pkgs
         </span>
         <span>
-          <b>{Math.max(0, d.packages - d.delivered - d.issues)}</b> left
+          <b>{d.remaining}</b> left
         </span>
         {!!d.issues && <span className="lr-issue">{d.issues} issues</span>}
       </div>
@@ -183,6 +184,7 @@ const DriverRow = memo(function DriverRow({
             </>
           )}
         </span>
+        {d.positionAt != null && <span>GPS {time(d.positionAt)}</span>}
         {d.van && (
           <span className="lr-van">
             <Truck size={11} />

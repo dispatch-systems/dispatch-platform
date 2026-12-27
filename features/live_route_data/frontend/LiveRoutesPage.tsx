@@ -30,7 +30,7 @@ function Board({ data }: { data: LiveRoutes }) {
   const [lockedLoc, setLockedLoc] = useState<string>();
   const focusLoc = hoverLoc ?? lockedLoc;
   const driver = drivers.find((d) => d.id === selection.id);
-  const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
+  const detail = useRoute(sample ? undefined : driver?.id, data.updatedAt, selection.opening);
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
     [sample, driver],
@@ -61,6 +61,7 @@ function Board({ data }: { data: LiveRoutes }) {
     });
   }, [route, activeExtras]);
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
+  const driverId = driver?.id;
   const needsStopFetch = Boolean(
     !sample &&
     driver &&
@@ -69,14 +70,14 @@ function Board({ data }: { data: LiveRoutes }) {
     stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
   );
   useEffect(() => {
-    if (!needsStopFetch || !driver || !stop) {
+    if (!needsStopFetch || !driverId || !stop) {
       setLoadingStopId(undefined);
       return;
     }
     const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
     const controller = new AbortController();
     setLoadingStopId(stop.id);
-    fetchStopDetails(driver.id, stop.id, controller.signal)
+    fetchStopDetails(driverId, stop.id, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         setStopExtras((prev) => {
@@ -99,7 +100,7 @@ function Board({ data }: { data: LiveRoutes }) {
         }
       });
     return () => controller.abort();
-  }, [needsStopFetch, driver, stop, routeScope]);
+  }, [needsStopFetch, driverId, stop, routeScope]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(
@@ -130,6 +131,9 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const chooseStop = useCallback(
     (s?: LiveStop) => {
+      // Suppress retries only while this stop stays open. A partial response is
+      // eligible again on the next open, without losing any successful lookups.
+      setStopExtras((prev) => ({ ...prev, covered: {} }));
       setStop(s?.id);
       setHoverLoc(undefined);
       setLockedLoc(undefined);

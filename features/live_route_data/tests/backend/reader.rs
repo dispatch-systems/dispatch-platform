@@ -526,6 +526,11 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
     list["transporters"][0]["lastLocation"] = json!({"latitude":42.0,"longitude":-122.25});
     list["itinerarySummaries"][0]["plannedCompletedStops"] = json!(3);
+    list["itinerarySummaries"][0]["totalPackages"] = json!(12);
+    list["itinerarySummaries"][0]["packageSummary"] = json!({
+        "REMAINING":4,"DELIVERED":3,"UNDELIVERABLE":1,"PICKUP_FAILED":2,"REATTEMPTABLE":1,
+        "MISSING":1,"RETURNED":1
+    });
     list["itinerarySummaries"][1]["companyId"] = json!("another");
     list["itinerarySummaries"]
         .as_array_mut()
@@ -612,7 +617,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
         }),
         ..Held::default()
     };
-    let roster = || map::routes(&store, &state, &member).unwrap();
+    let roster = || map::routes(&store, &state, &member, None).unwrap().0;
     let read = READER.read(&reading, &mut held).await.unwrap();
     assert!(roster().drivers.is_empty());
     let next = |offset, reassigned| {
@@ -638,6 +643,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let first = &routes.drivers[0];
     assert_eq!(first.position.as_ref().unwrap().longitude, -122.25);
     assert_eq!(first.delta, Some(-1));
+    assert_eq!((first.remaining, first.issues), (4, 6));
     assert!(routes.drivers[1].position.is_none());
     let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
     assert_eq!(open("itinerary-2").await.err().unwrap().status, 404);
@@ -694,13 +700,20 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let lists = json_response(&list.to_string());
     let first_body = json_response(&capture.itineraries[0].detail.text().unwrap());
     let second_body = json_response(&capture.itineraries[1].detail.text().unwrap());
-    // Stand-in serves: key, 2 list calls, first route, second route, then first route again only after refresh.
+    // Two viewers share one location request, without evicting either itinerary.
+    let sample = dispatch_core::db::now() - 10_000;
+    let batch = json_response(&json!({"transportersLocation":[
+        {"transporterId":"driver-1", "epochTimestamp":sample, "geocode":{"latitude":42.0,"longitude":-122.25}},
+        {"transporterId":"driver-2", "epochTimestamp":sample, "geocode":{"latitude":-99.0,"longitude":10.0}},
+        {"transporterId":"foreign","epochTimestamp":sample,"geocode":{"latitude":12.0,"longitude":34.0}}
+    ]}).to_string());
     let (session, server) = stand_in(vec![
         response(200, None, key),
         lists.clone(),
         lists,
         first_body.clone(),
         second_body,
+        batch,
         first_body,
     ])
     .await;
@@ -747,7 +760,7 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         held.native.as_ref().map(|h| &h.native),
     );
     READER.kept(&reading, read).await.unwrap();
-    let routes = map::routes(&store, &state, &member).unwrap();
+    let routes = map::routes(&store, &state, &member, None).unwrap().0;
     assert_eq!(routes.drivers.len(), 2);
     let first_id = routes.drivers[0].id.clone();
     let second_id = routes.drivers[1].id.clone();
@@ -761,12 +774,31 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
             .any(|p| p.position.is_some()),
         "executed packages project their Cortex executionGeocode onto LiveParcel.position"
     );
+    let updates = || map::gps::updates(&state, member.clone(), access, routes.cursor.clone());
+    let (one, two) = tokio::join!(updates(), updates());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(one.cursor, two.cursor);
+    assert!(one.fleet.is_none());
+    assert_eq!(one.positions.len(), 2);
+    assert_eq!(one.positions[0].position_at, Some(sample));
+    assert_eq!(
+        one.positions[0].position.as_ref().unwrap().longitude,
+        -122.25
+    );
+    assert!(one.positions[1].position.is_none());
     // Switching back to the first driver hits the per-roster cache without another Cortex read.
     let a2 = open(&first_id).await.unwrap();
     assert!(Arc::ptr_eq(&a1, &a2));
     assert_ne!(a1.id, b1.id);
     // A new poll clears cached routes so the next open reads fresh stops.
     refreshed.publish(&dsp);
+    let new_roster = map::gps::updates(&state, member.clone(), access, one.cursor)
+        .await
+        .unwrap();
+    assert_eq!(
+        new_roster.fleet.unwrap().drivers[0].position_at,
+        Some(sample)
+    );
     let a3 = open(&first_id).await.unwrap();
     assert!(!Arc::ptr_eq(&a1, &a3));
     server.await.unwrap();
@@ -885,7 +917,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         held.native.as_ref().map(|h| &h.native),
     );
     READER.kept(&reading, read).await.unwrap();
-    let routes = map::routes(&store, &state, &member).unwrap();
+    let routes = map::routes(&store, &state, &member, None).unwrap().0;
     let route_id = routes.drivers[0].id.clone();
     let opened = map::detail(&state, access, member.clone(), route_id.clone())
         .await
@@ -905,6 +937,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     )
     .await
     .unwrap();
+    assert_eq!(fetched.parcels.len(), 1, "Cortex omitted the second task");
     assert_eq!(fetched.parcels[0].tote.as_deref(), Some("Yellow 427"));
     assert_eq!(
         fetched.parcels[0].notes,
@@ -912,7 +945,12 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     );
     assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
 
-    // Second expand on the same stop answers straight from the shift cache (0 Cortex calls).
+    // Second expand within the omission cooldown makes zero calls.
+    let opened = map::detail(&state, access, member.clone(), route_id.clone())
+        .await
+        .unwrap();
+    assert!(opened.stops[0].packages[0].details_loaded);
+    assert!(!opened.stops[0].packages[1].details_loaded);
     let cached = map::stop_details(
         &state,
         access,

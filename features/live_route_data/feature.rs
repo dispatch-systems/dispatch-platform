@@ -1,6 +1,5 @@
 //! Live Route Data: each DSP's routes read as often as it sets, on its days and inside its window,
-//! kept as today's live route data, and collected into historical route data as the window ends if
-//! it chooses. Its README says more.
+//! kept separately from the Routes collector's historical reads.
 mod api;
 mod backend;
 
@@ -42,6 +41,8 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     dispatch_core::typescript!(
         cfg,
         LiveRoutes,
+        LiveUpdates,
+        LivePosition,
         LiveDriver,
         LivePoint,
         LiveRouteDetail,

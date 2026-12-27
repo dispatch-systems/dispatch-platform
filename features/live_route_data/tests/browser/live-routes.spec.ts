@@ -42,6 +42,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const fleet: LiveRoutes = {
     fixture: false,
+    cursor: '',
     updatedAt: null,
     drivers: [],
     timezone: 'America/Denver',
@@ -88,6 +89,8 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     total: 10,
     packages: 10,
     delivered: 1,
+    remaining: 9,
+    positionAt: null,
     issues: 0,
     finishAt: null,
   });

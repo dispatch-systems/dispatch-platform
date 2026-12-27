@@ -67,7 +67,7 @@ const KEY_BYTES: usize = 1024;
 const USER_REF: &str = "cortex-webapp-user";
 
 /// One task asked of Cortex's `trDetails` endpoint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct TaskDetailQuery {
     pub tr_id: String,
     pub task_type: String,
@@ -76,6 +76,7 @@ pub struct TaskDetailQuery {
 /// Tote bag label, customer delivery notes, and access codes returned by `trDetails`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskDetail {
+    pub task_type: Option<String>,
     pub tr_id: String,
     pub bag: Option<String>,
     pub notes: Vec<String>,
@@ -504,6 +505,33 @@ impl Native {
     pub fn gate_constrained(&self, scope: &Scope) -> bool {
         let gate = gate::of(&self.origin, &scope.provider);
         gate.cooling() || gate.narrowed()
+    }
+
+    /// One live fleet request. The caller supplies only IDs in its authorized roster.
+    pub async fn read_locations(
+        &mut self,
+        scope: &Scope,
+        check: &Authority,
+        ids: &[String],
+    ) -> std::result::Result<Value, Failure> {
+        if ids.is_empty()
+            || ids.len() > super::MAX_ITINERARIES
+            || !ids.iter().all(|id| super::token(id, 64))
+        {
+            return Err(Failure::Invalid);
+        }
+        let body = json!({"serviceAreaId":scope.service_area_id,"transporterIds":ids}).to_string();
+        self.keyed(scope, check, None, move |reading| {
+            let body = body.clone();
+            Box::pin(async move {
+                const LIMIT: usize = 1024 * 1024;
+                let wire = reading
+                    .post_json(super::protocol::LOCATIONS, body, LIMIT)
+                    .await?;
+                decoded(wire, LIMIT, |text| parsed(&text, "transportersLocation")).await
+            })
+        })
+        .await
     }
 
     /// Reads tote bags, customer notes, and access codes for `tasks` on one RMS route via
@@ -945,6 +973,7 @@ fn parse_task_details(text: String) -> Result<Vec<TaskDetail>> {
             }
         }
         out.push(TaskDetail {
+            task_type: item["taskType"].as_str().map(str::to_owned),
             tr_id: tr_id.to_owned(),
             bag,
             notes,

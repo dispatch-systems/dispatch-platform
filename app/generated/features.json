@@ -1059,6 +1059,7 @@
       "people": [],
       "routes": [
         "GET /api/dsp/live-routes",
+        "GET /api/dsp/live-route-updates",
         "GET /api/dsp/live-routes/{id}",
         "GET /api/dsp/live-routes/{id}/stops/{stop}"
       ],

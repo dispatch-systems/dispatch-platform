@@ -65,6 +65,15 @@ pub(super) async fn stage_capture(
     let blocking = blocking("routes.stage_failed");
     let (capture, stored) = tokio::task::spawn_blocking(move || {
         capture.validate(&request)?;
+        let mut capture = capture;
+        for list in [
+            &mut capture.lists.summaries,
+            &mut capture.lists.route_summaries,
+        ] {
+            if let Some(people) = list.get_mut("transporters") {
+                responses::remove_positions(people);
+            }
+        }
         let stored = responses::lists(&capture.lists)?;
         Ok::<_, Error>((capture, stored))
     })
@@ -89,7 +98,11 @@ pub(super) async fn stage_capture(
         let shaper = shaper.clone();
         tokio::task::spawn_blocking(move || {
             (batch.into_iter())
-                .map(|captured| Ok((shaper.shape(&captured)?, captured.detail.packed()?)))
+                .map(|captured| {
+                    let text = captured.detail.text()?;
+                    let shaped = shaper.shape_text(&captured, &text)?;
+                    Ok((shaped, responses::archive(text, captured.detail)?))
+                })
                 .collect::<Result<Vec<_>>>()
         })
     };
