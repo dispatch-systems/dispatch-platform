@@ -40,6 +40,11 @@ test('the live map and a selected route require the separate part and permission
       ['CX102', null],
     ],
   );
+  const feed = '/api/dsp/live-route-updates?after=expired';
+  const refreshed = await owner.get(feed);
+  assert.equal(refreshed.status, 200, refreshed.body);
+  assert.equal(refreshed.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(refreshed.value.fleet, roster.value);
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
   assert.equal(response.status, 200, response.body);
@@ -52,8 +57,8 @@ test('the live map and a selected route require the separate part and permission
   );
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);
   await member.select(dsp.id);
-  for (const url of [path, opened]) assert.equal((await member.get(url)).status, 403);
+  for (const url of [path, opened, feed]) assert.equal((await member.get(url)).status, 403);
   const off = await set('live_route_data.map', false);
   assert.ok(off.permissions.includes('live_route_data.manage'));
-  for (const url of [path, opened]) assert.equal((await owner.get(url)).status, 403);
+  for (const url of [path, opened, feed]) assert.equal((await owner.get(url)).status, 403);
 });

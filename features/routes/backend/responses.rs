@@ -1,4 +1,4 @@
-//! A day's responses from Amazon, stored whole and compressed beside its rows (`route_raw`): its
+//! A day's responses from Amazon, without driver telemetry, compressed beside its rows (`route_raw`): its
 //! two lists, and each itinerary's own. One itinerary's view, a rebuild of the day's rows, and the
 //! work phones of a day saved before Routes kept them are read from them. A day's are let go
 //! together, `KEPT_DAYS` after it, while its rows stay as long as the DSP keeps the day.
@@ -25,6 +25,43 @@ const ROUTE_SUMMARIES: &str = "route_summaries";
 /// What an itinerary's response is stored by.
 pub(super) fn itinerary_name(id: &str) -> String {
     format!("itinerary:{id}")
+}
+
+/// Only driver telemetry is excluded. Stop and package event locations remain evidence.
+pub(super) fn remove_positions(people: &mut Value) -> bool {
+    let mut changed = false;
+    for person in people.as_array_mut().into_iter().flatten() {
+        if let Some(point) = person.get_mut("lastLocation")
+            && !point.is_null()
+        {
+            *point = Value::Null;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Keep all unknown itinerary fields and avoid building a JSON tree of stops and packages.
+pub(super) fn archive(mut text: String, original: Compressed) -> Result<Compressed> {
+    #[derive(serde::Deserialize)]
+    struct Envelope<'a> {
+        #[serde(borrow)]
+        transporters: Option<&'a serde_json::value::RawValue>,
+    }
+    let envelope: Envelope<'_> = serde_json::from_str(&text)?;
+    if let Some(raw) = envelope.transporters {
+        let raw = raw.get();
+        let mut people: Value = serde_json::from_str(raw)?;
+        if remove_positions(&mut people) {
+            let start = raw.as_ptr() as usize - text.as_ptr() as usize;
+            text.replace_range(start..start + raw.len(), &serde_json::to_string(&people)?);
+            return Compressed::of_text(&text);
+        }
+    }
+    match original.encoding {
+        Encoding::Zstd => Ok(original),
+        Encoding::Gzip => Compressed::of_text(&text),
+    }
 }
 
 /// A day's two lists and what each is stored by, compressed ahead of the database turn that

@@ -112,9 +112,16 @@ impl Shaper {
     /// what shaping reads of them (`wire`), without a tree; that reading lives only while this
     /// runs.
     pub fn shape(&self, captured: &ItineraryCapture) -> Result<PreparedItinerary> {
+        self.shape_text(captured, &captured.detail.text()?)
+    }
+
+    pub(super) fn shape_text(
+        &self,
+        captured: &ItineraryCapture,
+        text: &str,
+    ) -> Result<PreparedItinerary> {
         let invalid = || Error::new("routes_capture_invalid", 502);
-        // Its text lives only while its rows are read from it.
-        let response = wire::read(&captured.detail.text()?).map_err(|_| invalid())?;
+        let response = wire::read(text).map_err(|_| invalid())?;
         let read = response.detail.0.ok_or_else(invalid)?;
         let detail = Value::Object(read.rest);
         let (stops, tasks, day) = stop_rows(

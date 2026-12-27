@@ -12,12 +12,11 @@ pub use backend::MAX_JOBS_PER_RUN;
 /// What the app uses: its storage and its database, and how it shapes a day's capture, which
 /// the app's Cortex route probe measures.
 pub use backend::{DATABASE, RoutesStore, prepare};
-/// What a feature that reads routes live asks Cortex for, keeps each whole read of today in live
-/// route data with, empties it with as a day starts, and has the day collected into historical
-/// route data with as it stops.
+/// What a feature that reads routes live asks Cortex for, how it keeps each whole read, and
+/// how it starts and stops a day.
 pub use backend::{
-    LiveItinerary, LiveItineraryStop, LiveItineraryTask, LiveKept, clear_live, collect_live_day,
-    keep_live, live_request, live_stops, stamp, work_phone_digits,
+    LIVE_READER, LiveItinerary, LiveItineraryStop, LiveItineraryTask, LiveKept, clear_live,
+    keep_live, live_request, live_stops, stamp, stop_live, work_phone_digits,
 };
 
 /// Core's test support, for this crate's module tests.

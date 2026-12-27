@@ -142,9 +142,25 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     let (_root, db, id) = ready();
     let state = State::new(db.config.clone()).unwrap();
     let mut capture = routes::fixture(&request("2026-09-25", Mode::Final)).unwrap();
-    // One response as Amazon sent it, beside one packed here.
-    let first = &mut capture.itineraries[0].detail;
-    *first = sent(&first.text().unwrap());
+    // A future nonempty driver location must never get into the archive, even from the
+    // browser fallback. Preserve the rest of the original responses including event locations.
+    let expected = capture.clone();
+    let point = json!({"latitude": 43.13, "longitude": -123.62});
+    for list in [
+        &mut capture.lists.summaries,
+        &mut capture.lists.route_summaries,
+    ] {
+        list["transporters"][0]["lastLocation"] = point.clone();
+    }
+    for (index, item) in capture.itineraries.iter_mut().enumerate() {
+        let mut body: Value = serde_json::from_str(&item.detail.text().unwrap()).unwrap();
+        body["transporters"][0]["lastLocation"] = point.clone();
+        item.detail = if index == 0 {
+            sent(&body.to_string())
+        } else {
+            Compressed::of_text(&body.to_string()).unwrap()
+        };
+    }
     let job = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
     let queued = db.job_row(&job, Some(&id)).unwrap();
     assert_eq!(queued.kind.as_str(), "cortex.routes.collect");
@@ -227,11 +243,17 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     );
     let text = |name: &str| response(&storage, pid, name).text().unwrap();
     let list: Value = serde_json::from_str(&text("summaries")).unwrap();
-    assert_eq!(list, capture.lists.summaries);
+    assert_eq!(list, expected.lists.summaries);
     assert_eq!(
-        text("itinerary:itinerary-1"),
-        capture.itineraries[0].detail.text().unwrap()
+        serde_json::from_str::<Value>(&text("route_summaries")).unwrap(),
+        expected.lists.route_summaries
     );
+    for item in expected.itineraries {
+        assert_eq!(
+            text(&format!("itinerary:{}", item.id)),
+            item.detail.text().unwrap()
+        );
+    }
     // The views read the publication and its drivers.
     let days = db.route_days(&id).unwrap();
     assert_eq!(days.station, "TST1");

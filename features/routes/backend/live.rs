@@ -1,6 +1,5 @@
 //! Live route data: today's routes as the last live read left them, kept in place read by read in a
-//! database of its own beside historical route data (`routelive`); emptied as a new day starts, or
-//! as the collection its reading's stop queued brings the day to historical route data. A feature
+//! database of its own beside historical route data (`routelive`), emptied as a new day starts. A feature
 //! reading routes live keeps its reads here. A read is the day's two lists alone, which say how far
 //! along each route is: each route's stops and packages come with the day's collection.
 mod people_impact;
@@ -17,8 +16,7 @@ use super::{
     work_phones::{Stored, of_day},
 };
 use dispatch_core::{
-    Code, Error, Result, State,
-    collection::api::jobs::JobRow,
+    Error, Result, State,
     db::{Db, Store, at, s},
     ensure,
     foundation::crypto,
@@ -169,7 +167,7 @@ pub async fn keep_live(
 
 /// The live store's one current publication. Inactive rows never identify its read; more than
 /// one active scope is ambiguous even though the database's uniqueness rule is per scope.
-fn held_publication(db: &Db) -> Result<Option<Value>> {
+pub(super) fn held_publication(db: &Db) -> Result<Option<Value>> {
     let rows = db.all(
         "SELECT id,day,mode,station,service_area_id,provider,timezone,started_at,\
          collected_at,adapter_version FROM route_publications WHERE active=1 LIMIT 2",
@@ -439,43 +437,14 @@ pub async fn clear_live(state: &Arc<State>, dsp: &str) -> Result<()> {
     Ok(())
 }
 
-/// The key of the job a stopped live day is collected by.
-fn stopped_key(day: &str) -> String {
-    format!("routes:live:{day}")
-}
-/// Whether `job` is the one a stop queued to collect `day`: no request's ID makes its key
-/// (`validate::request_id`).
-pub(super) fn stopped(job: &JobRow, day: &str) -> bool {
-    job.idempotency_key == stopped_key(day)
-}
-/// What queueing a stopped day is refused with once nothing is left to queue: its job was queued
-/// already, asked for otherwise than it would be now, or the DSP no longer keeps the day.
-const NOTHING_TO_QUEUE: &[Code] = &[
-    Code::new("idempotency_conflict"),
-    Code::new("routes_day_outside_retention"),
-];
-/// Queues the standard collection of `day` into historical route data, as the reading of it live
-/// stops: once however often it's asked, a final read once the day is over where the DSP is, a
-/// snapshot until then. Its publication then empties live route data of the day
-/// (`publish_routes`), which keeps it until then. Refuses while Routes is off for the DSP
-/// (`routes_off`), and as queueing a collection does.
-pub async fn collect_live_day(state: &Arc<State>, dsp: &str, day: Date) -> Result<()> {
-    let (d, day) = (dsp.to_owned(), day.to_string());
-    // Like a job's work, a stop has no one to try it again. The jobs' scheduler looks for what's
-    // queued on its own.
-    let queued = State::patiently(state.write(dispatch_core::Changes::Nothing, move |db| {
-        ensure(db.feature_enabled(&d, COLLECTION)?, "routes_off", 409)?;
-        let mode = match day_allowed(Mode::Final, &day, routes_today(db, &d)?) {
-            Ok(()) => Mode::Final,
-            Err(_) => Mode::Snapshot,
-        };
-        db.enqueue_routes(&d, None, &stopped_key(&day), Some(&day), mode, 1)
-    }))
-    .await;
-    match queued {
-        Err(error) if error.is_any(NOTHING_TO_QUEUE) => Ok(()),
-        queued => queued.map(drop),
-    }
+/// The permanent reader id under which core records the live day's start and stop.
+pub const LIVE_READER: &str = "live_route_data.routes";
+
+/// Announce the end of live reading. Core has already recorded the stop for this DSP and day.
+/// The last read, including work phones, stays in place until the next day starts.
+pub async fn stop_live(state: &Arc<State>, dsp: &str, day: Date) {
+    let day = day.to_string();
+    events::publish(state, dsp, RouteDataChanged { day }).await;
 }
 /// The work phones live route data keeps of the day `staged` read, in the same scope: none of
 /// another's.
@@ -490,15 +459,6 @@ pub(super) fn phones(live: &Db, staged: &Staged) -> Result<Stored> {
         Some(held) if scope_of(&held) == read_in => Stored::of(live, s(&held, "id")),
         _ => Ok(Stored::default()),
     }
-}
-/// Empties live route data of `day`, inside the caller's transaction: whether it held it. The file
-/// keeps its space until the next day starts (`clear_live`).
-pub(super) fn end(live: &Db, day: &str) -> Result<bool> {
-    let holds = held_publication(live)?.is_some_and(|held| s(&held, "day") == day);
-    if holds {
-        empty(live)?;
-    }
-    Ok(holds)
 }
 
 #[cfg(test)]

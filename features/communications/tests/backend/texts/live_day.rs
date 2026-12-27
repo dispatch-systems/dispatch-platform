@@ -1,12 +1,12 @@
 //! A work conversation waits only on texts written on the live day: counted while live route data
-//! holds today, from what came before its first read, and for two hours after the stop, as it
-//! empties; then done with, the pages hearing it.
+//! holds today, from what came before its first read, and for two hours after the stop or until
+//! a new shift starts. Pages hear when it stops waiting.
 use super::{AFTER_STOP_MS, waits_from};
 use crate::ConversationState;
 use crate::backend::{
     changes::ChangeStore,
     inbox,
-    support::{at, failing, filed, phoned, phones, read_live, saved, started, texted, today},
+    support::{self, at, failing, filed, phoned, phones, read_live, saved, started, texted, today},
     texts::{filing::watch_live_day, reading},
 };
 use dispatch_core::{State, db::now};
@@ -143,4 +143,49 @@ async fn a_work_text_two_and_a_half_hours_after_the_stop_neither_waits_nor_count
         (ConversationState::Done, None)
     );
     assert_eq!(counted(&state, &dsp).await, 0);
+}
+
+#[tokio::test]
+async fn an_early_shift_takes_the_phone_at_its_first_read_even_when_refiled_later() {
+    let (_root, state, dsp) = started();
+    let (zone, day) = today(&state, &dsp).await;
+    let yesterday = day.yesterday().unwrap();
+    let stop = at(&zone, yesterday, 23, 30);
+    let start = at(&zone, day, 0, 15);
+    let avery = &[("A1", "2065550101")];
+    let blake = &[("B2", "2065550101")];
+    // The first observation of yesterday is already a stopped read.
+    read_live(&dsp, Some(&yesterday.to_string()), phones(avery));
+    support::stop_live(&dsp, stop);
+    watch_live_day(&state, &dsp, start - 1).await.unwrap();
+    let before = texted(&state, &dsp, "+12065550101", "At the yard", start - 1).await;
+    read_live(&dsp, Some(&day.to_string()), phones(blake));
+    support::start_live(&dsp, start);
+    let after = texted(&state, &dsp, "+12065550101", "Ready", start).await;
+    // Both lists see the handoff even before the change notification arrives.
+    let at_dsp = dsp.clone();
+    let from = state
+        .read(move |db| Ok(super::LiveDay::read(db, &at_dsp)?.unwrap().from))
+        .await
+        .unwrap();
+    assert_eq!(from, start);
+    assert_eq!(counted(&state, &dsp).await, 1);
+    watch_live_day(&state, &dsp, start).await.unwrap();
+    let first = filed(&state, &dsp, &before).await;
+    let second = filed(&state, &dsp, &after).await;
+    assert_eq!(first.driver.as_ref().unwrap().1, "A1");
+    assert_eq!(second.driver.as_ref().unwrap().1, "B2");
+    assert_eq!(counted(&state, &dsp).await, 1);
+
+    // The handoff still applies after the live read is gone and both days reach history.
+    phoned(
+        &state,
+        &dsp,
+        None,
+        Vec::new(),
+        vec![saved(yesterday, avery), saved(day, blake)],
+    )
+    .await;
+    assert_eq!(filed(&state, &dsp, &before).await.id, first.id);
+    assert_eq!(filed(&state, &dsp, &after).await.id, second.id);
 }

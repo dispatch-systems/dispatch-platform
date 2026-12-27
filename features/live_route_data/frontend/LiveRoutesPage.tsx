@@ -15,7 +15,9 @@ function Board({ data }: { data: LiveRoutes }) {
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
-  const [selection, setDriver] = useState<{ id?: string; opening: number }>({ opening: 0 });
+  const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
+    opening: 0,
+  });
   const [stopId, setStop] = useState<string>();
   const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
@@ -29,8 +31,10 @@ function Board({ data }: { data: LiveRoutes }) {
   const [hoverLoc, setHoverLoc] = useState<string>();
   const [lockedLoc, setLockedLoc] = useState<string>();
   const focusLoc = hoverLoc ?? lockedLoc;
-  const driver = drivers.find((d) => d.id === selection.id);
-  const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
+  const driver = drivers.find(
+    (d) => d.id === selection.id && d.assignmentAt === selection.assignmentAt,
+  );
+  const detail = useRoute(sample ? undefined : driver?.id, data.updatedAt, selection.opening);
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
     [sample, driver],
@@ -61,6 +65,7 @@ function Board({ data }: { data: LiveRoutes }) {
     });
   }, [route, activeExtras]);
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
+  const driverId = driver?.id;
   const needsStopFetch = Boolean(
     !sample &&
     driver &&
@@ -69,14 +74,14 @@ function Board({ data }: { data: LiveRoutes }) {
     stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
   );
   useEffect(() => {
-    if (!needsStopFetch || !driver || !stop) {
+    if (!needsStopFetch || !driverId || !stop) {
       setLoadingStopId(undefined);
       return;
     }
     const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
     const controller = new AbortController();
     setLoadingStopId(stop.id);
-    fetchStopDetails(driver.id, stop.id, controller.signal)
+    fetchStopDetails(driverId, stop.id, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         setStopExtras((prev) => {
@@ -99,7 +104,7 @@ function Board({ data }: { data: LiveRoutes }) {
         }
       });
     return () => controller.abort();
-  }, [needsStopFetch, driver, stop, routeScope]);
+  }, [needsStopFetch, driverId, stop, routeScope]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(
@@ -123,13 +128,20 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const chooseDriver = useCallback(
     (id?: string) => {
-      setDriver((previous) => ({ id, opening: previous.opening + 1 }));
+      setDriver((previous) => ({
+        id,
+        assignmentAt: drivers.find((d) => d.id === id)?.assignmentAt,
+        opening: previous.opening + 1,
+      }));
       filter(undefined, '');
     },
-    [filter],
+    [drivers, filter],
   );
   const chooseStop = useCallback(
     (s?: LiveStop) => {
+      // Suppress retries only while this stop stays open. A partial response is
+      // eligible again on the next open, without losing any successful lookups.
+      setStopExtras((prev) => ({ ...prev, covered: {} }));
       setStop(s?.id);
       setHoverLoc(undefined);
       setLockedLoc(undefined);

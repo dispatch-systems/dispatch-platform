@@ -2,11 +2,10 @@
 
 How far along a DSP's routes are today, read from Cortex as often as it sets, on its days and
 inside its window, and kept as live route data through Routes, which keeps it and offers it to
-other features (`live_route_data`, Routes' `LiveRouteData`). As the window ends, the day is
-collected whole into historical route data if the DSP chose so, by a job as a Routes schedule's, and
-live route data is emptied once it is. Until then, or left out, it stays in live route data until
-the next day's first read empties it. It reads within the server through core's live readers
-(`core/collection/backend/readers/`), never as jobs.
+other features (`live_route_data`, Routes' `LiveRouteData`).
+The independent Routes collector handles historical reads. Closing a live day does not
+start a collection. The live reader runs through core's live readers
+(`core/collection/backend/readers/`), outside the job queue.
 
 - **Switch:** `live_route_data` ("Live Routes"), off for every DSP until the platform owner switches it on. It needs
   a route source (Cortex), which switches on with it. A development or preview DSP's demo leaves it
@@ -21,8 +20,7 @@ the next day's first read empties it. It reads within the server through core's 
   Features, Live Route Data: `?tab=live-route-data`), behind `live_route_data.manage`
   (`backend/settings.rs`). `days`, the days of the week it reads on, every day by default; `start`
   and `stop`, times where the DSP is, from 08:00 until 21:00 by default; `every`, how often it
-  reads, in minutes: 0.5, 1, 2 or 5, 1 by default, as is one offered before and no longer; and
-  `save_to_history`, a toggle, on by default. A save with no day is refused
+  reads, in minutes (0.5, 1, 2 or 5, default 1). A save with no day is refused
   (`live_route_data_days_required`), and one whose stop is no later than its start
   (`live_route_data_window_invalid`), so a window never runs past midnight and each read is a read
   of today. Core keeps the values and records each change as `settings.changed`; saving wakes the
@@ -63,14 +61,9 @@ the next day's first read empties it. It reads within the server through core's 
     (`connection_changed`). While the connection is disabled, the browser doesn't open
     (`connection_required`).
   - A read without both lists is never kept.
-- **A day:** its first read empties live route data of the day before (`clear_live`) before
-  it is kept (`keep_live`). Each read after is kept in place. Once the window ends, the day's
-  standard collection is queued if `save_to_history` is on (`collect_live_day`), once, even after
-  the server was down, and live route data is emptied as that job's read is published. One that
-  can't be queued, as while the DSP's queue is full, fails the stop, which is asked again a minute
-  later. A day whose job fails, or with `save_to_history` off, stays in live route data until the
-  next day starts. A stopped day reads no more, even with its Stop moved later: the next day starts
-  afresh. A restart inside the window goes on with the day as it was, emptying nothing.
+- **A day** starts fresh with the first read. Later polls update the current day in place.
+  Closing the window ends map availability and GPS requests. The last work phone assignments
+  remain available for Dispatch Phone's handoff. A stopped day stays stopped after restart.
 - **Throttling:** a native read refused with HTTP 429 keeps its reader and cooldown for the
   next attempt without opening a browser, including when that was its first native read.
   Longer cooldowns return promptly instead of occupying a shared live-read turn; short retries
@@ -94,19 +87,44 @@ the next day's first read empties it. It reads within the server through core's 
   or `_invalid`), each as 1; and what throttling did to a native read, only when it did: the
   requests Cortex throttled (`throttled`) and how many are asked for at once since (`downloads`). A
   failed read keeps its error's code. The days started and stopped are in `live_days`.
+- **Health** is recorded per DSP in the kept read's existing counts. Native requests
+  include list, session-key, itinerary, task and GPS attempts after admission. The
+  `native_*` counts cover requests, total and maximum elapsed milliseconds, failures,
+  throttles, interruptions and the first success for a failing endpoint. Byte counts
+  measure POST body bytes submitted and successful response bodies before decompression.
+  They exclude headers, error bodies and browser traffic. Counts accumulate until the next
+  successful list read while the reader is held. No new requests are made to collect them.
+  The latest roster's `gps_*` counts show timestamped coverage, missing fixes and the mean
+  and oldest usable age in milliseconds. A map with no viewers can have no GPS requests.
+  The `tasks_*` counts show missing IDs and tracking on inspected itineraries, plus task
+  details requested in answered batches, omitted or ambiguous answers, recoveries and
+  confirmed details without a known tote. A missing label alone does not imply an error.
+  These counts contain no coordinates, package numbers, contact details or task text.
 - **Data:** none of its own: live route data and historical route data are Routes'.
 - No extra upkeep or environment settings.
 
 ## Live Routes
 
-Both reads require `live_route_data.view` on the selected DSP. Responses are never cached by
+All reads require `live_route_data.view` on the selected DSP. Responses are never cached by
 the dashboard read cache or browser.
 
 - `GET /api/dsp/live-routes` returns the latest kept list with its update time, the DSP's
   timezone and the effective read interval in seconds. The live reader shares one projection
-  in memory while the map switch is on. It reads no extra lists for viewers. A position comes
-  only from a matching transporter's valid `lastLocation` on this poll. No position means no
-  marker. The pace difference is stops completed minus planned when both counts are available.
+  in memory while the map switch is on. It reads no extra lists for viewers.
+  The fleet uses Cortex's remaining count when present. Issues include pickup failures,
+  reattempts, missing packages and returns. Detailed issues are grouped by stop.
+- GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
+  replaces the list. GPS-only changes replace just its position layer. Visibility and
+  network changes cancel the wait. A failed subscription falls back to a fresh snapshot.
+  While viewed, an eligible fleet shares one native locationUpdate POST every 30 seconds
+  or slower under account throttling. The current driver's last valid reading survives
+  partial failures for up to five minutes. Assignment changes discard that position.
+  When the roster changes in flight, a reply still serves continuous assignments.
+  An assignment that changed away and back cannot inherit the old driver's point.
+  The newest usable timestamped location from either list can supply an initial point.
+  An untimed fallback expires five minutes after its first observation, even when the lists
+  repeat it. A stop or scan never moves a driver.
+  The pace difference is stops completed minus planned when both counts are available.
   Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
   a provider URL returns `fixture: true`, for the page's local demo.
 - On a fresh visit without positions, the map opens on a U.S. overview. The first
@@ -126,8 +144,14 @@ the dashboard read cache or browser.
   across viewers for the day; once a tote label is captured before delivery it stays sticky for
   the shift even after Cortex clears `bagName` upon delivery, and resets on a new day or
   connection change. While the map switch is on and the account gate is unthrottled, active routes
-  are snapshotted at most once per shift in the background so delivered stops retain their tote
-  history without polling.
+  are captured early in the background so delivered stops retain their tote labels.
+  Changes in driver, package or location totals, route membership or rescue actions
+  reopen just that route. Stop totals are a fallback when package totals are absent.
+  An equal-count swap invisible to both lists can be detected on the next fresh
+  itinerary open. Only missing task and type pairs are requested again.
+  Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
+  foreground retry, with another background attempt on a later poll after five minutes.
+  Task notes and access codes stay specific to the pickup or delivery.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
   No map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.

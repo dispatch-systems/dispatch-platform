@@ -6,11 +6,11 @@
 //! bounded entry count) and zero disk growth. Multiple dashboard viewers read concurrently
 //! through an `RwLock` without blocking behind Cortex fetches.
 use super::shape::StopTaskRef;
-use crate::api::types::{LiveParcelDetails, LiveRouteDetail, LiveStopDetails};
+use crate::api::types::{LiveParcelDetails, LiveStop, LiveStopDetails};
 use dispatch_cortex::routes::{TaskDetail, TaskDetailQuery};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 /// Upper bound on cached parcels per DSP shift (~120 routes × 250 pkgs).
@@ -22,6 +22,7 @@ struct Entry {
     notes: Option<Arc<[String]>>,
     access_codes: Option<Arc<[String]>>,
     fetched: bool,
+    retry_at: Option<tokio::time::Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -38,13 +39,21 @@ pub(super) struct RouteTaskIndex {
 }
 
 #[derive(Default)]
+struct Replies {
+    requested: u64,
+    omitted: u64,
+    recovered: u64,
+    without_tote: u64,
+    missing_id: u64,
+    missing_tracking: u64,
+}
+
+#[derive(Default)]
 struct State {
-    day: String,
-    revision: i64,
+    replies: Replies,
     totes: HashSet<Arc<str>>,
-    parcels: HashMap<String, Entry>,
+    parcels: HashMap<TaskDetailQuery, Entry>,
     by_tracking: HashMap<String, Arc<str>>,
-    snapshotted: HashSet<String>,
 }
 
 impl State {
@@ -61,14 +70,14 @@ impl State {
         Some(arc)
     }
 
-    fn set_tote(&mut self, tr_id: Option<&str>, tracking: Option<&str>, raw: &str) {
+    fn set_tote(&mut self, query: Option<TaskDetailQuery>, tracking: Option<&str>, raw: &str) {
         let Some(tote) = self.intern_tote(raw) else {
             return;
         };
-        if let Some(tr) = tr_id.filter(|s| !s.is_empty())
-            && (self.parcels.contains_key(tr) || self.parcels.len() < MAX_PARCELS)
+        if let Some(tr) = query
+            && (self.parcels.contains_key(&tr) || self.parcels.len() < MAX_PARCELS)
         {
-            self.parcels.entry(tr.to_owned()).or_default().tote = Some(tote.clone());
+            self.parcels.entry(tr).or_default().tote = Some(tote.clone());
         }
         if let Some(tba) = tracking.filter(|s| !s.is_empty())
             && (self.by_tracking.contains_key(tba) || self.by_tracking.len() < MAX_PARCELS)
@@ -84,22 +93,28 @@ pub(super) struct ShiftCache {
 }
 
 impl ShiftCache {
-    /// Clears all shift data whenever a new day starts or the Cortex connection changes.
-    pub(super) fn sync_shift(&self, day: &str, revision: i64) {
-        {
-            let guard = self.state.read().expect("shift cache");
-            if guard.day == day && guard.revision == revision {
-                return;
-            }
+    pub(super) fn health(&self) -> dispatch_core::manifest::Counts {
+        let replies = std::mem::take(&mut self.state.write().expect("shift cache").replies);
+        vec![
+            ("tasks_requested", replies.requested),
+            ("tasks_omitted", replies.omitted),
+            ("tasks_recovered", replies.recovered),
+            ("tasks_without_tote", replies.without_tote),
+            ("tasks_missing_id", replies.missing_id),
+            ("tasks_missing_tracking", replies.missing_tracking),
+        ]
+    }
+
+    pub(super) fn inspected(&self, route: &RouteTaskIndex) {
+        let mut id = 0;
+        let mut tracking = 0;
+        for task in route.stops.values().flatten() {
+            id += u64::from(task.query.is_none());
+            tracking += u64::from(task.tracking.is_none());
         }
-        let mut guard = self.state.write().expect("shift cache");
-        if guard.day != day || guard.revision != revision {
-            *guard = State {
-                day: day.to_owned(),
-                revision,
-                ..State::default()
-            };
-        }
+        let mut state = self.state.write().expect("shift cache");
+        state.replies.missing_id += id;
+        state.replies.missing_tracking += tracking;
     }
 
     pub(super) fn clear(&self) {
@@ -107,17 +122,25 @@ impl ShiftCache {
         guard.totes.clear();
         guard.parcels.clear();
         guard.by_tracking.clear();
-        guard.snapshotted.clear();
     }
 
-    pub(super) fn record_tote(&self, tr_id: Option<&str>, tracking: Option<&str>, raw: &str) {
+    pub(super) fn record_tote(
+        &self,
+        query: Option<TaskDetailQuery>,
+        tracking: Option<&str>,
+        raw: &str,
+    ) {
         let mut guard = self.state.write().expect("shift cache");
-        guard.set_tote(tr_id, tracking, raw);
+        guard.set_tote(query, tracking, raw);
     }
 
-    pub(super) fn lookup(&self, tr_id: Option<&str>, tracking: Option<&str>) -> ParcelSnapshot {
+    pub(super) fn lookup(
+        &self,
+        query: Option<&TaskDetailQuery>,
+        tracking: Option<&str>,
+    ) -> ParcelSnapshot {
         let guard = self.state.read().expect("shift cache");
-        let entry = tr_id.and_then(|id| guard.parcels.get(id));
+        let entry = query.and_then(|id| guard.parcels.get(id));
         let tote = entry
             .and_then(|e| e.tote.as_deref())
             .or_else(|| tracking.and_then(|tba| guard.by_tracking.get(tba).map(|s| s.as_ref())))
@@ -136,52 +159,97 @@ impl ShiftCache {
         }
     }
 
-    /// Queries for tasks on `tasks` that have not yet been fetched from `trDetails`.
+    /// Keep pickup and drop-off notes separate even when the parcel has one trId.
+    /// Group requests by type since Cortex can omit taskType from the reply.
     pub(super) fn missing_queries(&self, tasks: &[StopTaskRef]) -> Vec<TaskDetailQuery> {
         let guard = self.state.read().expect("shift cache");
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for task in tasks {
-            let Some(tr_id) = task.tr_id.as_deref() else {
-                continue;
-            };
-            if guard.parcels.get(tr_id).is_some_and(|e| e.fetched) {
-                continue;
-            }
-            if seen.insert(tr_id) {
-                out.push(TaskDetailQuery {
-                    tr_id: tr_id.to_owned(),
-                    task_type: task.task_type.clone(),
-                });
-            }
-        }
+        let now = tokio::time::Instant::now();
+        let mut out: Vec<_> = tasks
+            .iter()
+            .filter_map(|task| task.query.clone())
+            .filter(|q| {
+                !guard
+                    .parcels
+                    .get(q)
+                    .is_some_and(|e| e.fetched || e.retry_at.is_some_and(|at| at > now))
+            })
+            .collect();
+        out.sort_unstable_by(|a, b| (&a.task_type, &a.tr_id).cmp(&(&b.task_type, &b.tr_id)));
+        out.dedup();
         out
     }
 
-    /// Merges `details` from `trDetails` into the shift cache.
-    /// Existing tote labels are sticky: a `None` bag returned after delivery never erases
-    /// a tote captured earlier in the shift.
+    // Preserve an interactive answer even when the shift has no space for more
+    // entries. This second cache belongs only to the open stop and is dropped
+    // as soon as the answer has been assembled.
+    pub(super) fn record_stop_batch(
+        &self,
+        requested: &[TaskDetailQuery],
+        details: &[TaskDetail],
+        tracking: &HashMap<&str, &str>,
+        overflow: &mut Option<Self>,
+    ) {
+        if !self.record_details(requested, details, tracking)
+            && self.state.read().expect("shift cache").parcels.len() >= MAX_PARCELS
+        {
+            overflow
+                .get_or_insert_with(Self::default)
+                .record_details(requested, details, tracking);
+        }
+    }
+
+    /// Only cache unambiguous matches. A missing row may be temporary. Cool it down
+    /// for one GPS interval so concurrent opens cannot create a retry storm.
     pub(super) fn record_details(
         &self,
         requested: &[TaskDetailQuery],
         details: &[TaskDetail],
         tracking_by_tr: &HashMap<&str, &str>,
-    ) {
+    ) -> bool {
         let mut guard = self.state.write().expect("shift cache");
+        let mut found = HashMap::new();
         for item in details {
-            if !guard.parcels.contains_key(&item.tr_id) && guard.parcels.len() >= MAX_PARCELS {
+            found
+                .entry(item.tr_id.as_str())
+                .and_modify(|hit| *hit = None)
+                .or_insert(Some(item));
+        }
+        let mut complete = true;
+        for query in requested {
+            guard.replies.requested += 1;
+            let matched = found
+                .get(query.tr_id.as_str())
+                .copied()
+                .flatten()
+                .filter(|item| {
+                    item.task_type
+                        .as_ref()
+                        .is_none_or(|kind| kind == &query.task_type)
+                });
+            let tracking = tracking_by_tr.get(query.tr_id.as_str()).copied();
+            let previous = guard.parcels.get(query);
+            let recovered =
+                previous.is_some_and(|entry| entry.retry_at.is_some()) && matched.is_some();
+            let no_tote = matched.is_some_and(|item| item.bag.is_none())
+                && !previous.is_some_and(|entry| entry.tote.is_some())
+                && !tracking.is_some_and(|id| guard.by_tracking.contains_key(id));
+            guard.replies.without_tote += u64::from(no_tote);
+            guard.replies.recovered += u64::from(recovered);
+            guard.replies.omitted += u64::from(matched.is_none());
+            if !guard.parcels.contains_key(query) && guard.parcels.len() >= MAX_PARCELS {
+                complete = false;
                 continue;
             }
-            let interned = item.bag.as_deref().and_then(|b| guard.intern_tote(b));
-            if let (Some(tote), Some(&tba)) = (&interned, tracking_by_tr.get(item.tr_id.as_str()))
-                && (guard.by_tracking.contains_key(tba) || guard.by_tracking.len() < MAX_PARCELS)
-            {
-                guard.by_tracking.insert(tba.to_owned(), tote.clone());
+            let Some(item) = matched else {
+                complete = false;
+                guard.parcels.entry(query.clone()).or_default().retry_at =
+                    Some(tokio::time::Instant::now() + std::time::Duration::from_secs(30));
+                continue;
+            };
+            if let Some(tote) = item.bag.as_deref() {
+                guard.set_tote(Some(query.clone()), tracking, tote);
             }
-            let entry = guard.parcels.entry(item.tr_id.clone()).or_default();
-            if let Some(tote) = interned {
-                entry.tote = Some(tote);
-            }
+            let entry = guard.parcels.entry(query.clone()).or_default();
             if !item.notes.is_empty() {
                 entry.notes = Some(Arc::from(item.notes.as_slice()));
             }
@@ -189,22 +257,34 @@ impl ShiftCache {
                 entry.access_codes = Some(Arc::from(item.access_codes.as_slice()));
             }
             entry.fetched = true;
+            entry.retry_at = None;
         }
-        // Mark requested tasks that returned no detail record as fetched so repeated opens
-        // do not re-query Cortex for the same empty task.
-        for req in requested {
-            if guard.parcels.contains_key(&req.tr_id) || guard.parcels.len() < MAX_PARCELS {
-                guard.parcels.entry(req.tr_id.clone()).or_default().fetched = true;
-            }
-        }
+        complete
     }
 
     pub(super) fn stop_details(&self, stop_id: &str, tasks: &[StopTaskRef]) -> LiveStopDetails {
+        self.stop_with_overflow(stop_id, tasks, None)
+    }
+
+    pub(super) fn stop_with_overflow(
+        &self,
+        stop_id: &str,
+        tasks: &[StopTaskRef],
+        overflow: Option<&Self>,
+    ) -> LiveStopDetails {
         let guard = self.state.read().expect("shift cache");
+        let extra = overflow.map(|cache| cache.state.read().expect("extra stop details"));
         let parcels = tasks
             .iter()
-            .map(|task| {
-                let entry = task.tr_id.as_deref().and_then(|id| guard.parcels.get(id));
+            .filter_map(|task| {
+                let query = task.query.as_ref()?;
+                let entry = guard
+                    .parcels
+                    .get(query)
+                    .or_else(|| extra.as_ref()?.parcels.get(query));
+                if !entry.is_some_and(|e| e.fetched) {
+                    return None;
+                }
                 let tote = entry
                     .and_then(|e| e.tote.as_deref())
                     .or_else(|| {
@@ -213,7 +293,7 @@ impl ShiftCache {
                             .and_then(|tba| guard.by_tracking.get(tba).map(|s| s.as_ref()))
                     })
                     .map(str::to_owned);
-                LiveParcelDetails {
+                Some(LiveParcelDetails {
                     id: task.parcel_id.clone(),
                     tote,
                     notes: entry
@@ -224,7 +304,7 @@ impl ShiftCache {
                         .and_then(|e| e.access_codes.as_ref())
                         .map(|c| c.to_vec())
                         .unwrap_or_default(),
-                }
+                })
             })
             .collect();
         LiveStopDetails {
@@ -234,49 +314,76 @@ impl ShiftCache {
     }
 
     /// Updates a cached `LiveRouteDetail` in place with newly fetched details for one stop.
-    pub(super) fn apply_stop_details(
-        detail: &LiveRouteDetail,
-        stop_details: &LiveStopDetails,
-    ) -> LiveRouteDetail {
+    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) {
         let by_id: HashMap<&str, &LiveParcelDetails> = stop_details
             .parcels
             .iter()
             .map(|p| (p.id.as_str(), p))
             .collect();
-        let mut updated = detail.clone();
-        if let Some(stop) = updated
-            .stops
-            .iter_mut()
-            .find(|s| s.id == stop_details.stop_id)
-        {
-            for parcel in &mut stop.packages {
-                if let Some(extra) = by_id.get(parcel.id.as_str()) {
-                    if extra.tote.is_some() {
-                        parcel.tote = extra.tote.clone();
-                    }
-                    parcel.notes = extra.notes.clone();
-                    parcel.access_codes = extra.access_codes.clone();
-                    parcel.details_loaded = true;
+        for parcel in &mut stop.packages {
+            if let Some(extra) = by_id.get(parcel.id.as_str()) {
+                if extra.tote.is_some() {
+                    parcel.tote = extra.tote.clone();
                 }
+                parcel.notes = extra.notes.clone();
+                parcel.access_codes = extra.access_codes.clone();
+                parcel.details_loaded = true;
             }
         }
-        updated
     }
 
-    pub(super) fn needs_snapshot(&self, itinerary_id: &str) -> bool {
-        !self
-            .state
-            .read()
-            .expect("shift cache")
-            .snapshotted
-            .contains(itinerary_id)
+    pub(super) fn has_room(&self) -> bool {
+        self.state.read().expect("shift cache").parcels.len() < MAX_PARCELS
     }
 
-    pub(super) fn mark_snapshotted(&self, itinerary_id: &str) {
-        self.state
-            .write()
-            .expect("shift cache")
-            .snapshotted
-            .insert(itinerary_id.to_owned());
+    // Unlike missing_queries this must include entries under a retry cooldown.
+    pub(super) fn confirmed(&self, tasks: &[StopTaskRef]) -> bool {
+        let state = self.state.read().expect("shift cache");
+        tasks
+            .iter()
+            .filter_map(|task| task.query.as_ref())
+            .all(|query| state.parcels.get(query).is_some_and(|entry| entry.fetched))
     }
 }
+
+// Each continuous assignment and load owns its own state. A delayed task batch
+// cannot mark a replacement driver's new load complete.
+#[derive(Default)]
+pub(super) struct Enrichment(Mutex<Progress>);
+
+#[derive(Default)]
+enum Progress {
+    #[default]
+    Pending,
+    Deferred(tokio::time::Instant),
+    Complete,
+}
+
+impl Enrichment {
+    pub(super) fn due(&self) -> bool {
+        match *self.0.lock().expect("route enrichment") {
+            Progress::Pending => true,
+            Progress::Deferred(at) => tokio::time::Instant::now() >= at,
+            Progress::Complete => false,
+        }
+    }
+    pub(super) fn defer(&self) {
+        *self.0.lock().expect("route enrichment") =
+            Progress::Deferred(tokio::time::Instant::now() + std::time::Duration::from_secs(300));
+    }
+    pub(super) fn complete(&self) {
+        *self.0.lock().expect("route enrichment") = Progress::Complete;
+    }
+    pub(super) fn reopen(&self) -> bool {
+        let mut status = self.0.lock().expect("route enrichment");
+        if matches!(*status, Progress::Complete) {
+            *status = Progress::Pending;
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/backend/cache.rs"]
+mod tests;

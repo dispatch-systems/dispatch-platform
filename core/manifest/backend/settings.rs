@@ -51,6 +51,8 @@ pub struct Section {
     /// One value for the DSP, or each member's own.
     pub scope: Scope,
     pub fields: &'static [Field],
+    /// Retired field ids whose stored values a rollback would still need.
+    pub preserve: &'static [&'static str],
     /// More words search finds it by, as "password" finds Security.
     pub keywords: &'static [&'static str],
     /// More words search finds it by that depend on the DSP, listed as a member reads it, as
@@ -97,6 +99,7 @@ pub const fn section(
         permission,
         scope: Scope::Dsp,
         fields,
+        preserve: &[],
         keywords: &[],
         found: None,
         custom: false,
@@ -134,6 +137,10 @@ impl Section {
     }
     pub const fn keywords(self, keywords: &'static [&'static str]) -> Self {
         Self { keywords, ..self }
+    }
+    /// Carry these retired fields through saves without exposing them to readers or callers.
+    pub const fn preserve(self, preserve: &'static [&'static str]) -> Self {
+        Self { preserve, ..self }
     }
     pub const fn found(self, found: Found) -> Self {
         Self {
@@ -576,6 +583,15 @@ pub(crate) fn check(registry: &Registry) {
             if let Err(why) = check_field(field) {
                 panic!("{id}'s field {}: {why}", field.id);
             }
+        }
+        for &retired in section.preserve {
+            assert!(
+                section.kept.is_none()
+                    && section.shares.is_none()
+                    && snake_case(retired)
+                    && fields.insert(retired),
+                "{id} can only preserve distinct retired fields in its own record: {retired}"
+            );
         }
     }
 }

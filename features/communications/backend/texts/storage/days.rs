@@ -1,11 +1,12 @@
 //! The days texting keeps of: each day whose texts are still to be filed again, as filing them
-//! again failed (`communications_refiling`); and each day live route data held, with when it was
-//! first seen not to, at the stop (`communications_live_days`).
+//! again failed (`communications_refiling`), and the start and stop of each live day
+//! (`communications_live_days`).
 use crate::backend::texts::model::LiveKept;
 use dispatch_core::{
     Result,
     db::{Db, Store, migrations::add_column},
 };
+use dispatch_routes_contract::LastRead;
 use rusqlite::params;
 
 /// What texting reads and writes of the days it keeps.
@@ -21,10 +22,8 @@ pub trait DayStore {
     fn communications_live_day(&self, dsp: &str) -> Result<Option<LiveKept>>;
     /// `day`, YYYY-MM-DD, as live route data was seen holding it, and since when it hasn't.
     fn communications_live_day_on(&self, dsp: &str, day: &str) -> Result<Option<LiveKept>>;
-    /// Keeps that live route data holds `day`: again, too, once it was seen not to.
-    fn live_communications_day(&self, dsp: &str, day: &str) -> Result<()>;
-    /// Keeps that live route data held `day` until `at`, unless it was kept ending already.
-    fn ended_communications_day(&self, dsp: &str, day: &str, at: i64) -> Result<()>;
+    /// Keep the live day's bounds even if its first observation is the stop.
+    fn keep_communications_day(&self, dsp: &str, read: &LastRead) -> Result<()>;
     /// Keeps that the pages heard the work conversations stop waiting after `day`'s stop.
     fn over_communications_day(&self, dsp: &str, day: &str) -> Result<()>;
 }
@@ -53,29 +52,23 @@ impl DayStore for Store {
         Ok(self
             .dsp(dsp)?
             .query_as(
-                "SELECT day,ended_at,over FROM communications_live_days ORDER BY day DESC LIMIT 1",
+                "SELECT day,started_at,ended_at,over FROM communications_live_days ORDER BY day DESC LIMIT 1",
                 [],
             )?
             .pop())
     }
     fn communications_live_day_on(&self, dsp: &str, day: &str) -> Result<Option<LiveKept>> {
         self.dsp(dsp)?.one_as(
-            "SELECT day,ended_at,over FROM communications_live_days WHERE day=?",
+            "SELECT day,started_at,ended_at,over FROM communications_live_days WHERE day=?",
             [day],
         )
     }
-    fn live_communications_day(&self, dsp: &str, day: &str) -> Result<()> {
+    fn keep_communications_day(&self, dsp: &str, read: &LastRead) -> Result<()> {
         self.dsp(dsp)?.exec(
-            "INSERT INTO communications_live_days (day) VALUES (?) \
-             ON CONFLICT(day) DO UPDATE SET ended_at=NULL,over=0",
-            [day],
-        )?;
-        Ok(())
-    }
-    fn ended_communications_day(&self, dsp: &str, day: &str, at: i64) -> Result<()> {
-        self.dsp(dsp)?.exec(
-            "UPDATE communications_live_days SET ended_at=? WHERE day=? AND ended_at IS NULL",
-            params![at, day],
+            "INSERT INTO communications_live_days(day,started_at,ended_at) VALUES (?,?,?) \
+             ON CONFLICT(day) DO UPDATE SET started_at=coalesce(started_at,excluded.started_at), \
+             ended_at=excluded.ended_at,over=0",
+            params![read.day, read.started_at, read.stopped_at],
         )?;
         Ok(())
     }
@@ -109,4 +102,10 @@ pub(crate) fn add_days(db: &Db) -> Result<()> {
     )?;
     add_column(db, "phones_texts", "unfiled_since", "INTEGER")?;
     add_column(db, "phones_texts", "queued_in", "TEXT")
+}
+
+/// Migration 33. Keep the cutover for refiling even after the reader drops its short-lived
+/// records. Older days have no known start and keep their original filing boundary.
+pub(crate) fn add_live_start(db: &Db) -> Result<()> {
+    add_column(db, "communications_live_days", "started_at", "INTEGER")
 }

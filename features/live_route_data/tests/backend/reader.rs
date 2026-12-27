@@ -119,6 +119,17 @@ async fn stand_in_with(
             {
                 let mut body = vec![0u8; len];
                 stream.read_exact(&mut body).await.unwrap();
+                if headers
+                    .starts_with(b"POST /operations/execution/api/transporters/locationUpdate ")
+                {
+                    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(payload["transporterIds"], json!(["driver-1", "driver-2"]));
+                    assert!(
+                        payload["serviceAreaId"]
+                            .as_str()
+                            .is_some_and(|id| !id.is_empty())
+                    );
+                }
             }
             before_reply();
             stream.write_all(response.as_bytes()).await.unwrap();
@@ -203,6 +214,11 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
     })
     .await;
     drop(pending);
+    let counts: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
+    // A wait cancelled before admission is not an HTTP request.
+    assert_eq!(counts["native_requests"], 4);
+    assert_eq!(counts["native_failures"], 4);
+    assert_eq!(counts["native_throttled"], 4);
     assert!(held.native.is_some());
     assert!(
         held.read_native(&request, 8, &authorized)
@@ -211,6 +227,43 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
             .is_err()
     );
     assert!(held.native.is_none());
+}
+
+#[tokio::test]
+async fn a_gps_failure_and_recovery_are_counted_once_across_intervals() {
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let valid = r#"{"transportersLocation":[]}"#;
+    let (mut reader, server) = native(vec![
+        response(200, None, key),
+        response(503, None, ""),
+        response(200, None, valid).replace("text/html", "application/json"),
+    ])
+    .await;
+    let traffic = routes::Traffic::default();
+    reader.measure_into(&traffic);
+    let scope = routes::fixture(&request()).unwrap().lists.scope;
+    let ids = ["driver-1".to_owned(), "driver-2".to_owned()];
+    assert!(
+        reader
+            .read_locations(&scope, &authorized, &ids)
+            .await
+            .is_err()
+    );
+    let first: std::collections::HashMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(first["native_failures"], 1);
+    assert_eq!(first["native_recoveries"], 0);
+    assert_eq!(first["gps_requests"], 1);
+    reader
+        .following()
+        .read_locations(&scope, &authorized, &ids)
+        .await
+        .unwrap();
+    let next: std::collections::HashMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(next["native_recoveries"], 1);
+    assert_eq!(next["native_requests"], 1);
+    assert_eq!(next["native_received_bytes"], valid.len() as u64);
+    assert_eq!(next["native_failures"], 0);
+    server.await.unwrap();
 }
 
 #[tokio::test]
@@ -526,6 +579,11 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
     list["transporters"][0]["lastLocation"] = json!({"latitude":42.0,"longitude":-122.25});
     list["itinerarySummaries"][0]["plannedCompletedStops"] = json!(3);
+    list["itinerarySummaries"][0]["totalPackages"] = json!(12);
+    list["itinerarySummaries"][0]["packageSummary"] = json!({
+        "REMAINING":4,"DELIVERED":3,"UNDELIVERABLE":1,"PICKUP_FAILED":2,"REATTEMPTABLE":1,
+        "MISSING":1,"RETURNED":1
+    });
     list["itinerarySummaries"][1]["companyId"] = json!("another");
     list["itinerarySummaries"]
         .as_array_mut()
@@ -612,7 +670,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
         }),
         ..Held::default()
     };
-    let roster = || map::routes(&store, &state, &member).unwrap();
+    let roster = || map::routes(&store, &state, &member, None).unwrap().0;
     let read = READER.read(&reading, &mut held).await.unwrap();
     assert!(roster().drivers.is_empty());
     let next = |offset, reassigned| {
@@ -638,6 +696,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let first = &routes.drivers[0];
     assert_eq!(first.position.as_ref().unwrap().longitude, -122.25);
     assert_eq!(first.delta, Some(-1));
+    assert_eq!((first.remaining, first.issues), (4, 6));
     assert!(routes.drivers[1].position.is_none());
     let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
     assert_eq!(open("itinerary-2").await.err().unwrap().status, 404);
@@ -649,6 +708,8 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     replace.send(changed).unwrap();
     assert_eq!(open(&first.id).await.err().unwrap().status, 404);
     restored.publish(&dsp);
+    let back = roster();
+    assert_ne!(first.assignment_at, back.drivers[0].assignment_at);
     replace.send(refreshed).unwrap();
     let (one, two) = tokio::join!(open(&first.id), open(&first.id));
     let (one, two) = (one.unwrap(), two.unwrap());
@@ -694,13 +755,20 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let lists = json_response(&list.to_string());
     let first_body = json_response(&capture.itineraries[0].detail.text().unwrap());
     let second_body = json_response(&capture.itineraries[1].detail.text().unwrap());
-    // Stand-in serves: key, 2 list calls, first route, second route, then first route again only after refresh.
+    // Two viewers share one location request, without evicting either itinerary.
+    let sample = dispatch_core::db::now() - 10_000;
+    let batch = json_response(&json!({"transportersLocation":[
+        {"transporterId":"driver-1", "epochTimestamp":sample, "geocode":{"latitude":42.0,"longitude":-122.25}},
+        {"transporterId":"driver-2", "epochTimestamp":sample, "geocode":{"latitude":-99.0,"longitude":10.0}},
+        {"transporterId":"foreign","epochTimestamp":sample,"geocode":{"latitude":12.0,"longitude":34.0}}
+    ]}).to_string());
     let (session, server) = stand_in(vec![
         response(200, None, key),
         lists.clone(),
         lists,
         first_body.clone(),
         second_body,
+        batch,
         first_body,
     ])
     .await;
@@ -746,8 +814,16 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         request,
         held.native.as_ref().map(|h| &h.native),
     );
-    READER.kept(&reading, read).await.unwrap();
-    let routes = map::routes(&store, &state, &member).unwrap();
+    let first: std::collections::HashMap<_, _> = READER
+        .kept(&reading, read)
+        .await
+        .unwrap()
+        .into_iter()
+        .collect();
+    assert_eq!(first["native_requests"], 3); // page key and both lists
+    assert_eq!(first["gps_requests"], 0);
+    assert_eq!(first["gps_missing"], 2);
+    let routes = map::routes(&store, &state, &member, None).unwrap().0;
     assert_eq!(routes.drivers.len(), 2);
     let first_id = routes.drivers[0].id.clone();
     let second_id = routes.drivers[1].id.clone();
@@ -761,12 +837,42 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
             .any(|p| p.position.is_some()),
         "executed packages project their Cortex executionGeocode onto LiveParcel.position"
     );
+    let updates = || map::gps::updates(&state, member.clone(), access, routes.cursor.clone());
+    let (one, two) = tokio::join!(updates(), updates());
+    let (one, two) = (one.unwrap(), two.unwrap());
+    assert_eq!(one.cursor, two.cursor);
+    assert!(one.fleet.is_none());
+    assert_eq!(one.positions.len(), 2);
+    assert_eq!(one.positions[0].position_at, Some(sample));
+    assert_eq!(
+        one.positions[0].position.as_ref().unwrap().longitude,
+        -122.25
+    );
+    assert!(one.positions[1].position.is_none());
     // Switching back to the first driver hits the per-roster cache without another Cortex read.
     let a2 = open(&first_id).await.unwrap();
     assert!(Arc::ptr_eq(&a1, &a2));
     assert_ne!(a1.id, b1.id);
     // A new poll clears cached routes so the next open reads fresh stops.
-    refreshed.publish(&dsp);
+    let counts: std::collections::HashMap<_, _> = refreshed.publish(&dsp).into_iter().collect();
+    assert_eq!(counts["gps_located"], 1);
+    assert_eq!(counts["gps_missing"], 1);
+    assert!(counts["gps_oldest_ms"] >= 10_000);
+    let traffic: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
+    assert_eq!(traffic["native_requests"], 3);
+    assert_eq!(traffic["gps_requests"], 1);
+    assert_eq!(traffic["itinerary_requests"], 2);
+    assert!(traffic["native_received_bytes"] > 0 && traffic["native_sent_bytes"] > 0);
+    assert!(held.map.traffic.take().is_empty());
+    let new_roster = map::gps::updates(&state, member.clone(), access, one.cursor)
+        .await
+        .unwrap();
+    let fresh = new_roster.fleet.unwrap();
+    assert_eq!(fresh.drivers[0].position_at, Some(sample));
+    assert_eq!(
+        fresh.drivers[0].assignment_at,
+        routes.drivers[0].assignment_at
+    );
     let a3 = open(&first_id).await.unwrap();
     assert!(!Arc::ptr_eq(&a1, &a3));
     server.await.unwrap();
@@ -885,7 +991,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         held.native.as_ref().map(|h| &h.native),
     );
     READER.kept(&reading, read).await.unwrap();
-    let routes = map::routes(&store, &state, &member).unwrap();
+    let routes = map::routes(&store, &state, &member, None).unwrap().0;
     let route_id = routes.drivers[0].id.clone();
     let opened = map::detail(&state, access, member.clone(), route_id.clone())
         .await
@@ -905,6 +1011,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     )
     .await
     .unwrap();
+    assert_eq!(fetched.parcels.len(), 1, "Cortex omitted the second task");
     assert_eq!(fetched.parcels[0].tote.as_deref(), Some("Yellow 427"));
     assert_eq!(
         fetched.parcels[0].notes,
@@ -912,7 +1019,12 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     );
     assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
 
-    // Second expand on the same stop answers straight from the shift cache (0 Cortex calls).
+    // Second expand within the omission cooldown makes zero calls.
+    let opened = map::detail(&state, access, member.clone(), route_id.clone())
+        .await
+        .unwrap();
+    assert!(opened.stops[0].packages[0].details_loaded);
+    assert!(!opened.stops[0].packages[1].details_loaded);
     let cached = map::stop_details(
         &state,
         access,

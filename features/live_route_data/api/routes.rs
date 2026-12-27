@@ -16,6 +16,7 @@ const VIEW: Dsp = Dsp("live_route_data.view");
 pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/live-routes", VIEW, roster),
+        async_get("/api/dsp/live-route-updates", VIEW, updates),
         async_get("/api/dsp/live-routes/{id}", VIEW, detail),
         async_get("/api/dsp/live-routes/{id}/stops/{stop}", VIEW, stop_details),
     ]
@@ -31,7 +32,14 @@ fn decode_id(raw: &str) -> String {
 
 fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     validate::fields(&input.query, &[])?;
-    Reply::of(&map::routes(db, c.state, c)?)
+    Reply::of(&map::routes(db, c.state, c, Some(VIEW))?.0)
+}
+
+async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    validate::fields(&input.query, &["after"])?;
+    let after = validate::text(&input.query, "after", 1, 100)?.to_owned();
+    let member = state.read(move |db| access.authorize(db, &input)).await?;
+    Reply::of(&map::gps::updates(&state, member, access, after).await?)
 }
 
 async fn detail(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {

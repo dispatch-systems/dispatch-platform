@@ -6,7 +6,7 @@ use dispatch_core::{
     db::Store,
     manifest::{Feature, feature, optional, people::Source},
 };
-use dispatch_routes_contract::{DayPhones, Driven, DriverPhone, LiveRouteData, RouteDay};
+use dispatch_routes_contract::{DayPhones, Driven, DriverPhone, LastRead, LiveRouteData, RouteDay};
 
 pub(super) static LIVE: Feature = Feature {
     switch: optional("live", "Live", &[]),
@@ -26,6 +26,8 @@ static HELD: Known<Held> = Known::new();
 #[derive(Default)]
 struct Held {
     day: Option<String>,
+    started_at: Option<i64>,
+    stopped_at: Option<i64>,
     /// When the day changes during a read, what the first observations see.
     first_days: std::collections::VecDeque<Option<String>>,
     routes: Vec<RouteDay>,
@@ -42,8 +44,18 @@ pub fn routed(dsp: &str, routes: Vec<RouteDay>) {
 pub fn read_live(dsp: &str, day: Option<&str>, phones: Vec<DriverPhone>) -> Option<String> {
     HELD.of(dsp, |held| {
         held.phones = phones;
+        held.started_at = None;
+        held.stopped_at = None;
         std::mem::replace(&mut held.day, day.map(str::to_owned))
     })
+}
+/// Set the time of this day's first live read.
+pub fn start_live(dsp: &str, at: i64) {
+    HELD.of(dsp, |held| held.started_at = Some(at));
+}
+/// End the day without clearing its final read, as the live reader does.
+pub fn stop_live(dsp: &str, at: i64) {
+    HELD.of(dsp, |held| held.stopped_at = Some(at));
 }
 /// Each driver's latest work phone it holds, while it holds a day.
 pub(super) fn phones(dsp: &str) -> Vec<DriverPhone> {
@@ -60,11 +72,17 @@ impl LiveRouteData for Live {
     fn source(&self) -> Source {
         DRIVERS
     }
-    fn live_day(&self, _: &Store, dsp: &str) -> Result<Option<String>> {
+    fn last_read(&self, _: &Store, dsp: &str) -> Result<Option<LastRead>> {
         Ok(HELD.of(dsp, |held| {
-            held.first_days
+            let day = held
+                .first_days
                 .pop_front()
-                .unwrap_or_else(|| held.day.clone())
+                .unwrap_or_else(|| held.day.clone())?;
+            Some(LastRead {
+                day,
+                started_at: held.started_at,
+                stopped_at: held.stopped_at,
+            })
         }))
     }
     /// The live day's routes, while it holds one.
@@ -78,17 +96,20 @@ impl LiveRouteData for Live {
         })))
     }
     /// The live day's routes driven by `ids`.
-    fn routes(&self, db: &Store, dsp: &str, ids: &[String]) -> Result<Driven> {
-        let mut day = LiveRouteData::day(self, db, dsp)?;
-        day.routes.retain(|route| ids.contains(&route.driver_id));
-        Ok(day)
+    fn routes(&self, db: &Store, dsp: &str, ids: &[String], day: &str) -> Result<Driven> {
+        let mut read = LiveRouteData::day(self, db, dsp)?;
+        read.routes
+            .retain(|route| route.day == day && ids.contains(&route.driver_id));
+        Ok(read)
     }
     /// Each driver's latest work phone of the live day; `Uncollected` without one.
-    fn day_phones(&self, _: &Store, dsp: &str) -> Result<DayPhones> {
-        Ok(match HELD.of(dsp, |held| held.day.is_some()) {
-            true => DayPhones::Read(phones(dsp)),
-            false => DayPhones::Uncollected,
-        })
+    fn day_phones(&self, _: &Store, dsp: &str, day: &str) -> Result<DayPhones> {
+        Ok(
+            match HELD.of(dsp, |held| held.day.as_deref() == Some(day)) {
+                true => DayPhones::Read(phones(dsp)),
+                false => DayPhones::Uncollected,
+            },
+        )
     }
 }
 

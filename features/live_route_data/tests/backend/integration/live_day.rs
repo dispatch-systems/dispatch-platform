@@ -1,11 +1,9 @@
 //! A DSP's live route data through its days as the server reads it, on time the test moves, with
 //! Cortex in fixture mode: each read is the fixture's lists of the day, read in the DSP's browser,
 //! and never Amazon. Each day's first read empties live route data of the day before; reads are kept
-//! on the DSP's grid through its window; its stop has the day collected into historical route data
-//! when the DSP chose so, which empties live route data, and leaves it as it was otherwise,
-//! and the day reads no more, though its stop moves later; a restart inside the window empties
-//! nothing; and switched off, or with its Cortex connection disabled, it reads no more, its stop
-//! waiting too until the connection is back.
+//! on the DSP's grid through its window. Stopping ends live work without queuing a collection or
+//! clearing the last read. Restarting inside the window resumes it, restarting after it honors the
+//! original stop. Switching off the feature or its Cortex connection halts reads.
 //! Each day is the day Routes reckons too, pinned as the test moves to it. What Routes keeps is
 //! read as other features read it, through its contracts.
 //! A program of its own, as its registry holds the parts it names, and a program holds one.
@@ -194,18 +192,18 @@ impl Server {
         });
         queued.await.unwrap()
     }
-    /// Runs the DSP's next queued collection of today, as the executor does.
-    async fn collected(&self) {
+    /// The last read's assignments and stop, also available after the live day ends.
+    async fn retained(&self) -> (routes::LastRead, routes::DayPhones) {
         let dsp = self.dsp.clone();
-        let read = self
-            .state
-            .read(move |db| cortex::routes::fixture(&dispatch_routes::live_request(db, &dsp)?))
+        self.state
+            .read(move |db| {
+                let live = routes::live_for_dsp(db, &dsp)?.unwrap();
+                let last = live.last_read(db, &dsp)?.unwrap();
+                let phones = live.day_phones(db, &dsp, &last.day)?;
+                Ok((last, phones))
+            })
             .await
-            .unwrap();
-        let read = serde_json::to_value(read).unwrap();
-        testing::run_job(&self.state, &self.dsp, read)
-            .await
-            .unwrap();
+            .unwrap()
     }
     /// Fills the DSP's queue with collections of days before today, or ends them.
     async fn full(&self, on: bool) {
@@ -326,6 +324,10 @@ async fn a_dsps_live_route_data_through_its_days() {
     until(open + MINUTE).await;
     assert_eq!(server.live().await.as_deref(), Some(READ));
     assert_eq!(server.live_day().await, Some(first_day.to_string()));
+    let (first_read, phones) = server.retained().await;
+    assert!(first_read.started_at.is_some());
+    assert!(first_read.stopped_at.is_none());
+    assert!(matches!(&phones, routes::DayPhones::Read(assigned) if !assigned.is_empty()));
     // Every read through the window is kept on the DSP's grid: each the fixture's lists of the
     // day, read in the DSP's browser.
     until(close + 6 * MINUTE).await;
@@ -339,13 +341,17 @@ async fn a_dsps_live_route_data_through_its_days() {
     for pair in reads.windows(2) {
         assert!((pair[1].at - pair[0].at - EVERY.as_millis() as i64).abs() <= 1000);
     }
-    // Its stop has the day collected, which live route data keeps until then.
-    assert_eq!(server.queued().await, [format!("routes:live:{first_day}")]);
+    // Only live work ends. No job, and the last driver assignments survive a restart.
+    assert!(server.queued().await.is_empty());
     assert_eq!(server.history(first_day).await, None);
-    assert_eq!(server.live_day().await, Some(first_day.to_string()));
-    server.collected().await;
-    assert_eq!(server.history(first_day).await.as_deref(), Some(READ));
     assert_eq!(server.live_day().await, None);
+    let retained = server.retained().await;
+    assert_eq!(retained.0.day, first_day.to_string());
+    assert_eq!(retained.0.started_at, first_read.started_at);
+    assert!(retained.0.stopped_at.is_some());
+    assert_eq!(retained.1, phones);
+    server.stop_readers().await;
+    server.run_readers();
     // Stopped, the day reads no more, though its stop is moved past now; moved back, the next
     // day's window is as before.
     let (later, until_later) = server.at(20);
@@ -354,10 +360,10 @@ async fn a_dsps_live_route_data_through_its_days() {
     assert_eq!(server.records().await.len(), 6);
     assert_eq!(server.live_day().await, None);
     assert!(server.queued().await.is_empty());
+    assert_eq!(server.retained().await, retained);
     server.save(json!({"stop":stop})).await;
 
     // The next day's first read empties live route data again.
-    server.save(json!({"save_to_history":false})).await;
     let (open, close) = (open + DAY, close + DAY);
     until(open - MINUTE).await;
     let second_day = pin(&server);
@@ -379,12 +385,13 @@ async fn a_dsps_live_route_data_through_its_days() {
     assert_eq!(reads.len(), 2, "{reads:?}");
     assert_eq!(reads[1].outcome, "kept");
     assert_eq!(server.live().await.as_deref(), Some(BEFORE));
-    // Its stop has nothing collected, as the DSP chose, and live route data holds the day still.
+    // The second stop also preserves the final live read.
     until(close + 6 * MINUTE).await;
     assert_eq!(server.records().await.len(), 6);
     assert!(server.queued().await.is_empty());
     assert_eq!(server.live().await.as_deref(), Some(BEFORE));
-    assert_eq!(server.live_day().await, Some(second_day.to_string()));
+    assert_eq!(server.live_day().await, None);
+    assert_eq!(server.retained().await.0.day, second_day.to_string());
 
     // Switched off inside the window, it reads no more.
     let (open, close) = (open + DAY, close + DAY);
@@ -414,18 +421,20 @@ async fn a_dsps_live_route_data_through_its_days() {
     let refused = server.records().await;
     assert_eq!(refused.len(), 2);
     assert_eq!(refused[1].code.as_deref(), Some("connection_required"));
-    // Its stop waits as well, and has the day collected once the connection is back.
-    server.save(json!({"save_to_history":true})).await;
+    // Its delayed stop is replayed on restart once the connection is back.
     until(close + 6 * MINUTE).await;
     assert_eq!(server.records().await.len(), 2);
     assert!(server.queued().await.is_empty());
+    assert_eq!(server.live_day().await, Some(fourth_day.to_string()));
+    server.stop_readers().await;
     server.connected(true).await;
+    server.run_readers();
     until(close + 8 * MINUTE).await;
-    assert_eq!(server.queued().await, [format!("routes:live:{fourth_day}")]);
-    server.collected().await;
-    assert_eq!(server.history(fourth_day).await.as_deref(), Some(READ));
+    assert!(server.queued().await.is_empty());
+    assert_eq!(server.live_day().await, None);
+    assert_eq!(server.history(fourth_day).await, None);
 
-    // A day whose stop finds the DSP's queue full stops once there's room, a minute on.
+    // A full queue has no bearing on the live reader's stop.
     let (open, close) = (open + DAY, close + DAY);
     until(open - MINUTE).await;
     let fifth_day = pin(&server);
@@ -435,11 +444,11 @@ async fn a_dsps_live_route_data_through_its_days() {
     server.full(true).await;
     // Its stop is due as its window closes.
     until(first + 6 * EVERY + 30 * SECOND).await;
-    let stopped = format!("routes:live:{fifth_day}");
-    assert!(!server.queued().await.contains(&stopped));
+    assert_eq!(server.live_day().await, None);
+    assert_eq!(server.retained().await.0.day, fifth_day.to_string());
     server.full(false).await;
     until(close + 6 * MINUTE).await;
-    assert_eq!(server.queued().await, [stopped]);
+    assert!(server.queued().await.is_empty());
     assert_eq!(server.records().await.len(), 6);
     testing::pin_today(None);
 }

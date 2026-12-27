@@ -190,11 +190,7 @@ pub fn of_stopped(
     if ids.is_empty() {
         return Ok(None);
     }
-    let day = stopped.day.as_str();
-    let driven = busiest(
-        stopped.reader.routes(db, dsp, &ids, day, day)?.routes,
-        driver,
-    );
+    let driven = busiest(stopped.routes(db, dsp, &ids)?, driver);
     let route = driven.values().max_by_key(|route| route.stops);
     let mut phones = stopped.phones(db, dsp)?;
     let phone = ids.iter().find_map(|id| phones.remove(id));

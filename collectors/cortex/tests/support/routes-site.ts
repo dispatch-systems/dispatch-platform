@@ -320,6 +320,7 @@ export async function routesSite(day: string, timezone: string): Promise<RoutesS
     </script>`;
   const router = `
     const api = (endpoint, params) => store.dispatch({ 'Call API': { endpoint: '/operations/execution/api/' + endpoint, method: 'get', params } }).catch(() => {});
+    fetch('/operations/execution/api/transporters/locationUpdate', { method: 'POST' }).catch(() => {});
     const show = () => {
       const path = location.pathname;
       if (path.startsWith('/operations/execution/itineraries/')) {

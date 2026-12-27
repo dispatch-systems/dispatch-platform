@@ -1,22 +1,122 @@
-import { api } from '../../../core/shell/frontend/runtime/api.js';
+import { useEffect, useState } from 'react';
+import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
+import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
+import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import type { LiveRouteDetail, LiveRoutes, LiveStopDetails } from './index.js';
+import type { LiveRouteDetail, LiveRoutes, LiveUpdates, LiveStopDetails } from './index.js';
 
 const fleet = '/api/dsp/live-routes';
 
 // Never put locations, addresses or tracking numbers into the dashboard's session cache.
 // The server owns the DSP's read cadence. Hidden tabs don't keep a route open.
-export function useFleet() {
-  return useData<LiveRoutes>(fleet, 30_000);
+function applyPositions(current: LiveRoutes, update: LiveUpdates): LiveRoutes {
+  if (update.fleet) return update.fleet;
+  if (update.cursor === current.cursor) return current;
+  const points = new Map(update.positions.map((p) => [p.id, p]));
+  return {
+    ...current,
+    cursor: update.cursor,
+    drivers: current.drivers.map((d) => {
+      const p = points.get(d.id);
+      if (
+        !p ||
+        (p.positionAt === d.positionAt &&
+          p.position?.latitude === d.position?.latitude &&
+          p.position?.longitude === d.position?.longitude)
+      )
+        return d;
+      return { ...d, position: p.position, positionAt: p.positionAt };
+    }),
+  };
 }
-export function useRoute(id: string | undefined, intervalSeconds: number, opening: number) {
+
+// A busy wait pool or an older proxy must still allow the ordinary snapshot to work.
+function nextSnapshot(signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 30_000);
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+export function useFleet() {
+  const [data, setData] = useState<LiveRoutes>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current: LiveRoutes | undefined;
+    let snapshot = true;
+    let fallback = false;
+    let expire: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => {
+      clearTimeout(expire);
+      current = undefined;
+      setData(undefined);
+    };
+    const poll = longPoll(
+      async (signal) => {
+        if (snapshot || !current?.cursor) {
+          const result = await api<LiveRoutes>(fleet, undefined, signal);
+          if (signal.aborted) return;
+          current = result;
+          snapshot = false;
+        } else {
+          const update = await api<LiveUpdates>(
+            '/api/dsp/live-route-updates?after=' + encodeURIComponent(current.cursor),
+            undefined,
+            AbortSignal.any([signal, AbortSignal.timeout(45_000)]),
+          );
+          if (signal.aborted || !current) return;
+          current = applyPositions(current, update);
+          fallback = false;
+        }
+        setData(current);
+        setError('');
+        clearTimeout(expire);
+        // A lost connection must not leave a frozen map on screen indefinitely.
+        expire = setTimeout(() => {
+          clear();
+          setError('Route unavailable.');
+        }, 90_000);
+        if (!current.cursor || fallback) await nextSnapshot(signal);
+      },
+      (cause, stopped) => {
+        if (stopped || (cause instanceof ApiError && cause.status === 404 && snapshot)) clear();
+        if (!current) setError(messageOf(cause));
+        fallback = true;
+        snapshot = true;
+      },
+    );
+    const resume = () => {
+      poll.pause();
+      // A valid cursor can catch up across a hidden tab or a short outage.
+      snapshot = fallback || !current?.cursor;
+      fallback = false;
+      if (!document.hidden && navigator.onLine) void poll.listen();
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('online', resume);
+    window.addEventListener('offline', resume);
+    resume();
+    return () => {
+      poll.dispose();
+      clearTimeout(expire);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('online', resume);
+      window.removeEventListener('offline', resume);
+    };
+  }, []);
+  return { data, error };
+}
+
+export function useRoute(id: string | undefined, updatedAt: number | null, opening: number) {
   const path = id ? fleet + '/' + encodeURIComponent(id) : '';
-  return useData<LiveRouteDetail>(
-    path,
-    id ? Math.max(30, intervalSeconds) * 1000 : -1,
-    undefined,
-    path + '@' + opening,
-  );
+  return useData<LiveRouteDetail>(path, -1, String(updatedAt), path + '@' + opening);
 }
 export function fetchStopDetails(
   routeId: string,

@@ -197,6 +197,9 @@ export function demo(now: number) {
       packages: count(total),
       delivered: count(completed) - 3,
       issues: 3,
+      remaining: count(total) - count(completed),
+      assignmentAt: now,
+      positionAt: now - (i % 4 === 0 ? 135 : 25) * 1000,
       finishAt: now + (total - completed) * minute * 3,
     };
   });

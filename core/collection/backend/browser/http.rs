@@ -355,6 +355,11 @@ pub struct Wire {
     gzipped: bool,
 }
 impl Wire {
+    /// Response body bytes before decompression, excluding HTTP headers.
+    pub fn encoded_len(&self) -> usize {
+        self.body.len()
+    }
+
     /// Its text within `limit` bytes, decoded when it came gzipped, as strict as `json_text`.
     /// Decoding takes a core: a reader on the threads serving requests hands it to a blocking
     /// one.

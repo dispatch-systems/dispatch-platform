@@ -54,6 +54,9 @@ const driver: LiveDriver = {
   total: 15,
   packages: 20,
   delivered: 13,
+  remaining: 7,
+  assignmentAt: 1,
+  positionAt: null,
   issues: 0,
   finishAt: null,
 };

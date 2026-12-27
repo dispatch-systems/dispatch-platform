@@ -22,7 +22,7 @@ const pkgCount = (n: number) => `${n} ${n === 1 ? 'package' : 'packages'}`;
 
 function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
   const tote = parseTote(p.tote);
-  const showTote = tote !== null || p.detailsLoaded;
+
   const code = p.status === 'issue' && p.reason ? issueCode(p.reason) : null;
   const outcome = formatOutcome(p);
   const when = p.executedAt != null ? time(p.executedAt) : null;
@@ -34,18 +34,15 @@ function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
           {icon}
         </span>
         <span className="lr-pkg-tba">{p.tracking ?? 'Package'}</span>
-        {(showTote || p.driverAid) && (
+        {(tote || p.driverAid) && (
           <span className="lr-tote-dan">
-            {showTote && (
+            {tote && (
               <span className="lr-tote">
-                <i
-                  className="lr-tote-dot"
-                  style={{ background: tote ? tote.color : 'var(--muted-foreground)' }}
-                />
-                {tote ? tote.label : 'OV'}
+                <i className="lr-tote-dot" style={{ background: tote.color }} />
+                {tote.label}
               </span>
             )}
-            {showTote && p.driverAid && <span className="lr-tote-sep">/</span>}
+            {tote && p.driverAid && <span className="lr-tote-sep">/</span>}
             {p.driverAid && <span className="lr-dan">{p.driverAid}</span>}
           </span>
         )}
