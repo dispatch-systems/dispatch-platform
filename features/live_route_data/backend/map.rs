@@ -475,6 +475,7 @@ fn bg_authorized(
 }
 
 async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
+    let mut deferred = std::collections::HashSet::new();
     loop {
         if day.interactive_waiters.load(Ordering::Acquire) > 0 {
             return;
@@ -485,7 +486,7 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
         };
         let next_route = roster.drivers.iter().find_map(|d| {
             let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            (in_progress && day.shift.needs_snapshot(d.id()))
+            (in_progress && !deferred.contains(d.id()) && day.shift.needs_snapshot(d.id()))
                 .then(|| (d.id().to_owned(), d.transporter.clone()))
         });
         let Some((route_id, transporter)) = next_route else {
@@ -495,6 +496,10 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
             snapshot_one_route(&state, &dsp, &day, &roster, &route_id, &transporter).await;
         match outcome {
             SnapshotOutcome::Done => tokio::task::yield_now().await,
+            SnapshotOutcome::Defer => {
+                deferred.insert(route_id);
+                tokio::task::yield_now().await;
+            }
             SnapshotOutcome::Stop => return,
             SnapshotOutcome::Captcha => {
                 let revision = roster.revision;
@@ -507,23 +512,33 @@ async fn snapshot_day_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
 
 enum SnapshotOutcome {
     Done,
+    Defer,
     Stop,
     Captcha,
 }
 
-async fn bg_step<T, F>(day: &Day, fut: F) -> Option<T>
+enum BgStep<T> {
+    Ready(T),
+    Cancelled,
+    TimedOut,
+}
+
+async fn bg_step<T, F>(day: &Day, fut: F) -> BgStep<T>
 where
     F: std::future::Future<Output = T>,
 {
     let notified = day.cancel_bg.notified();
     if day.interactive_waiters.load(Ordering::Acquire) > 0 {
-        return None;
+        return BgStep::Cancelled;
     }
     let deadline = tokio::time::Instant::now() + BG_STEP_DEADLINE;
     tokio::select! {
         biased;
-        _ = notified => None,
-        res = timeout_at(deadline, fut) => res.ok(),
+        _ = notified => BgStep::Cancelled,
+        res = timeout_at(deadline, fut) => match res {
+            Ok(value) => BgStep::Ready(value),
+            Err(_) => BgStep::TimedOut,
+        },
     }
 }
 
@@ -575,13 +590,15 @@ async fn snapshot_one_route(
         if native.gate_constrained(&roster.scope) {
             return SnapshotOutcome::Stop;
         }
-        let Some(res) = bg_step(
+        let res = match bg_step(
             day,
             native.read_one(&roster.scope, &check, route_id, transporter),
         )
         .await
-        else {
-            return SnapshotOutcome::Stop;
+        {
+            BgStep::Ready(res) => res,
+            BgStep::Cancelled => return SnapshotOutcome::Stop,
+            BgStep::TimedOut => return SnapshotOutcome::Defer,
         };
         match res {
             Ok(capture) => capture,
@@ -611,11 +628,6 @@ async fn snapshot_one_route(
     if check().await.is_err() {
         return SnapshotOutcome::Stop;
     }
-    roster.remember_route_tasks(
-        route_id,
-        shaped.rms_route_id.clone(),
-        shaped.stop_tasks.clone(),
-    );
     let Some(rms_route_id) = shaped.rms_route_id else {
         roster.shift.mark_snapshotted(route_id);
         return SnapshotOutcome::Done;
@@ -650,13 +662,15 @@ async fn snapshot_one_route(
             if native.gate_constrained(&roster.scope) {
                 return SnapshotOutcome::Stop;
             }
-            let Some(res) = bg_step(
+            let res = match bg_step(
                 day,
                 native.read_task_details(&roster.scope, &check, &rms_route_id, chunk),
             )
             .await
-            else {
-                return SnapshotOutcome::Stop;
+            {
+                BgStep::Ready(res) => res,
+                BgStep::Cancelled => return SnapshotOutcome::Stop,
+                BgStep::TimedOut => return SnapshotOutcome::Defer,
             };
             match res {
                 Ok(details) => details,
@@ -665,6 +679,7 @@ async fn snapshot_one_route(
                     roster.clear_cache();
                     return SnapshotOutcome::Captcha;
                 }
+                Err(Failure::Stopped(_)) => return SnapshotOutcome::Stop,
                 Err(Failure::Throttled(_)) => {
                     state.readers_wake.notify_one();
                     return SnapshotOutcome::Stop;
