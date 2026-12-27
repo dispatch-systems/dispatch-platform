@@ -406,6 +406,7 @@ impl LiveReader for Routes {
     /// live read or requesting a historical collection, including when replayed after a restart.
     fn stopped<'a>(&'a self, reading: &'a Reading) -> Pending<'a, ()> {
         Box::pin(async move {
+            reading.state.topics.notify(map::gps::FLEET, &reading.dsp);
             dispatch_routes::stop_live(&reading.state, &reading.dsp, reading.day).await;
             Ok(())
         })

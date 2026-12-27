@@ -113,6 +113,9 @@ stops and packages, is live route data, in a database of its own, `routelive`.
   rows from its stored responses with `POST /api/platform/dsps/{id}/routes/reprocess`, for every
   day that has them or one, after a release that reads fields the earlier one didn't, in the audit
   log as `routes.reprocessed`, with the day.
+- **Driver positions** are read only for the live map. Route collection blocks the map's
+  position requests and clears driver last locations from new archived responses. Stop and
+  package coordinates, tracking numbers and delivery evidence are retained.
 - **Stops and packages:** an itinerary's stops, each with its address and its tasks in the order
   they were done, and the tasks taken off its route are read from its stored response
   (`reads::stored`), whichever release stored the day. They are null on a day whose responses are

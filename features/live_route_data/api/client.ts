@@ -94,7 +94,8 @@ export function useFleet() {
     );
     const resume = () => {
       poll.pause();
-      snapshot = true;
+      // A valid cursor can catch up across a hidden tab or a short outage.
+      snapshot = fallback || !current?.cursor;
       fallback = false;
       if (!document.hidden && navigator.onLine) void poll.listen();
     };

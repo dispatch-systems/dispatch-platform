@@ -1,4 +1,4 @@
-//! A day's responses from Amazon, stored whole and compressed beside its rows (`route_raw`): its
+//! A day's responses from Amazon, without driver telemetry, compressed beside its rows (`route_raw`): its
 //! two lists, and each itinerary's own. One itinerary's view, a rebuild of the day's rows, and the
 //! work phones of a day saved before Routes kept them are read from them. A day's are let go
 //! together, `KEPT_DAYS` after it, while its rows stay as long as the DSP keeps the day.

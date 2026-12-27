@@ -113,7 +113,7 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   await page.getByRole('button', { name: /Alex Gray/ }).click();
   await expect.poll(() => details).toBe(1);
   sendPosition();
-  await expect(page.getByText(/^GPS /)).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Driver stops' }).getByText(/^GPS /)).toBeVisible();
   await expect.poll(() => cursors).toEqual(['1:0', '1:1']);
   expect(snapshots).toBe(1);
   expect(details).toBe(1);
