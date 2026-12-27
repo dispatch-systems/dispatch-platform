@@ -17,6 +17,8 @@ fn install() {
 
 fn fixture() -> (tempfile::TempDir, Store, String, String) {
     let (root, db, id) = common::bootstrapped();
+    let name = db.find_dsp(&id).unwrap().name;
+    common::set_dsp(&db, &id, &name, "America/Los_Angeles").unwrap();
     let actor = common::a_user(&db);
     (root, db, id, actor)
 }
@@ -24,12 +26,13 @@ fn enable(db: &Store, id: &str, provider: Provider) {
     common::ready_connection(db, id, provider).unwrap();
 }
 fn seed(db: &Store, id: &str, date: &str, index: usize) {
+    let timezone = db.find_dsp(id).unwrap().timezone;
     let scope = Scope {
         date: date.into(),
         station: format!("DEM{index}"),
         service_area_id: format!("area-{index}"),
         provider: "provider-demo".into(),
-        timezone: "America/Los_Angeles".into(),
+        timezone,
     };
     db.publish_meals(
         id,
