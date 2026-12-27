@@ -54,7 +54,7 @@ pub struct LivePoint {
     pub longitude: f64,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -68,7 +68,7 @@ pub struct LiveRouteDetail {
     pub stops: Vec<LiveStop>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -87,7 +87,7 @@ pub struct LiveStop {
     pub packages: Vec<LiveParcel>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -97,7 +97,13 @@ pub struct LiveStop {
 pub struct LiveParcel {
     pub id: String,
     pub tracking: Option<String>,
-    pub order: Option<String>,
+    pub address: Option<String>,
+    pub driver_aid: Option<String>,
+    pub tote: Option<String>,
+    pub notes: Vec<String>,
+    pub access_codes: Vec<String>,
+    pub animal: bool,
+    pub details_loaded: bool,
     pub status: &'static str,
     pub reason: Option<String>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -108,4 +114,30 @@ pub struct LiveParcel {
     pub executed_at: Option<i64>,
     pub position: Option<LivePoint>,
     pub task: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStopDetails {
+    pub stop_id: String,
+    pub parcels: Vec<LiveParcelDetails>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveParcelDetails {
+    pub id: String,
+    pub tote: Option<String>,
+    pub notes: Vec<String>,
+    pub access_codes: Vec<String>,
 }

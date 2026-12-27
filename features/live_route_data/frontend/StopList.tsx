@@ -1,20 +1,15 @@
-import {
-  memo,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
 import {
-  formatReason,
+  formatOutcome,
+  issueCode,
   nextStop,
+  parseTote,
   stopIssueTags,
+  stopLocations,
   stopState,
   stopTabs,
   visibleStops,
@@ -22,63 +17,47 @@ import {
   type StopTab,
 } from './model.js';
 
-const packageLabels: Record<string, string> = {
-  picked_up: 'Picked up',
-  delivered: 'Delivered',
-  issue: 'Issue',
-  left: 'On van',
-};
+const pkgCount = (n: number) => `${n} ${n === 1 ? 'package' : 'packages'}`;
 
-const count = (s: LiveStop) =>
-  s.packages.length + (s.packages.length === 1 ? ' package' : ' packages');
-
-function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
-  const [open, setOpen] = useState(false);
+function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
+  const tote = parseTote(p.tote);
+  const showTote = tote !== null || p.detailsLoaded;
+  const code = p.status === 'issue' && p.reason ? issueCode(p.reason) : null;
+  const outcome = formatOutcome(p);
+  const when = p.executedAt != null ? time(p.executedAt) : null;
+  const icon = p.status === 'issue' ? '!' : p.status === 'delivered' ? '✓' : '•';
   return (
-    <div className="lr-parcel">
-      <button aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="lr-grow">
-          <b>{p.tracking ?? p.task ?? 'Package'}</b>
-          {(p.startAt != null || p.endAt != null) && (
-            <small>
-              {time(p.startAt)} – {time(p.endAt)}
-            </small>
-          )}
+    <div className="lr-pkg">
+      <div className="lr-pkg-top">
+        <span className="lr-pkg-ico" data-state={p.status} aria-hidden="true">
+          {icon}
         </span>
-        <span className="lr-parcel-status" data-state={p.status}>
-          {packageLabels[p.status] ?? p.status}
-        </span>
-        <ChevronDown size={13} />
-      </button>
-      <div className="lr-disclosure" inert={!open} aria-hidden={!open}>
-        <div>
-          <dl>
-            {p.order && (
-              <>
-                <dt>Order</dt>
-                <dd>{p.order}</dd>
-              </>
+        <span className="lr-pkg-tba">{p.tracking ?? 'Package'}</span>
+        {(showTote || p.driverAid) && (
+          <span className="lr-tote-dan">
+            {showTote && (
+              <span className="lr-tote">
+                <i
+                  className="lr-tote-dot"
+                  style={{ background: tote ? tote.color : 'var(--muted-foreground)' }}
+                />
+                {tote ? tote.label : 'OV'}
+              </span>
             )}
-            {p.task && (
-              <>
-                <dt>Task</dt>
-                <dd>{p.task}</dd>
-              </>
-            )}
-            {p.executedAt != null && (
-              <>
-                <dt>Scanned</dt>
-                <dd>{time(p.executedAt)}</dd>
-              </>
-            )}
-            {p.reason && (
-              <>
-                <dt>Reason</dt>
-                <dd>{formatReason(p.reason)}</dd>
-              </>
-            )}
-          </dl>
-        </div>
+            {showTote && p.driverAid && <span className="lr-tote-sep">/</span>}
+            {p.driverAid && <span className="lr-dan">{p.driverAid}</span>}
+          </span>
+        )}
+      </div>
+      <div className="lr-pkg-meta">
+        {code && <span className="lr-issue-tag">{code}</span>}
+        <b data-state={p.status}>{outcome}</b>
+        {when && <span>· {when}</span>}
+        {p.status === 'left' && p.startAt != null && p.endAt != null && (
+          <span>
+            · {time(p.startAt)} – {time(p.endAt)}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -87,6 +66,7 @@ function Parcel({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
 type Props = {
   stops: LiveStop[];
   selected?: LiveStop;
+  loadingStopId?: string;
   tab: StopTab;
   search: string;
   filter: (tab: StopTab, query: string) => void;
@@ -98,6 +78,7 @@ type Props = {
 const StopRow = memo(function StopRow({
   row: s,
   active,
+  loadingDetails,
   next,
   anchor,
   time,
@@ -108,6 +89,7 @@ const StopRow = memo(function StopRow({
 }: {
   row: LiveStop;
   active: boolean;
+  loadingDetails: boolean;
   next: boolean;
   anchor: boolean;
   previous?: LiveStop;
@@ -119,18 +101,19 @@ const StopRow = memo(function StopRow({
   );
   const state = stopState(s);
   const issueTags = useMemo(() => (state === 'issue' ? stopIssueTags(s) : []), [s, state]);
+  const loc = useMemo(() => stopLocations(s), [s]);
   const at =
     state === 'left'
       ? (s.expectedAt ?? s.plannedAt)
       : s.packages.find((p) => p.executedAt != null)?.executedAt;
+  const heading =
+    (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const node = ref.current;
     const list = node?.parentElement;
     if (!active || !node || !list) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    // A previous row can still be collapsing above the new one. Scroll to where
-    // this row will settle, independent of the previous parcel count.
     const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
     let top = node.offsetTop + (list === scroller ? 0 : list.offsetTop);
     for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
@@ -139,6 +122,7 @@ const StopRow = memo(function StopRow({
     }
     scroller.scrollTo({ top: top - 6, behavior: reduce ? 'instant' : 'smooth' });
   }, [active]);
+  const bulk = s.packages.length >= 6;
   return (
     <div
       ref={ref}
@@ -158,7 +142,7 @@ const StopRow = memo(function StopRow({
           {s.number}
         </span>
         <span className="lr-grow">
-          <b>{s.address || 'Stop ' + s.number}</b>
+          <b>{heading}</b>
           <small className="lr-stop-sub">
             {issueTags.length > 0 && (
               <>
@@ -176,7 +160,8 @@ const StopRow = memo(function StopRow({
                   <strong>Next</strong> ·{' '}
                 </>
               )}
-              {count(s)}
+              {loc.multiLocation && `${loc.groups.length} locations · `}
+              {pkgCount(s.packages.length)}
             </span>
           </small>
         </span>
@@ -186,10 +171,18 @@ const StopRow = memo(function StopRow({
       <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
           <div className="lr-stop-panel">
+            {(loc.multiLocation || loc.animal) && (
+              <div className="lr-flags">
+                {loc.multiLocation && <span className="lr-flag lr-flag-multi">Multi-location</span>}
+                {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
+              </div>
+            )}
             <div className="lr-times">
-              <span>
-                Expected <b>{time(s.expectedAt)}</b>
-              </span>
+              {s.expectedAt != null && (
+                <span>
+                  Expected <b>{time(s.expectedAt)}</b>
+                </span>
+              )}
               <span>
                 Planned <b>{time(s.plannedAt)}</b>
               </span>
@@ -210,9 +203,40 @@ const StopRow = memo(function StopRow({
                 </button>
               </span>
             </div>
-            <div className="lr-parcels">
-              {s.packages.map((p) => (
-                <Parcel key={p.id} parcel={p} time={time} />
+            {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
+            <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
+              {loc.groups.map((group) => (
+                <div key={group.key} className="lr-loc-card">
+                  {loc.multiLocation && (
+                    <div className="lr-loc-head">
+                      <span>{group.address}</span>
+                      <small>
+                        {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
+                      </small>
+                    </div>
+                  )}
+                  {(group.accessCodes.length > 0 || group.notes.length > 0) && (
+                    <div className="lr-note-box">
+                      {group.accessCodes.length > 0 && (
+                        <div className="lr-access-codes">
+                          {group.accessCodes.map((code) => (
+                            <span key={code} className="lr-code-chip">
+                              Code {code}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {group.notes.length > 0 && (
+                        <p>
+                          <b>Notes:</b> {group.notes.join(' · ')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {group.packages.map((p) => (
+                    <ParcelRow key={p.id} parcel={p} time={time} />
+                  ))}
+                </div>
               ))}
             </div>
           </div>
@@ -225,6 +249,7 @@ const StopRow = memo(function StopRow({
 export const StopList = memo(function StopList({
   stops,
   selected,
+  loadingStopId,
   tab,
   search,
   filter,
@@ -276,7 +301,7 @@ export const StopList = memo(function StopList({
         <SearchInput
           type="search"
           label="Search stops"
-          placeholder="Stop, address or tracking ID"
+          placeholder="Stop, address, TBA, DAN or tote"
           value={search}
           onChange={(text) => filter(tab, text)}
         />
@@ -290,6 +315,7 @@ export const StopList = memo(function StopList({
             next={s === next}
             anchor={s === anchor}
             active={selected === s}
+            loadingDetails={selected === s && loadingStopId === s.id}
             previous={rows[i - 1]}
             following={rows[i + 1]}
           />

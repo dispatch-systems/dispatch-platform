@@ -49,6 +49,15 @@ function offsetFeet(origin: LivePoint, northFeet: number, eastFeet: number): Liv
   return { latitude: lat, longitude: lng };
 }
 
+const demoTotes = ['Yellow 427', 'Green 118', 'Orange 312', 'Navy 204', 'Black 109', null];
+const demoOutcomes = [
+  'DELIVERED_TO_DOORSTEP',
+  'DELIVERED_TO_PORCH',
+  'DELIVERED_TO_MAIL_ROOM',
+  'DELIVERED_TO_RECEPTIONIST',
+  'DELIVERED_TO_GARAGE',
+];
+
 function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
   const nearby = streets
     .slice()
@@ -64,39 +73,75 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
     const street = nearby[Math.floor(distance / 4)]!;
     const onRoad = distance % 4;
     const issue = [40, 46, 69].includes(number);
+    const bulk = number === 42;
     const when = now + (rank * 3 + 1) * minute;
     const stopPoint = along(street, 0.15 + onRoad * 0.22, rank < 0 ? -1 : 1);
     const angle = ((number * 53 + index * 17) % 360) * (Math.PI / 180);
     const scanDist = issue || number % 19 === 0 ? 145 + (number % 35) : 26 + ((number * 11) % 32);
-    const packages: LiveParcel[] = Array.from({ length: counts(number) }, (_, k) => {
+    const baseNum = 216 + number * 11;
+    const baseAddr = `${baseNum} ${street.name}`;
+    const pkgCount = bulk ? 10 : counts(number);
+    const packages: LiveParcel[] = Array.from({ length: pkgCount }, (_, k) => {
       const id = String(550000000000 + index * 100000 + number * 197 + k);
       const failed = issue && k === 0;
       const spread = number % 5 === 0 && k > 0 ? angle + 0.9 : angle;
       const dist = number % 5 === 0 && k > 0 ? scanDist + 28 : scanDist;
+      const addr = bulk
+        ? k < 5
+          ? `${baseAddr}, Mailroom`
+          : k < 8
+            ? `${baseAddr}, Ste 204`
+            : `${baseAddr}, Ste 310`
+        : pkgCount > 2 && k === pkgCount - 1
+          ? `${baseNum + 4} ${street.name}`
+          : baseAddr;
+      const notes =
+        bulk && k < 5
+          ? ['Drop all mailroom parcels inside locker alcove.']
+          : bulk && k >= 5 && k < 8
+            ? ['Call at intercom for buzzer access.']
+            : number === 69
+              ? ['Deliver to loading dock around back; office closes at 3 PM sharp.']
+              : number % 9 === 0 && k === 0
+                ? ['Leave out of sight of the street, behind the porch pillar.']
+                : [];
+      const accessCodes = bulk && k < 5 ? ['#4482'] : number === 46 ? ['*1940#'] : [];
+      const tote =
+        k === pkgCount - 1 && pkgCount > 2
+          ? null
+          : demoTotes[(Math.floor(number / 8) + (k >= 5 ? 1 : 0)) % (demoTotes.length - 1)]!;
       return {
         id,
         tracking: 'TBA' + id,
-        order: '113-' + id.slice(0, 7) + '-00' + id.slice(7),
+        address: addr,
+        driverAid: String(100 + ((number * 3 + k) % 899)).padStart(3, '0'),
+        tote,
+        notes,
+        accessCodes,
+        animal: number % 17 === 0 || number === 40,
+        detailsLoaded: true,
         status: failed ? 'issue' : rank < 0 ? 'delivered' : 'left',
         reason: failed
           ? number === 69
-            ? 'Business closed'
+            ? 'BUSINESS_CLOSED'
             : number === 46
-              ? 'Access problem'
-              : 'Customer unavailable'
-          : null,
+              ? 'INACCESSIBLE_DELIVERY_LOCATION'
+              : 'CUSTOMER_UNAVAILABLE'
+          : rank < 0
+            ? demoOutcomes[(number + k) % demoOutcomes.length]!
+            : null,
         startAt: when - 120 * minute,
         endAt: when + 120 * minute,
         executedAt: rank < 0 ? when : null,
         position:
           rank < 0 ? offsetFeet(stopPoint, Math.sin(spread) * dist, Math.cos(spread) * dist) : null,
-        task: 'Delivery',
+        task: 'DROP_OFF',
       };
     });
     return {
       id: driver.id + '-' + number,
       number,
-      address: 216 + number * 11 + ' ' + street.name,
+      address: baseAddr,
       position: stopPoint,
       plannedAt: when + Number(driver.delta ?? 0) * 3 * minute,
       expectedAt: rank < 0 ? null : when,

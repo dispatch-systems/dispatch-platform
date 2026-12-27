@@ -29,7 +29,7 @@ test('Live Route Data words the schedule its page of Settings refuses, and keeps
     .click();
   await page
     .getByRole('navigation', { name: 'Settings', exact: true })
-    .getByRole('link', { name: 'Live Route Data', exact: true })
+    .getByRole('link', { name: 'Live Routes', exact: true })
     .click();
   const section = page.getByRole('region', { name: 'Collection', exact: true });
   const save = section.getByRole('button', { name: 'Save', exact: true });
@@ -108,7 +108,7 @@ test('Live Route Data shows its last read, its next and its last error on its pa
     .click();
   await page
     .getByRole('navigation', { name: 'Settings', exact: true })
-    .getByRole('link', { name: 'Live Route Data', exact: true })
+    .getByRole('link', { name: 'Live Routes', exact: true })
     .click();
   const section = page.getByRole('region', { name: 'Collection', exact: true });
   const stat = (term: string) =>

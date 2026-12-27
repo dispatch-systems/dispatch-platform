@@ -165,11 +165,100 @@ fn in_order(tasks: &[TaskRow]) -> impl Iterator<Item = &TaskRow> {
     tasks.sort_by_key(|task| (task.executed_at, &task.id));
     tasks.into_iter()
 }
-/// A selected live itinerary, without storing it. Its expected times are useful only
-/// while it is being driven, so they stay out of the historical response.
-pub fn live_stops(captured: &ItineraryCapture) -> Result<Vec<(RouteStop, Option<i64>)>> {
+/// What a live itinerary adds over historical route rows: the RMS route id for on-demand
+/// task details, expected stop times, per-task street addresses for multi-location stops,
+/// driver aid numbers, any container/tote label present before delivery, and dog risk.
+pub struct LiveItinerary {
+    pub rms_route_id: Option<String>,
+    pub stops: Vec<LiveItineraryStop>,
+}
+pub struct LiveItineraryStop {
+    pub stop: RouteStop,
+    pub expected_at: Option<i64>,
+    pub tasks: Vec<LiveItineraryTask>,
+}
+pub struct LiveItineraryTask {
+    pub task: RouteTask,
+    pub address: Option<String>,
+    pub tr_id: Option<String>,
+    pub driver_aid: Option<String>,
+    pub container: Option<String>,
+    pub dog_risk: Option<String>,
+}
+
+/// Street line for one address, joining a secondary unit (`address2`) when distinct.
+fn address_line(address: &Value) -> Option<String> {
+    let line1 = text(&address["address1"]);
+    let line2 = text(&address["address2"]);
+    match (line1, line2) {
+        (Some(a), Some(b)) if !a.to_ascii_lowercase().contains(&b.to_ascii_lowercase()) => {
+            Some(format!("{a}, {b}"))
+        }
+        (Some(a), _) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+/// A selected live itinerary, without storing it. Its expected times and live-only task
+/// fields are useful only while it is being driven, so they stay out of the historical response.
+pub fn live_stops(captured: &ItineraryCapture) -> Result<LiveItinerary> {
     let read = Shaper::new(&Value::Null).shape(captured)?;
-    Ok(stops_from(&read, |stop, expected| (stop, expected)))
+    let rms_route_id = read
+        .rows
+        .columns
+        .iter()
+        .find_map(|(k, v)| (k == "route_id").then(|| text(v)).flatten());
+    let addresses: HashMap<_, _> = (read.addresses.iter())
+        .filter_map(|address| Some((text(&address["addressId"])?, address)))
+        .collect();
+    let mut by_stop: HashMap<&str, Vec<LiveItineraryTask>> = HashMap::new();
+    for task in in_order(&read.tasks) {
+        let addr = task
+            .address_id
+            .as_deref()
+            .and_then(|id| addresses.get(id).copied())
+            .and_then(address_line);
+        by_stop
+            .entry(&task.stop_id)
+            .or_default()
+            .push(LiveItineraryTask {
+                task: task_from(task, true),
+                address: addr,
+                tr_id: task.tr_id.clone(),
+                driver_aid: task.driver_aid.clone(),
+                container: task.container.clone(),
+                dog_risk: task.dog_risk.clone(),
+            });
+    }
+    let mut stops: Vec<_> = read.stops.iter().collect();
+    stops.sort_by_key(|stop| (stop.sequence, &stop.id));
+    let stops = stops
+        .into_iter()
+        .map(|stop| {
+            let live_tasks = by_stop.remove(stop.id.as_str()).unwrap_or_default();
+            let tasks = live_tasks.iter().map(|t| t.task.clone()).collect();
+            LiveItineraryStop {
+                stop: RouteStop {
+                    stop_id: stop.id.clone(),
+                    sequence: stop.sequence,
+                    stop_type: stop.stop_type.clone(),
+                    planned_start_at: stop.planned_start_at,
+                    planned_end_at: stop.planned_end_at,
+                    address: (stop.address_id.as_ref()).map(|id| {
+                        address_from(id, addresses.get(id).copied().unwrap_or(&Value::Null))
+                    }),
+                    tasks,
+                },
+                expected_at: stop.expected_start_at,
+                tasks: live_tasks,
+            }
+        })
+        .collect();
+    Ok(LiveItinerary {
+        rms_route_id,
+        stops,
+    })
 }
 
 /// An itinerary's stops in their sequence, each with its active tasks and where it is.

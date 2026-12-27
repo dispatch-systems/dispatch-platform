@@ -3,7 +3,7 @@ mod commands;
 mod reads;
 mod reprocess;
 
-pub use reads::live_stops;
+pub use reads::{LiveItinerary, LiveItineraryStop, LiveItineraryTask, live_stops};
 
 pub(super) use commands::stage_prepared_routes_start;
 

@@ -131,7 +131,13 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
                 id: 'parcel',
                 status: 'left',
                 tracking: null,
-                order: null,
+                address: '200 Example St',
+                driverAid: '101',
+                tote: 'Yellow 427',
+                notes: [],
+                accessCodes: [],
+                animal: false,
+                detailsLoaded: true,
                 reason: null,
                 startAt: null,
                 endAt: null,
@@ -253,11 +259,9 @@ test('the fleet map opens a route, keeps stops in place and shows issue packages
   await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
   await expect(map.getByText('Planned', { exact: true })).toBeVisible();
   await expect(map.getByText(/^Actual · /).first()).toBeVisible();
-  await list.getByRole('button', { name: /TBA.*Issue/ }).click();
-  await expect(
-    list.getByRole('definition').filter({ hasText: 'Customer unavailable' }),
-  ).toBeVisible();
-  await expect(list.getByRole('button', { name: /TBA.*Delivered/ })).toBeVisible();
+  await expect(list.getByText('Customer unavailable')).toBeVisible();
+  await expect(list.getByText('Animal present')).toBeVisible();
+  await expect(list.getByText(/^TBA/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
   await page.emulateMedia({ reducedMotion: 'reduce' });

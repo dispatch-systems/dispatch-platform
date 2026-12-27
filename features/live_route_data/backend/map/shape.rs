@@ -6,10 +6,12 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{ItineraryCapture, Lists, listed},
 };
-use dispatch_routes::{RouteTask, live_stops, stamp, work_phone_digits};
+use dispatch_routes::{LiveItineraryTask, live_stops, stamp, work_phone_digits};
 use dispatch_vans_contract as fleet;
 use serde_json::Value;
 use std::collections::HashMap;
+
+use super::ShiftCache;
 
 impl LivePoint {
     fn at(latitude: f64, longitude: f64) -> Option<Self> {
@@ -70,7 +72,7 @@ fn person<'a>(
 pub(super) struct Driver {
     pub transporter: String,
     vin: Option<String>,
-    shown: LiveDriver,
+    pub shown: LiveDriver,
 }
 
 pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
@@ -165,20 +167,78 @@ pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<Liv
         .collect())
 }
 
-fn parcel(task: RouteTask) -> LiveParcel {
-    let status = match task.task_state.as_deref() {
+#[derive(Clone)]
+pub(super) struct StopTaskRef {
+    pub parcel_id: String,
+    pub tr_id: Option<String>,
+    pub tracking: Option<String>,
+    pub task_type: String,
+    pub delivered: bool,
+}
+
+pub(super) struct ShapedDetail {
+    pub detail: LiveRouteDetail,
+    pub rms_route_id: Option<String>,
+    pub stop_tasks: HashMap<String, Vec<StopTaskRef>>,
+}
+
+fn parcel_status(task_state: Option<&str>, execution_status: Option<&str>) -> &'static str {
+    match task_state {
         Some("DELIVERED") => "delivered",
         Some("PICKED_UP") => "picked_up",
         Some(
-            "UNDELIVERABLE" | "DELIVERY_ATTEMPTED" | "REJECTED" | "RETURNED" | "LOST" | "DAMAGED",
+            "UNDELIVERABLE" | "NOT_DELIVERED" | "BACK_TO_ORIGIN" | "DELIVERY_ATTEMPTED"
+            | "PICKUP_FAILED" | "REJECTED" | "RETURNED" | "LOST" | "DAMAGED" | "MISSING",
         ) => "issue",
-        _ if task.execution_status.as_deref() == Some("COMPLETE") => "issue",
+        Some("YOU_ARE_NEXT" | "PENDING_PICKUP") => "left",
+        _ if execution_status == Some("COMPLETE") => "issue",
         _ => "left",
+    }
+}
+
+fn animal_present(dog_risk: Option<&str>) -> bool {
+    dog_risk.is_some_and(|risk| {
+        let trimmed = risk.trim();
+        !trimmed.is_empty()
+            && !trimmed.eq_ignore_ascii_case("NONE")
+            && !trimmed.eq_ignore_ascii_case("NO_DOG")
+    })
+}
+
+fn parcel(
+    live: LiveItineraryTask,
+    stop_address: Option<&str>,
+    shift: &ShiftCache,
+) -> (LiveParcel, StopTaskRef) {
+    let task = live.task;
+    let status = parcel_status(task.task_state.as_deref(), task.execution_status.as_deref());
+    if let Some(container) = live.container.as_deref() {
+        shift.record_tote(
+            live.tr_id.as_deref(),
+            task.tracking_id.as_deref(),
+            container,
+        );
+    }
+    let cached = shift.lookup(live.tr_id.as_deref(), task.tracking_id.as_deref());
+    let tote = live.container.or(cached.tote);
+    let details_loaded = cached.fetched || live.tr_id.is_none();
+    let task_ref = StopTaskRef {
+        parcel_id: task.task_id.clone(),
+        tr_id: live.tr_id,
+        tracking: task.tracking_id.clone(),
+        task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
+        delivered: status == "delivered",
     };
-    LiveParcel {
+    let parcel = LiveParcel {
         id: task.task_id,
         tracking: task.tracking_id,
-        order: task.order_id,
+        address: live.address.or_else(|| stop_address.map(str::to_owned)),
+        driver_aid: live.driver_aid,
+        tote,
+        notes: cached.notes,
+        access_codes: cached.access_codes,
+        animal: animal_present(live.dog_risk.as_deref()),
+        details_loaded,
         status,
         reason: task.state_context.filter(|v| v != "NONE"),
         start_at: task.window_start_at,
@@ -189,38 +249,60 @@ fn parcel(task: RouteTask) -> LiveParcel {
             .zip(task.longitude)
             .and_then(|(lat, lng)| LivePoint::at(lat, lng)),
         task: task.task_type,
-    }
+    };
+    (parcel, task_ref)
 }
 
-pub(super) fn detail(capture: ItineraryCapture, at: i64) -> Result<LiveRouteDetail> {
-    let stops = live_stops(&capture)?
+pub(super) fn detail(
+    capture: ItineraryCapture,
+    at: i64,
+    shift: &ShiftCache,
+) -> Result<ShapedDetail> {
+    let itinerary = live_stops(&capture)?;
+    let mut stop_tasks = HashMap::new();
+    let stops = itinerary
+        .stops
         .into_iter()
         .enumerate()
         // Routes removes tasks belonging to another driver. Leave the original
         // numbering intact, but do not advertise an empty stop as upcoming work.
-        .filter(|(_, (stop, _))| !stop.tasks.is_empty())
-        .map(|(index, (stop, expected_at))| {
+        .filter(|(_, stop)| !stop.tasks.is_empty())
+        .map(|(index, live_stop)| {
+            let stop = live_stop.stop;
             let position = stop
                 .address
                 .as_ref()
                 .and_then(|a| LivePoint::at(a.latitude?, a.longitude?));
+            let address = stop.address.and_then(|a| a.address1);
+            let mut packages = Vec::with_capacity(live_stop.tasks.len());
+            let mut refs = Vec::with_capacity(live_stop.tasks.len());
+            for live_task in live_stop.tasks {
+                let (p, r) = parcel(live_task, address.as_deref(), shift);
+                packages.push(p);
+                refs.push(r);
+            }
+            stop_tasks.insert(stop.stop_id.clone(), refs);
             LiveStop {
                 id: stop.stop_id,
                 number: stop
                     .sequence
                     .and_then(|n| i32::try_from(n).ok())
                     .unwrap_or(index as i32 + 1),
-                address: stop.address.and_then(|a| a.address1),
+                address,
                 position,
                 planned_at: stop.planned_start_at,
-                expected_at,
-                packages: stop.tasks.into_iter().map(parcel).collect(),
+                expected_at: live_stop.expected_at,
+                packages,
             }
         })
         .collect();
-    Ok(LiveRouteDetail {
-        id: capture.id,
-        updated_at: Some(at),
-        stops,
+    Ok(ShapedDetail {
+        detail: LiveRouteDetail {
+            id: capture.id,
+            updated_at: Some(at),
+            stops,
+        },
+        rms_route_id: itinerary.rms_route_id,
+        stop_tasks,
     })
 }

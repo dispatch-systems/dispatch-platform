@@ -799,6 +799,41 @@ impl Http {
             request = request.header(name, value);
         }
         let response = request.send().await.map_err(|_| Refusal::Unavailable)?;
+        Self::read_wire(response, kind, limit).await
+    }
+    /// A JSON POST to `url`, sent with `headers` and `Origin`, asking for gzip and answering
+    /// the body as the wire sent it, with the same refusal and throttle status handling as `wire`.
+    pub async fn post_wire(
+        &self,
+        url: &str,
+        body: String,
+        headers: &[(String, String)],
+        referer: &str,
+        limit: usize,
+    ) -> std::result::Result<Wire, WireError> {
+        let target = self.target(url)?;
+        let mut request = self
+            .client
+            .post(target)
+            .timeout(Duration::from_secs(60))
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Encoding", "gzip")
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .header("Content-Type", "application/json")
+            .header("Origin", &self.origin)
+            .header("Referer", referer)
+            .body(body);
+        for (name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request.send().await.map_err(|_| Refusal::Unavailable)?;
+        Self::read_wire(response, "application/json", limit).await
+    }
+    async fn read_wire(
+        response: Response,
+        kind: &str,
+        limit: usize,
+    ) -> std::result::Result<Wire, WireError> {
         if let Some(unavailable) = WireError::unavailable(&response) {
             return Err(unavailable);
         }

@@ -17,7 +17,16 @@ pub fn routes() -> Vec<Route> {
     vec![
         read("/api/dsp/live-routes", VIEW, roster),
         async_get("/api/dsp/live-routes/{id}", VIEW, detail),
+        async_get("/api/dsp/live-routes/{id}/stops/{stop}", VIEW, stop_details),
     ]
+}
+
+fn decode_id(raw: &str) -> String {
+    // Path parameters arrive encoded. Only these two characters in a Cortex
+    // token need encoding by encodeURIComponent. Selection still requires an exact match.
+    raw.replace("%23", "#")
+        .replace("%3A", ":")
+        .replace("%3a", ":")
 }
 
 fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
@@ -30,15 +39,23 @@ async fn detail(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
         .read(move |db| {
             let member = access.authorize(db, &input)?;
             validate::fields(&input.query, &[])?;
-            // Path parameters arrive encoded. Only these two characters in a Cortex
-            // token need encoding by encodeURIComponent. Selection still requires an exact match.
-            let id = input
-                .param("id")
-                .replace("%23", "#")
-                .replace("%3A", ":")
-                .replace("%3a", ":");
-            Ok((member, id))
+            Ok((member, decode_id(input.param("id"))))
         })
         .await?;
     Reply::of(&*map::detail(&state, access, member, id).await?)
+}
+
+async fn stop_details(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    let (member, id, stop_id) = state
+        .read(move |db| {
+            let member = access.authorize(db, &input)?;
+            validate::fields(&input.query, &[])?;
+            Ok((
+                member,
+                decode_id(input.param("id")),
+                decode_id(input.param("stop")),
+            ))
+        })
+        .await?;
+    Reply::of(&map::stop_details(&state, access, member, id, stop_id).await?)
 }

@@ -288,6 +288,8 @@ wire!(
         "highValueTaskFlag" => high_value_task_flag: Scalar,
         "customerReturn" => customer_return: Scalar,
         "addressTypeInfo" => address_type_info: Scalar,
+        "driverAssistText" => driver_assist_text: Scalar,
+        "containerName" => container_name: Scalar,
         "recentTaskEvents" => recent_task_events: List<Event>,
     }
 );
@@ -296,6 +298,8 @@ wire!(
     Package {
         "scannableId" => scannable_id: Scalar,
         "orderId" => order_id: Scalar,
+        "trId" => tr_id: Scalar,
+        "DOG_RISK_LEVEL" => dog_risk_level: Scalar,
     }
 );
 wire!(
@@ -359,6 +363,8 @@ impl TaskFields for Task {
             "highValueTaskFlag" => &self.high_value_task_flag,
             "customerReturn" => &self.customer_return,
             "addressTypeInfo" => &self.address_type_info,
+            "driverAssistText" => &self.driver_assist_text,
+            "containerName" => &self.container_name,
             _ => unread(key),
         };
         &field.0
@@ -367,6 +373,8 @@ impl TaskFields for Task {
         let field = match (object, key) {
             ("domainMap", "scannableId") => &self.domain_map.scannable_id,
             ("domainMap", "orderId") => &self.domain_map.order_id,
+            ("domainMap", "trId") => &self.domain_map.tr_id,
+            ("domainMap", "DOG_RISK_LEVEL") => &self.domain_map.dog_risk_level,
             ("executionGeocode", "latitude") => &self.execution_geocode.latitude,
             ("executionGeocode", "longitude") => &self.execution_geocode.longitude,
             _ => unread(key),

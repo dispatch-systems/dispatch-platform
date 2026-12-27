@@ -110,6 +110,16 @@ async fn stand_in_with(
             while !headers.ends_with(b"\r\n\r\n") {
                 headers.push(stream.read_u8().await.unwrap());
             }
+            if let Some(len) = String::from_utf8_lossy(&headers).lines().find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            }) && len > 0
+            {
+                let mut body = vec![0u8; len];
+                stream.read_exact(&mut body).await.unwrap();
+            }
             before_reply();
             stream.write_all(response.as_bytes()).await.unwrap();
         }
@@ -759,5 +769,170 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     refreshed.publish(&dsp);
     let a3 = open(&first_id).await.unwrap();
     assert!(!Arc::ptr_eq(&a1, &a3));
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
+    use dispatch_core::{
+        accounts::{SessionLifetime, SignIn},
+        foundation::{clock, config::Site},
+        server::http::route::Dsp,
+    };
+
+    let (_root, mut store, dsp, _state) = read_live();
+    let owner = testing::platform_owner(&store);
+    store.set_feature(&dsp, map::SWITCH, true, &owner).unwrap();
+    let hour = clock::local(&jiff::tz::TimeZone::UTC, dispatch_core::db::now()).hour();
+    let zone = format!("Etc/GMT{:+}", i32::from(hour) - 11);
+    testing::set_dsp(&store, &dsp, "Fixture Logistics", &zone).unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let mut capture = routes::fixture(&request).unwrap();
+    let now = dispatch_core::db::now();
+    capture.lists.started_at = now;
+    capture.lists.finished_at = now;
+    let mut list = capture.lists.summaries.clone();
+    list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
+
+    // Inject rmsRouteId, driverAssistText, DOG_RISK_LEVEL, and a non-delivered task for stop 1.
+    let mut first_json: serde_json::Value =
+        serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
+    first_json["itineraryDetails"]["rmsRouteId"] = json!("18308530-64");
+    let tr_id = first_json["itineraryDetails"]["stops"][0]["tasks"][0]["domainMap"]["trId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["driverAssistText"] = json!("606");
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["domainMap"]["DOG_RISK_LEVEL"] =
+        json!("HIGH");
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskState"] = json!("YOU_ARE_NEXT");
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["executionStatus"] = json!("PENDING");
+    let before_delivery = first_json.to_string();
+
+    // After delivery, Cortex clears bagName/containerName and marks task DELIVERED.
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskState"] = json!("DELIVERED");
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskStateContext"] =
+        json!("DELIVERED_TO_DOORSTEP");
+    first_json["itineraryDetails"]["stops"][0]["tasks"][0]["executionStatus"] = json!("COMPLETE");
+    let after_delivery = first_json.to_string();
+
+    let tr_details_body = json!({
+        "trDetails": [{
+            "trId": tr_id,
+            "bagName": "Yellow 427",
+            "instructions": "Leave behind porch pillar",
+            "packageNotes": [{ "packageNoteType": "SAFE_DELIVERY_LOCATION", "noteContent": ["Front door receive"] }],
+            "addressAccessibility": { "accessCode": ["#4482"], "deliveryHint": null }
+        }]
+    })
+    .to_string();
+
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let json_response =
+        |body: &str| response(200, None, body).replace("text/html", "application/json");
+    let lists = json_response(&list.to_string());
+    // Exact sequence: key, 2 list reads, itinerary (undelivered), 1 trDetails POST, then
+    // itinerary (delivered after next poll). Repeat stop_details hits shift cache with 0 calls.
+    let (session, server) = stand_in(vec![
+        response(200, None, key),
+        lists.clone(),
+        lists,
+        json_response(&before_delivery),
+        json_response(&tr_details_body),
+        json_response(&after_delivery),
+    ])
+    .await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let state = State::new(store.config.clone()).unwrap();
+    let raw = state
+        .login(
+            SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
+            SessionLifetime::Standard,
+            Site::Admin,
+        )
+        .await
+        .unwrap()
+        .session;
+    let access = Dsp("live_route_data.view");
+    let auth = store.authenticate(&raw, &Site::Admin).unwrap();
+    let member = store.context(&auth, &dsp, access.0).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let revision = store
+        .readable_revision(&dsp, cortex::PROVIDER)
+        .unwrap()
+        .unwrap();
+    let mut held = Held {
+        native: Some(Handed {
+            native: Native::new(&session).unwrap(),
+            scope: capture.lists.scope,
+            revision,
+        }),
+        ..Held::default()
+    };
+    let read = READER.read(&reading, &mut held).await.unwrap();
+    let mut next_lists = read.lists.clone();
+    next_lists.finished_at += 1;
+    let refreshed = map::Publication::prepare(
+        &reading,
+        &held.map,
+        &next_lists,
+        revision,
+        request,
+        held.native.as_ref().map(|h| &h.native),
+    );
+    READER.kept(&reading, read).await.unwrap();
+    let routes = map::routes(&store, &state, &member).unwrap();
+    let route_id = routes.drivers[0].id.clone();
+    let opened = map::detail(&state, access, member.clone(), route_id.clone())
+        .await
+        .unwrap();
+    let stop = &opened.stops[0];
+    assert_eq!(stop.packages[0].driver_aid.as_deref(), Some("606"));
+    assert!(stop.packages[0].animal);
+    assert!(!stop.packages[0].details_loaded);
+
+    // First expand calls POST /operations/execution/api/tasks/trDetails once.
+    let fetched = map::stop_details(
+        &state,
+        access,
+        member.clone(),
+        route_id.clone(),
+        stop.id.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.parcels[0].tote.as_deref(), Some("Yellow 427"));
+    assert_eq!(
+        fetched.parcels[0].notes,
+        vec!["Leave behind porch pillar", "Front door receive"]
+    );
+    assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
+
+    // Second expand on the same stop answers straight from the shift cache (0 Cortex calls).
+    let cached = map::stop_details(
+        &state,
+        access,
+        member.clone(),
+        route_id.clone(),
+        stop.id.clone(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached.parcels[0].tote.as_deref(), Some("Yellow 427"));
+
+    // Next poll sees the package DELIVERED (no bagName in Cortex anymore): tote stays preserved!
+    refreshed.publish(&dsp);
+    let after = map::detail(&state, access, member.clone(), route_id)
+        .await
+        .unwrap();
+    let parcel_after = &after.stops[0].packages[0];
+    assert_eq!(parcel_after.status, "delivered");
+    assert_eq!(parcel_after.tote.as_deref(), Some("Yellow 427"));
+    assert_eq!(parcel_after.access_codes, vec!["#4482"]);
+    assert!(parcel_after.details_loaded);
     server.await.unwrap();
 }

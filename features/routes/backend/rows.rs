@@ -134,6 +134,14 @@ pub(super) struct TaskRow {
     pub(super) customer_return: Option<i64>,
     pub(super) address_type: Option<String>,
     pub(super) events: Value,
+    #[serde(skip)]
+    pub(super) tr_id: Option<String>,
+    #[serde(skip)]
+    pub(super) driver_aid: Option<String>,
+    #[serde(skip)]
+    pub(super) container: Option<String>,
+    #[serde(skip)]
+    pub(super) dog_risk: Option<String>,
 }
 impl TaskRow {
     /// Whether it's a package to drop off that wasn't delivered.
@@ -255,6 +263,10 @@ pub(super) fn task_row(task: &impl TaskFields, stop_id: &str) -> Option<TaskRow>
         customer_return: flag(task.field("customerReturn")),
         address_type: text(task.field("addressTypeInfo")),
         events: task.events(),
+        tr_id: text(task.inner("domainMap", "trId")),
+        driver_aid: text(task.field("driverAssistText")),
+        container: text(task.field("containerName")),
+        dog_risk: text(task.inner("domainMap", "DOG_RISK_LEVEL")),
     })
 }
 /// The rows of `stops`, and the day summary they add up to, with the stops completed as

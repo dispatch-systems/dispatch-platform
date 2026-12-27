@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { ErrorBox, Header, Loading } from '../../../core/shell/frontend/ui/index.js';
-import { useFleet, useRoute } from '../api/client.js';
-import type { LiveRoutes, LiveStop } from '../api/index.js';
+import { fetchStopDetails, useFleet, useRoute } from '../api/client.js';
+import type { LiveParcelDetails, LiveRoutes, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
 import { HoverStore } from './hover.js';
@@ -20,6 +20,8 @@ function Board({ data }: { data: LiveRoutes }) {
   const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
   const [hover] = useState(() => new HoverStore());
+  const [stopExtras, setStopExtras] = useState<Record<string, LiveParcelDetails[]>>({});
+  const [loadingStopId, setLoadingStopId] = useState<string>();
   const driver = drivers.find((d) => d.id === selection.id);
   const detail = useRoute(sample ? undefined : driver?.id, data.intervalSeconds, selection.opening);
   const simulated = useMemo(
@@ -28,8 +30,55 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const route =
     simulated ?? (!detail.error && detail.data?.id === driver?.id ? detail.data : undefined);
-  const stops = useMemo(() => route?.stops ?? [], [route]);
+  const stops = useMemo(() => {
+    const raw = route?.stops ?? [];
+    if (!route || !Object.keys(stopExtras).length) return raw;
+    return raw.map((s) => {
+      const extras = stopExtras[`${route.id}:${s.id}`];
+      if (!extras) return s;
+      const byId = new Map(extras.map((e) => [e.id, e]));
+      return {
+        ...s,
+        packages: s.packages.map((p) => {
+          const extra = byId.get(p.id);
+          if (!extra) return p;
+          return {
+            ...p,
+            tote: extra.tote ?? p.tote,
+            notes: extra.notes.length ? extra.notes : p.notes,
+            accessCodes: extra.accessCodes.length ? extra.accessCodes : p.accessCodes,
+            detailsLoaded: true,
+          };
+        }),
+      };
+    });
+  }, [route, stopExtras]);
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
+  useEffect(() => {
+    if (sample || !driver || !stop) {
+      setLoadingStopId(undefined);
+      return;
+    }
+    const key = `${driver.id}:${stop.id}`;
+    if (stopExtras[key] || stop.packages.every((p) => p.detailsLoaded)) {
+      setLoadingStopId(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    setLoadingStopId(stop.id);
+    fetchStopDetails(driver.id, stop.id, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setStopExtras((prev) => ({ ...prev, [key]: res.parcels }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingStopId((curr) => (curr === stop.id ? undefined : curr));
+        }
+      });
+    return () => controller.abort();
+  }, [sample, driver, stop, stopExtras]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(
@@ -99,6 +148,7 @@ function Board({ data }: { data: LiveRoutes }) {
               <StopList
                 stops={stops}
                 selected={stop}
+                loadingStopId={loadingStopId}
                 search={search}
                 tab={activeTab}
                 filter={filter}

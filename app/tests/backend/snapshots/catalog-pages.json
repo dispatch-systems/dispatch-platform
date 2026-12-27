@@ -138,7 +138,7 @@
     },
     {
       "id": "live_route_data",
-      "label": "Live Route Data",
+      "label": "Live Routes",
       "permissions": ["live_route_data.manage"],
       "requires": ["routes"],
       "default": false,
@@ -248,7 +248,7 @@
     },
     {
       "id": "live_route_data.map",
-      "label": "Live Routes",
+      "label": "Maps",
       "page": "live_route_data",
       "tab": false,
       "permissions": ["live_route_data.view"],

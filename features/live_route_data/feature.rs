@@ -9,16 +9,12 @@ use dispatch_core::manifest::{Feature, Loads, feature, optional, page_source, pe
 pub const FEATURE: Feature = Feature {
     place: 140,
     // It reads the DSP's route source, Cortex, which switches on with it.
-    switch: optional("live_route_data", "Live Route Data", &["routes"]),
+    switch: optional("live_route_data", "Live Routes", &["routes"]),
     depends_on: &["routes", "cortex"],
-    permissions: &[perm(
-        "live_route_data.manage",
-        "Manage Live Route Data",
-        140,
-    )],
-    subfeatures: &[sub(backend::map::SWITCH, "Live Routes").permissions(&[perm(
+    permissions: &[perm("live_route_data.manage", "Manage Live Routes", 140)],
+    subfeatures: &[sub(backend::map::SWITCH, "Maps").permissions(&[perm(
         "live_route_data.view",
-        "View Live Routes",
+        "View Maps",
         141,
     )])],
     routes: api::routes::routes,
@@ -51,5 +47,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         LiveRouteDetail,
         LiveStop,
         LiveParcel,
+        LiveStopDetails,
+        LiveParcelDetails,
     )
 }

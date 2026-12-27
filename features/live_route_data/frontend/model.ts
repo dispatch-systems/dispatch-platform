@@ -1,4 +1,4 @@
-import type { LiveDriver, LivePoint, LiveStop } from '../api/index.js';
+import type { LiveDriver, LiveParcel, LivePoint, LiveStop } from '../api/index.js';
 
 export const paces = {
   late: 'Really behind',
@@ -65,6 +65,9 @@ const ISSUE_ACRONYMS: Record<string, string> = {
   ACCESS_PROBLEM: 'UTA',
   UNABLE_TO_ACCESS: 'UTA',
   NO_ACCESS: 'UTA',
+  INACCESSIBLE_DELIVERY_LOCATION: 'UTA',
+  INACCESSIBLE_PICKUP_LOCATION: 'UTA',
+  MISSING_OR_INCORRECT_ACCESS_CODE: 'UTA',
   ADDRESS_NOT_FOUND: 'UTL',
   UNABLE_TO_LOCATE: 'UTL',
   INCORRECT_ADDRESS: 'UTL',
@@ -77,6 +80,7 @@ const ISSUE_ACRONYMS: Record<string, string> = {
   DAMAGED: 'DAM',
   PACKAGE_DAMAGED: 'DAM',
   MISSING: 'Missing',
+  OBJECT_MISSING: 'Missing',
   PACKAGE_MISSING: 'Missing',
   LOST: 'Missing',
   OUT_OF_DELIVERY_TIME: 'OODT',
@@ -91,16 +95,37 @@ const ISSUE_ACRONYMS: Record<string, string> = {
   REJECTED_BY_CUSTOMER: 'CR',
   REJECTED: 'CR',
   LOCKER_FULL: 'LF',
+  NO_LOCKER_AVAILABLE: 'LF',
   LOCKER_ISSUE: 'LI',
   OTP_UNAVAILABLE: 'OTP',
+  OTP_NOT_AVAILABLE: 'OTP',
   OTP: 'OTP',
   CANCELLED: 'CAN',
   CANCELED: 'CAN',
+  TR_CANCELLED: 'CAN',
   ORDER_CANCELLED: 'CAN',
   ORDER_CANCELED: 'CAN',
   CANCELLED_BY_CUSTOMER: 'CAN',
   NO_LONGER_NEEDED: 'CAN',
   PICKUP_FAILED: 'Pickup Failed',
+};
+const DELIVERY_OUTCOMES: Record<string, string> = {
+  DELIVERED_TO_DOORSTEP: 'Front door',
+  DELIVERED_TO_PORCH: 'Front porch',
+  DELIVERED_TO_FRONT_DOOR: 'Front door',
+  DELIVERED_TO_REAR_DOOR: 'Rear door',
+  DELIVERED_TO_SIDE_PORCH: 'Side porch',
+  DELIVERED_TO_MAIL_ROOM: 'Mailroom',
+  DELIVERED_TO_MAIL_ROOM_CLERK: 'Mailroom',
+  DELIVERED_TO_RECEPTIONIST: 'Receptionist',
+  DELIVERED_TO_GARAGE: 'Garage',
+  DELIVERED_TO_LOCKER: 'Locker',
+  DELIVERED_TO_EVERYWHERE_LOCKER: 'Locker',
+  DELIVERED_TO_HOUSEHOLD_MEMBER: 'Household member',
+  DELIVERED_TO_CUSTOMER: 'Customer',
+  DELIVERED_TO_SAFE_LOCATION: 'Safe location',
+  DELIVERED_TO_NEIGHBOR: 'Neighbor',
+  DELIVERED_TO_SECURITY_GUARD: 'Security',
 };
 export function formatReason(raw: string): string {
   const trimmed = raw.trim();
@@ -111,6 +136,84 @@ export function formatReason(raw: string): string {
     .replace(/_+/g, ' ')
     .replace(/\botp\b/g, 'OTP');
   return words[0]!.toUpperCase() + words.slice(1);
+}
+export function formatOutcome(parcel: LiveParcel): string {
+  if (parcel.status === 'issue') {
+    return parcel.reason ? formatReason(parcel.reason) : 'Issue';
+  }
+  if (parcel.status === 'delivered') {
+    if (!parcel.reason) return 'Delivered';
+    const key = parcel.reason
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_');
+    if (DELIVERY_OUTCOMES[key]) return DELIVERY_OUTCOMES[key];
+    return formatReason(key.replace(/^DELIVERED_TO_/, ''));
+  }
+  if (parcel.status === 'picked_up') return 'Picked up';
+  return 'On van';
+}
+const TOTE_DOTS: [RegExp, string, string][] = [
+  [/^(?:YEL|YELLOW)\b/i, '#eab308', 'YEL'],
+  [/^(?:GRE|GRN|GREEN)\b/i, '#10b981', 'GRE'],
+  [/^(?:ORA|ORG|ORANGE)\b/i, '#f97316', 'ORA'],
+  [/^(?:NAV|NAVY|BLU|BLUE)\b/i, '#3b82f6', 'NAV'],
+  [/^(?:BLK|BLACK)\b/i, '#64748b', 'BLK'],
+  [/^(?:RED)\b/i, '#ef4444', 'RED'],
+  [/^(?:PUR|PURPLE)\b/i, '#a855f7', 'PUR'],
+  [/^(?:PNK|PINK)\b/i, '#ec4899', 'PNK'],
+  [/^(?:GRY|GRAY|GREY)\b/i, '#94a3b8', 'GRY'],
+];
+export type ToteBadge = { color: string; label: string };
+export function parseTote(raw: string | null | undefined): ToteBadge | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toUpperCase() === 'N/A') return null;
+  for (const [pattern, color, abbr] of TOTE_DOTS) {
+    if (pattern.test(trimmed)) {
+      const num = trimmed
+        .replace(pattern, '')
+        .replace(/^[\s\-_#]+/, '')
+        .trim();
+      return { color, label: num ? `${abbr} ${num}` : abbr };
+    }
+  }
+  return { color: '#94a3b8', label: trimmed };
+}
+export type StopLocationGroup = {
+  key: string;
+  address: string;
+  notes: string[];
+  accessCodes: string[];
+  packages: LiveParcel[];
+};
+export function stopLocations(stop: LiveStop): {
+  groups: StopLocationGroup[];
+  multiLocation: boolean;
+  animal: boolean;
+} {
+  const byKey = new Map<string, StopLocationGroup>();
+  const fallback = stop.address || `Stop ${stop.number}`;
+  let animal = false;
+  for (const parcel of stop.packages) {
+    if (parcel.animal) animal = true;
+    const addr = (parcel.address?.trim() || fallback).trim();
+    const key = addr.toLowerCase();
+    let group = byKey.get(key);
+    if (!group) {
+      group = { key, address: addr, notes: [], accessCodes: [], packages: [] };
+      byKey.set(key, group);
+    }
+    group.packages.push(parcel);
+    for (const note of parcel.notes) {
+      if (note && !group.notes.includes(note)) group.notes.push(note);
+    }
+    for (const code of parcel.accessCodes) {
+      if (code && !group.accessCodes.includes(code)) group.accessCodes.push(code);
+    }
+  }
+  const groups = Array.from(byKey.values());
+  return { groups, multiLocation: groups.length > 1, animal };
 }
 export function issueCode(raw: string): string {
   const key = raw
@@ -193,7 +296,13 @@ export function matchesStop(s: LiveStop, query: string) {
   return (
     String(s.number).startsWith(query.replace(/^#/, '')) ||
     !!s.address?.toLowerCase().includes(query) ||
-    s.packages.some((p) => p.tracking?.toLowerCase().includes(query))
+    s.packages.some(
+      (p) =>
+        p.tracking?.toLowerCase().includes(query) ||
+        p.address?.toLowerCase().includes(query) ||
+        p.driverAid?.toLowerCase().includes(query) ||
+        p.tote?.toLowerCase().includes(query),
+    )
   );
 }
 export function visibleStops(stops: LiveStop[], tab: StopTab, query: string) {

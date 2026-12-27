@@ -5,17 +5,39 @@ import {
   deliveryScans,
   distanceFeet,
   formatDistance,
+  formatOutcome,
   formatReason,
   issueCode,
   nextStop,
   pace,
   paceLabel,
+  parseTote,
   sortDrivers,
   stopIssueTags,
+  stopLocations,
   stopState,
   valid,
   visibleStops,
 } from '../../frontend/model.js';
+
+const baseParcel: LiveParcel = {
+  id: '1',
+  tracking: 'TBA012',
+  address: null,
+  driverAid: null,
+  tote: null,
+  notes: [],
+  accessCodes: [],
+  animal: false,
+  detailsLoaded: true,
+  status: 'delivered',
+  reason: null,
+  startAt: null,
+  endAt: null,
+  executedAt: null,
+  position: null,
+  task: null,
+};
 
 const driver: LiveDriver = {
   id: 'one',
@@ -50,18 +72,7 @@ test('completed routes override pace and the actual gap wins over a general risk
 });
 
 test('a partially delivered stop stays in Issues and either tracking number finds the whole stop', () => {
-  const parcel: LiveParcel = {
-    id: '1',
-    tracking: 'TBA012',
-    status: 'delivered',
-    order: null,
-    reason: null,
-    startAt: null,
-    endAt: null,
-    executedAt: null,
-    position: null,
-    task: null,
-  };
+  const parcel: LiveParcel = { ...baseParcel };
   const partial: LiveStop = {
     id: 'a',
     number: 7,
@@ -108,13 +119,9 @@ test('deliveryScans clusters nearby scan points and flags far or issue scans', (
   const closeB = { latitude: 43.620105, longitude: -116.39 };
   const far = { latitude: 43.6205, longitude: -116.39 };
   const base: LiveParcel = {
+    ...baseParcel,
     id: 'p1',
     tracking: 'TBA1',
-    status: 'delivered',
-    order: null,
-    reason: null,
-    startAt: null,
-    endAt: null,
     executedAt: 1,
     position: closeA,
     task: 'Delivery',
@@ -204,18 +211,31 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
   assert.equal(issueCode('OTP_UNAVAILABLE'), 'OTP');
   assert.equal(issueCode('ORDER_CANCELLED'), 'CAN');
   assert.equal(issueCode('PICKUP_FAILED'), 'Pickup Failed');
+  assert.equal(issueCode('INACCESSIBLE_DELIVERY_LOCATION'), 'UTA');
+  assert.equal(issueCode('MISSING_OR_INCORRECT_ACCESS_CODE'), 'UTA');
+  assert.equal(issueCode('OBJECT_MISSING'), 'Missing');
+  assert.equal(issueCode('TR_CANCELLED'), 'CAN');
+  assert.equal(issueCode('NO_LOCKER_AVAILABLE'), 'LF');
+  assert.equal(issueCode('OTP_NOT_AVAILABLE'), 'OTP');
   assert.equal(formatReason('BUSINESS_CLOSED'), 'Business closed');
   assert.equal(formatReason('OTP_UNAVAILABLE'), 'OTP unavailable');
+  assert.equal(
+    formatOutcome({ ...baseParcel, status: 'delivered', reason: 'DELIVERED_TO_DOORSTEP' }),
+    'Front door',
+  );
+  assert.equal(
+    formatOutcome({ ...baseParcel, status: 'delivered', reason: 'DELIVERED_TO_MAIL_ROOM' }),
+    'Mailroom',
+  );
+  assert.deepEqual(parseTote('Yellow 427'), { color: '#eab308', label: 'YEL 427' });
+  assert.deepEqual(parseTote('Green 118'), { color: '#10b981', label: 'GRE 118' });
+  assert.equal(parseTote('N/A'), null);
   const parcel: LiveParcel = {
+    ...baseParcel,
     id: '1',
     tracking: 'TBA1',
     status: 'issue',
-    order: null,
     reason: 'ACCESS_PROBLEM',
-    startAt: null,
-    endAt: null,
-    executedAt: null,
-    position: null,
     task: 'Delivery',
   };
   const stop: LiveStop = {
@@ -226,14 +246,38 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
     plannedAt: null,
     expectedAt: null,
     packages: [
-      parcel,
-      { ...parcel, id: '2', reason: 'ACCESS_PROBLEM' },
-      { ...parcel, id: '3', reason: 'DAMAGED' },
-      { ...parcel, id: '4', status: 'delivered', reason: 'DELIVERED_TO_DOORSTEP' },
+      {
+        ...parcel,
+        address: '722 N Crestmont Dr',
+        notes: ['Gate #12'],
+        accessCodes: ['#12'],
+        animal: true,
+      },
+      {
+        ...parcel,
+        id: '2',
+        reason: 'ACCESS_PROBLEM',
+        address: '722 N Crestmont Dr',
+        notes: ['Gate #12'],
+      },
+      { ...parcel, id: '3', reason: 'DAMAGED', address: '726 N Crestmont Dr' },
+      {
+        ...parcel,
+        id: '4',
+        status: 'delivered',
+        reason: 'DELIVERED_TO_DOORSTEP',
+        address: '726 N Crestmont Dr',
+      },
     ],
   };
   assert.deepEqual(stopIssueTags(stop), [
     { code: 'UTA', full: 'Access problem' },
     { code: 'DAM', full: 'Damaged' },
   ]);
+  const grouped = stopLocations(stop);
+  assert.equal(grouped.multiLocation, true);
+  assert.equal(grouped.animal, true);
+  assert.equal(grouped.groups.length, 2);
+  assert.deepEqual(grouped.groups[0]!.notes, ['Gate #12']);
+  assert.deepEqual(grouped.groups[0]!.accessCodes, ['#12']);
 });

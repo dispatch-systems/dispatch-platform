@@ -258,7 +258,7 @@ export const featureCatalog = [
   },
   {
     "id": "live_route_data",
-    "label": "Live Route Data",
+    "label": "Live Routes",
     "permissions": [
       "live_route_data.manage"
     ],
@@ -359,7 +359,7 @@ export const featureCatalog = [
   },
   {
     "id": "live_route_data.map",
-    "label": "Live Routes",
+    "label": "Maps",
     "permissions": [
       "live_route_data.view"
     ],
@@ -454,8 +454,8 @@ export const permissionLabels = {
   "dvic.manage": "Manage DVIC",
   "dvic.view": "View DVIC",
   "games.play": "Play Games",
-  "live_route_data.manage": "Manage Live Route Data",
-  "live_route_data.view": "View Live Routes",
+  "live_route_data.manage": "Manage Live Routes",
+  "live_route_data.view": "View Maps",
   "members.invite": "Invite Members",
   "members.manage": "Manage Members",
   "phones.manage": "Manage Phones",
@@ -570,13 +570,13 @@ export const permissionGroups = [
     ]
   ],
   [
-    "Live Route Data",
+    "Live Routes",
     [
       "live_route_data.manage"
     ]
   ],
   [
-    "Live Route Data · Live Routes",
+    "Live Routes · Maps",
     [
       "live_route_data.view"
     ]

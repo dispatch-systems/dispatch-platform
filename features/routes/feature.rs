@@ -16,8 +16,8 @@ pub use backend::{DATABASE, RoutesStore, prepare};
 /// route data with, empties it with as a day starts, and has the day collected into historical
 /// route data with as it stops.
 pub use backend::{
-    LiveKept, clear_live, collect_live_day, keep_live, live_request, live_stops, stamp,
-    work_phone_digits,
+    LiveItinerary, LiveItineraryStop, LiveItineraryTask, LiveKept, clear_live, collect_live_day,
+    keep_live, live_request, live_stops, stamp, work_phone_digits,
 };
 
 /// Core's test support, for this crate's module tests.
