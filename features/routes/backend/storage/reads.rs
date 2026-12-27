@@ -188,15 +188,26 @@ pub struct LiveItineraryTask {
     pub dog_risk: Option<String>,
 }
 
-/// Street line for one address, joining a secondary unit (`address2`) when distinct.
+/// Street line for one address, joining a secondary unit (`address2`) unless it is already
+/// the full trailing unit designation on `address1`.
 fn address_line(address: &Value) -> Option<String> {
     let line1 = text(&address["address1"]);
     let line2 = text(&address["address2"]);
     match (line1, line2) {
-        (Some(a), Some(b)) if !a.to_ascii_lowercase().contains(&b.to_ascii_lowercase()) => {
-            Some(format!("{a}, {b}"))
+        (Some(a), Some(b)) => {
+            let a_low = a.to_ascii_lowercase();
+            let b_low = b.to_ascii_lowercase();
+            let already_present = a_low == b_low
+                || a_low
+                    .strip_suffix(&b_low)
+                    .is_some_and(|prefix| prefix.ends_with([' ', ',', '#']));
+            if already_present {
+                Some(a)
+            } else {
+                Some(format!("{a}, {b}"))
+            }
         }
-        (Some(a), _) => Some(a),
+        (Some(a), None) => Some(a),
         (None, Some(b)) => Some(b),
         (None, None) => None,
     }

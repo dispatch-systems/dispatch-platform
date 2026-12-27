@@ -97,6 +97,7 @@ pub struct LiveStop {
 pub struct LiveParcel {
     pub id: String,
     pub tracking: Option<String>,
+    pub address_id: Option<String>,
     pub address: Option<String>,
     pub planned_position: Option<LivePoint>,
     pub driver_aid: Option<String>,

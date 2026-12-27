@@ -235,9 +235,22 @@ fn parcel(
         .zip(live.planned_longitude)
         .and_then(|(lat, lng)| LivePoint::at(lat, lng))
         .or_else(|| stop_position.cloned());
+    let reason = task.state_context.filter(|v| v != "NONE").or_else(|| {
+        if status == "issue" {
+            match task.task_state.as_deref() {
+                Some(state @ ("PICKUP_FAILED" | "MISSING" | "LOST" | "DAMAGED" | "REJECTED")) => {
+                    Some(state.to_owned())
+                }
+                _ => None,
+            }
+        } else {
+            None
+        }
+    });
     let parcel = LiveParcel {
         id: task.task_id,
         tracking: task.tracking_id,
+        address_id: task.address_id,
         address: live.address.or_else(|| stop_address.map(str::to_owned)),
         planned_position,
         driver_aid: live.driver_aid,
@@ -247,7 +260,7 @@ fn parcel(
         animal: animal_present(live.dog_risk.as_deref()),
         details_loaded,
         status,
-        reason: task.state_context.filter(|v| v != "NONE"),
+        reason,
         start_at: task.window_start_at,
         end_at: task.window_end_at,
         executed_at: task.executed_at,

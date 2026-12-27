@@ -131,6 +131,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
                 id: 'parcel',
                 status: 'left',
                 tracking: null,
+                addressId: null,
                 address: '200 Example St',
                 plannedPosition: null,
                 driverAid: '101',

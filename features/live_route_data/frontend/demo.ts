@@ -131,6 +131,7 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
       return {
         id,
         tracking: 'TBA' + id,
+        addressId: `${driver.id}-${number}-loc-${locIdx}`,
         address: addr,
         plannedPosition: locPlanned,
         driverAid: String(100 + ((number * 3 + k) % 899)).padStart(3, '0'),

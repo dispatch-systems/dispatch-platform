@@ -20,7 +20,11 @@ function Board({ data }: { data: LiveRoutes }) {
   const [tab, setTab] = useState<StopTab>();
   const [search, setSearch] = useState('');
   const [hover] = useState(() => new HoverStore());
-  const [stopExtras, setStopExtras] = useState<Record<string, LiveParcelDetails[]>>({});
+  const [stopExtras, setStopExtras] = useState<{
+    scope: string;
+    byParcel: Record<string, LiveParcelDetails>;
+    covered: Record<string, boolean>;
+  }>({ scope: '', byParcel: {}, covered: {} });
   const [loadingStopId, setLoadingStopId] = useState<string>();
   const [hoverLoc, setHoverLoc] = useState<string>();
   const [lockedLoc, setLockedLoc] = useState<string>();
@@ -33,46 +37,60 @@ function Board({ data }: { data: LiveRoutes }) {
   );
   const route =
     simulated ?? (!detail.error && detail.data?.id === driver?.id ? detail.data : undefined);
+  const routeScope = route ? `${route.id}@${route.updatedAt ?? ''}` : '';
+  const activeExtras = stopExtras.scope === routeScope ? stopExtras : null;
   const stops = useMemo(() => {
     const raw = route?.stops ?? [];
-    if (!route || !Object.keys(stopExtras).length) return raw;
+    if (!route || !activeExtras) return raw;
     return raw.map((s) => {
-      const extras = stopExtras[`${route.id}:${s.id}`];
-      if (!extras) return s;
-      const byId = new Map(extras.map((e) => [e.id, e]));
-      return {
-        ...s,
-        packages: s.packages.map((p) => {
-          const extra = byId.get(p.id);
-          if (!extra) return p;
-          return {
-            ...p,
-            tote: extra.tote ?? p.tote,
-            notes: extra.notes.length ? extra.notes : p.notes,
-            accessCodes: extra.accessCodes.length ? extra.accessCodes : p.accessCodes,
-            detailsLoaded: true,
-          };
-        }),
-      };
+      let changed = false;
+      const packages = s.packages.map((p) => {
+        if (p.detailsLoaded) return p;
+        const extra = activeExtras.byParcel[p.id];
+        if (!extra) return p;
+        changed = true;
+        return {
+          ...p,
+          tote: p.tote ?? extra.tote,
+          notes: p.notes.length ? p.notes : extra.notes,
+          accessCodes: p.accessCodes.length ? p.accessCodes : extra.accessCodes,
+          detailsLoaded: true,
+        };
+      });
+      return changed ? { ...s, packages } : s;
     });
-  }, [route, stopExtras]);
+  }, [route, activeExtras]);
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
+  const needsStopFetch = Boolean(
+    !sample &&
+    driver &&
+    stop &&
+    routeScope &&
+    stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
+  );
   useEffect(() => {
-    if (sample || !driver || !stop) {
+    if (!needsStopFetch || !driver || !stop) {
       setLoadingStopId(undefined);
       return;
     }
-    const key = `${driver.id}:${stop.id}`;
-    if (stopExtras[key] || stop.packages.every((p) => p.detailsLoaded)) {
-      setLoadingStopId(undefined);
-      return;
-    }
+    const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
     const controller = new AbortController();
     setLoadingStopId(stop.id);
     fetchStopDetails(driver.id, stop.id, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
-        setStopExtras((prev) => ({ ...prev, [key]: res.parcels }));
+        setStopExtras((prev) => {
+          const base =
+            prev.scope === routeScope ? prev : { scope: routeScope, byParcel: {}, covered: {} };
+          const byParcel = { ...base.byParcel };
+          const covered = { ...base.covered };
+          for (const id of requestedIds) covered[id] = true;
+          for (const parcel of res.parcels) {
+            byParcel[parcel.id] = parcel;
+            covered[parcel.id] = true;
+          }
+          return { scope: routeScope, byParcel, covered };
+        });
       })
       .catch(() => {})
       .finally(() => {
@@ -81,7 +99,7 @@ function Board({ data }: { data: LiveRoutes }) {
         }
       });
     return () => controller.abort();
-  }, [sample, driver, stop, stopExtras]);
+  }, [needsStopFetch, driver, stop, routeScope]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(

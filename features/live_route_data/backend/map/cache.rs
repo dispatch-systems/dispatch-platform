@@ -45,7 +45,6 @@ struct State {
     parcels: HashMap<String, Entry>,
     by_tracking: HashMap<String, Arc<str>>,
     snapshotted: HashSet<String>,
-    routes: HashMap<String, RouteTaskIndex>,
 }
 
 impl State {
@@ -109,7 +108,6 @@ impl ShiftCache {
         guard.parcels.clear();
         guard.by_tracking.clear();
         guard.snapshotted.clear();
-        guard.routes.clear();
     }
 
     pub(super) fn record_tote(&self, tr_id: Option<&str>, tracking: Option<&str>, raw: &str) {
@@ -136,33 +134,6 @@ impl ShiftCache {
                 .unwrap_or_default(),
             fetched: entry.is_some_and(|e| e.fetched),
         }
-    }
-
-    pub(super) fn remember_route(
-        &self,
-        itinerary_id: &str,
-        rms_route_id: Option<String>,
-        stops: HashMap<String, Vec<StopTaskRef>>,
-    ) {
-        let mut guard = self.state.write().expect("shift cache");
-        guard.routes.insert(
-            itinerary_id.to_owned(),
-            RouteTaskIndex {
-                rms_route_id,
-                stops,
-            },
-        );
-    }
-
-    pub(super) fn route_stop_tasks(
-        &self,
-        itinerary_id: &str,
-        stop_id: &str,
-    ) -> Option<(Option<String>, Vec<StopTaskRef>)> {
-        let guard = self.state.read().expect("shift cache");
-        let route = guard.routes.get(itinerary_id)?;
-        let tasks = route.stops.get(stop_id)?;
-        Some((route.rms_route_id.clone(), tasks.clone()))
     }
 
     /// Queries for tasks on `tasks` that have not yet been fetched from `trDetails`.

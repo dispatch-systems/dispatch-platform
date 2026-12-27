@@ -23,6 +23,7 @@ import {
 const baseParcel: LiveParcel = {
   id: '1',
   tracking: 'TBA012',
+  addressId: null,
   address: null,
   plannedPosition: null,
   driverAid: null,
@@ -299,4 +300,13 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
   assert.ok(grouped.groups[0]!.maxFeet! > 20 && grouped.groups[0]!.maxFeet! < 40);
   assert.deepEqual(grouped.groups[0]!.notes, ['Gate #12']);
   assert.deepEqual(grouped.groups[0]!.accessCodes, ['#12']);
+  // Distinct addressIds keep separate locations even when display strings match.
+  const sameTextStop: LiveStop = {
+    ...stop,
+    packages: [
+      { ...parcel, id: 'u1', addressId: 'addr-1', address: '123 Main St' },
+      { ...parcel, id: 'u2', addressId: 'addr-2', address: '123 Main St' },
+    ],
+  };
+  assert.equal(stopLocations(sameTextStop).groups.length, 2);
 });

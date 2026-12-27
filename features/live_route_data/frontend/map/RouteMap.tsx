@@ -207,7 +207,11 @@ const MapTooltips = memo(function MapTooltips({
     const hovered = byId.get(hoveredId);
     if (hovered && hovered.kind !== 'van') tips.push(hovered);
   }
-  const showSinglePlanned = !!(stop && !multiLocation && valid(stop.position) && scans.length);
+  const singlePlanned =
+    stop && !multiLocation
+      ? (groups[0]?.planned ?? (valid(stop.position) ? stop.position : null))
+      : null;
+  const showSinglePlanned = !!(singlePlanned && scans.length);
   const plannedGroups = multiLocation ? groups.filter((g) => valid(g.planned)) : [];
 
   useLayoutEffect(() => {
@@ -493,10 +497,15 @@ export const RouteMap = memo(function RouteMap({
       const selectedStop = stopRef.current;
       const currentGroups = groupsRef.current;
       const currentScans = scansRef.current;
-      const plannedPt =
-        selectedStop && valid(selectedStop.position)
-          ? scene.project([selectedStop.position.longitude, selectedStop.position.latitude])
-          : null;
+      const singlePlannedPoint =
+        currentGroups.length === 1 && valid(currentGroups[0]!.planned)
+          ? currentGroups[0]!.planned
+          : selectedStop && valid(selectedStop.position)
+            ? selectedStop.position
+            : null;
+      const plannedPt = singlePlannedPoint
+        ? scene.project([singlePlannedPoint.longitude, singlePlannedPoint.latitude])
+        : null;
       const firstScanPt = currentScans[0]
         ? scene.project([currentScans[0].point.longitude, currentScans[0].point.latitude])
         : null;
@@ -739,14 +748,20 @@ export const RouteMap = memo(function RouteMap({
   }, [deliveryGeoJson]);
 
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
+  // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
+  const stopLat = stop?.position?.latitude;
+  const stopLng = stop?.position?.longitude;
   useLayoutEffect(() => {
     syncActiveRef.current();
     const scene = map.current;
-    if (scene && stop?.position && valid(stop.position)) {
-      const target = reveal(scene, stop.position);
-      if (target) pendingCamera.current = target;
+    if (scene && stopLat != null && stopLng != null) {
+      const point: LivePoint = { latitude: stopLat, longitude: stopLng };
+      if (valid(point)) {
+        const target = reveal(scene, point);
+        if (target) pendingCamera.current = target;
+      }
     }
-  }, [stop?.id, stop?.position]);
+  }, [stop?.id, stopLat, stopLng]);
 
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh or stop selection.

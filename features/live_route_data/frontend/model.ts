@@ -205,7 +205,7 @@ export function stopLocations(stop: LiveStop): {
   for (const parcel of stop.packages) {
     if (parcel.animal) animal = true;
     const addr = (parcel.address?.trim() || fallbackAddr).trim();
-    const key = addr.toLowerCase();
+    const key = parcel.addressId?.trim() ? `id:${parcel.addressId.trim()}` : addr.toLowerCase();
     let group = byKey.get(key);
     if (!group) {
       group = {
