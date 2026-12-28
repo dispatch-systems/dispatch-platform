@@ -972,6 +972,41 @@ fn production_installs_the_release_it_is_told_of_before_github_calls_it_the_late
     assert!(!u.failure_file.exists());
 }
 #[test]
+fn a_release_that_failed_when_production_was_told_of_it_never_installs_once_it_is_the_latest() {
+    let f = Fixture::new(Environment::Production);
+    f.running_latest();
+    let u = f.updater();
+    let release = f.production_release();
+    f.system.reply(
+        &format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/v0.1.1"),
+        vec![release.clone()],
+    );
+    f.system.fail_start.set(true);
+    assert!(u.install_release("0.1.1").is_err());
+    f.assert_old();
+    // A tick checks the release running, which GitHub still answers as the latest, and leaves
+    // the failed one recorded for when GitHub answers that one.
+    let actions = f.system.actions();
+    u.run_locked().unwrap();
+    assert_eq!(
+        io::read_json(&u.status_file).unwrap()["failedReleaseId"],
+        42
+    );
+    f.system.reply(
+        &format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"),
+        vec![release],
+    );
+    f.system.reply(
+        &format!("https://github.com/{REPOSITORY}/releases/latest"),
+        vec![json!(format!(
+            "https://github.com/{REPOSITORY}/releases/tag/v0.1.1"
+        ))],
+    );
+    u.run_locked().unwrap();
+    assert_eq!(f.system.actions(), actions);
+    f.assert_old();
+}
+#[test]
 fn a_release_told_to_production_waits_for_the_tick_running() {
     let f = Fixture::new(Environment::Production);
     let u = f.updater();

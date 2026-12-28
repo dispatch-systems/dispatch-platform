@@ -87,7 +87,10 @@ impl Updater<'_> {
                 "Installed Production runtime is not healthy",
             )?;
             let status = io::read_json(&self.status_file).unwrap_or(Value::Null);
-            if status["status"] != "ready" || status["digest"] != current.digest {
+            // What a rollback recorded stays while the release it went back to runs: GitHub can
+            // still answer that one as the latest, and the failed one never installs again.
+            let recorded = matches!(status["status"].as_str(), Some("ready" | "rolled_back"));
+            if !recorded || status["digest"] != current.digest {
                 self.status("ready",&current,json!({"commit":io::read_json(&self.active.join("tooling/build-info.json"))?["commit"]}))?;
             }
             return self.settle(&release, &current);
