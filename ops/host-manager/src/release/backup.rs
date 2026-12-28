@@ -202,9 +202,11 @@ impl Release<'_> {
             "Production's backup named an unexpected folder",
         )
     }
-    /// Capture only on Production, then restore/integrity verification on physical Dev.
+    /// Capture only on Production, then restore/integrity verification on physical Dev. Never
+    /// before the prepared build's checks passed: it stops Production.
     pub(super) fn backup(&self) -> Result<Value> {
         let prepared = self.prepared(None)?;
+        self.checked_source(&prepared)?;
         self.dev_preflight()?;
         say("Capturing Production's backup; Dev alone restores and checks it");
         let taken = reported(

@@ -68,11 +68,16 @@ fn corrupt_saved_assets_and_incomplete_legacy_directories_stop_without_deletion(
 fn preparation_rejects_expired_or_mismatched_artifacts_and_linked_saved_files() {
     let f = Fixture::new();
     let release = f.release();
-    f.system.artifact.borrow_mut()["expired"] = json!(true);
+    let builds = |field: &str, value: Value| {
+        for (record, _) in f.system.builds.borrow_mut().values_mut() {
+            record[field] = value.clone();
+        }
+    };
+    builds("expired", json!(true));
     assert!(release.prepare(&f.system.commit).is_err());
     assert!(!release.output.exists());
-    f.system.artifact.borrow_mut()["expired"] = json!(false);
-    f.system.artifact.borrow_mut()["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+    builds("expired", json!(false));
+    builds("digest", json!(format!("sha256:{}", "0".repeat(64))));
     assert!(release.prepare(&f.system.commit).is_err());
     assert!(!release.output.exists());
     let f = Fixture::new();
@@ -263,21 +268,16 @@ fn busy_executable_retry_respects_the_command_deadline() {
 }
 
 #[test]
-fn the_release_publishes_its_own_checks_build_under_its_own_version() {
+fn the_release_publishes_the_build_main_tested_and_dev_runs_under_its_own_version() {
     let f = Fixture::new();
     let built = f.build(None);
     let prepared = f.prepare();
     let release = f.release();
-    // Main's push run passed, yet only the run the release dispatched counts, and its build is
-    // the one stamped: main's is never downloaded.
-    assert_eq!(f.system.count(&["gh", "workflow", "run"]), 1);
+    // Nothing is built or tested again.
+    assert!(!f.system.has_call(&["gh", "workflow", "run"]));
     let provenance = io::read_json(&release.output.join("provenance.json")).unwrap();
-    assert_eq!(provenance["workflowRun"], 6);
-    assert_eq!(provenance["artifactId"], 31);
-    assert!(
-        !f.system
-            .has_call(&[&format!("repos/{REPOSITORY}/actions/artifacts/30/zip")])
-    );
+    assert_eq!(provenance["workflowRun"], 5);
+    assert_eq!(provenance["artifactId"], MAINS);
     let manifest: artifact::Manifest =
         serde_json::from_value(io::read_json(&release.output.join("release.json")).unwrap())
             .unwrap();
@@ -305,7 +305,6 @@ fn preparation_requires_dev_to_serve_the_commit() {
     let error = release.prepare(&f.system.commit).unwrap_err().to_string();
     assert!(error.contains("Dev is not serving"), "{error}");
     assert!(!release.output.exists());
-    // Dev runs main's build of the commit, never the release's, whose digest differs.
     f.system.dev.replace(f.system.commit.clone());
     assert_eq!(
         release.prepare(&f.system.commit).unwrap().commit,

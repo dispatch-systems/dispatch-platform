@@ -179,7 +179,7 @@ fn runs_url() -> String {
 }
 /// What workflow run `run` uploaded.
 fn artifacts_url(run: u64) -> String {
-    format!("repos/{REPOSITORY}/actions/runs/{run}/artifacts")
+    format!("repos/{REPOSITORY}/actions/runs/{run}/artifacts?per_page=100")
 }
 /// The jobs of workflow run `run`.
 fn jobs_url(run: u64) -> String {

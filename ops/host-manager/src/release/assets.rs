@@ -24,6 +24,18 @@ fn checksums(directory: &Path, names: &[String]) -> Result<String> {
     Ok(result)
 }
 
+/// A build of the commit, downloaded and attested to: `folder` holds its package and
+/// `candidate`, what's in it.
+struct Downloaded {
+    /// The run of the checks that built it.
+    run: Value,
+    /// GitHub's record of it.
+    build: Value,
+    folder: tempfile::TempDir,
+    /// The digest of its runtime, as a server running it reports.
+    runtime: String,
+}
+
 impl Release<'_> {
     fn archive(&self) -> String {
         format!("dispatch-platform-{}.tar.gz", self.version)
@@ -103,6 +115,50 @@ impl Release<'_> {
         self.app_assets(directory)?;
         Ok(prepared)
     }
+    /// Downloads `build`, which `run` published, into a folder of its own in `staging`.
+    fn download(
+        &self,
+        run: Value,
+        build: Value,
+        commit: &str,
+        staging: &Path,
+    ) -> Result<Downloaded> {
+        let folder = tempfile::tempdir_in(staging)?;
+        let runtime = releases::download_run(self.system, &build, folder.path(), commit)?.digest;
+        Ok(Downloaded {
+            run,
+            build,
+            folder,
+            runtime,
+        })
+    }
+    /// Main's own build of `commit`, which its run tests whole, when the release can ship it as it
+    /// is: it carries exactly `last`, the last released app, and is the very build Dev, by its
+    /// health `dev`, runs. None when it can't, as when an app was released since main's run began.
+    fn download_mains(
+        &self,
+        commit: &str,
+        last: Option<&relay::Build>,
+        dev: &Value,
+        staging: &Path,
+    ) -> Result<Option<Downloaded>> {
+        let Some((run, build)) = self.mains_build(commit)? else {
+            return Ok(None);
+        };
+        let mains = self.download(run, build, commit, staging)?;
+        let app = relay::carried(&mains.folder.path().join("candidate"))?;
+        if app.as_ref() != last || dev["release"] != mains.runtime {
+            return Ok(None);
+        }
+        say(format!(
+            "Releasing the build main's checks test and Dev runs: {}",
+            io::text(&mains.run, "html_url")
+        ));
+        Ok(Some(mains))
+    }
+    /// Prepares the release's assets from main's own build of `commit`, whose browser suite may
+    /// still be running, or from the build of the release's own checks: with a new app, or
+    /// whenever main's can't be shipped as it is.
     pub(super) fn prepare(&self, commit: &str) -> Result<Provenance> {
         if self.output.try_exists()? {
             return self.prepared(Some(commit)).map_err(|error| format!(
@@ -111,30 +167,42 @@ impl Release<'_> {
             ).into());
         }
         io::private_directory(&self.directory)?;
+        self.on_main(commit)?;
+        // CI built the version main's source names; the release publishes those bytes under
+        // its own version, and only once Dev runs the commit.
+        let dev: Value = serde_json::from_slice(&self.fetch(&self.origins.dev, "/api/health")?)?;
+        require(
+            dev["source"]["commit"] == commit,
+            &format!(
+                "Dev is not serving this commit's build; wait for Dev to install {commit}, or release the commit Dev serves"
+            ),
+        )?;
         let last = self.released_app()?;
         let relay = self.relay_version(commit, last.as_ref())?;
-        self.full_suite(commit, &relay)?;
-        // The release's own run of the checks published its build, with Production's app.
-        let run = self.checked_source(commit)?;
-        let records = io::github(
-            self.system,
-            &format!("actions/runs/{}/artifacts?per_page=100", run["id"]),
-        )?;
-        let artifacts: Vec<_> = records["artifacts"]
-            .as_array()
-            .ok_or("Missing main artifacts")?
-            .iter()
-            .filter(|a| a["name"] == format!("dispatch-main-{commit}") && a["expired"] == false)
-            .collect();
-        require(artifacts.len() == 1, "Verified main artifact unavailable")?;
         // A failed download never creates the final directory. A killed process
         // may leave a private staging directory; retries leave it untouched.
         let staging = tempfile::Builder::new()
             .prefix(&format!(".prepare-{}-", self.tag))
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(&self.directory)?;
-        let download = tempfile::tempdir_in(staging.path())?;
-        releases::download_run(self.system, artifacts[0], download.path(), commit)?;
+        let mains = if relay.is_empty() {
+            self.download_mains(commit, last.as_ref(), &dev, staging.path())?
+        } else {
+            None
+        };
+        let Downloaded {
+            run,
+            build,
+            folder: download,
+            ..
+        } = match mains {
+            Some(mains) => mains,
+            None => {
+                let run = self.full_suite(commit, &relay)?;
+                let build = self.published(&run, commit)?;
+                self.download(run, build, commit, staging.path())?
+            }
+        };
         self.command(
             &[
                 "gh",
@@ -179,18 +247,7 @@ impl Release<'_> {
             None,
             120,
         )?;
-        // CI built the version main's source names; the release publishes those bytes under
-        // its own version, and only once Dev runs the commit. Dev runs main's build of it,
-        // which Production's app alone makes unlike this one, so Dev is held to the commit its
-        // build names rather than the package's digest.
         let candidate = download.path().join("candidate");
-        let health: Value = serde_json::from_slice(&self.fetch(&self.origins.dev, "/api/health")?)?;
-        require(
-            health["source"]["commit"] == commit,
-            &format!(
-                "Dev is not serving this commit's build; wait for Dev to install {commit}, or release the commit Dev serves"
-            ),
-        )?;
         let app = relay::packed_app(&candidate, commit, &relay, last.as_ref())?;
         let manifest = artifact::stamp(&candidate, commit, &self.version)?;
         artifact::pack(&candidate, &staging.path().join(self.archive()))?;
@@ -215,8 +272,8 @@ impl Release<'_> {
             workflow_attempt: run["run_attempt"]
                 .as_u64()
                 .ok_or("Invalid workflow attempt")?,
-            artifact_id: artifacts[0]["id"].as_u64().ok_or("Invalid artifact id")?,
-            artifact_digest: io::text(artifacts[0], "digest"),
+            artifact_id: build["id"].as_u64().ok_or("Invalid artifact id")?,
+            artifact_digest: io::text(&build, "digest"),
             build_sha256,
             attestation_sha256: artifact::file_hash(
                 &staging.path().join("attestation.sigstore.jsonl"),
@@ -245,7 +302,7 @@ impl Release<'_> {
         )?;
         File::open(&self.directory)?.sync_all()?;
         say(format!(
-            "Prepared {} from checked main commit {commit}: {}",
+            "Prepared {} from main commit {commit}: {}",
             self.version, prepared.runtime_digest
         ));
         Ok(prepared)
@@ -429,7 +486,7 @@ impl Release<'_> {
     }
     pub(super) fn ensure_draft(&self, prepared: &Provenance) -> Result<Value> {
         self.prepared(Some(&prepared.commit))?;
-        self.checked_source(&prepared.commit)?;
+        self.source_run(prepared)?;
         let release = match self.listed_release()? {
             Some(release) => release,
             None => {
@@ -528,12 +585,12 @@ impl Release<'_> {
             return Ok((release, None));
         }
         let needs_backup = self.require_backup(&prepared.commit)?;
-        self.checked_source(&prepared.commit)?;
+        self.checked_source(prepared)?;
         self.smoke(prepared)?;
         let release = self.ensure_draft(prepared)?;
         // Recheck after uploads/smoke: a newer failed or pending run must stop publication,
         // as must a release published since this one was prepared that its app no longer follows.
-        self.checked_source(&prepared.commit)?;
+        self.checked_source(prepared)?;
         self.app_follows()?;
         let needs_rehearsal = !self.new_migrations(&prepared.commit)?.is_empty();
         if needs_rehearsal {
@@ -544,7 +601,7 @@ impl Release<'_> {
         // interrupts a collection, fills a short disk or lands on a failing updater.
         let backup = needs_backup.then(|| self.backup()).transpose()?;
         self.rehearse(prepared)?;
-        self.checked_source(&prepared.commit)?;
+        self.checked_source(prepared)?;
         self.app_follows()?;
         self.revalidate_rehearsal(prepared)?;
         // Both startup and the final export can take minutes. Readiness belongs after

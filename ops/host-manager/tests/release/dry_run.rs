@@ -76,7 +76,7 @@ fn a_dry_run_that_fails_midway_still_deletes_its_draft_branch_and_files() {
         ("checks", "Checks ended with failure"),
         ("upload", "Injected upload interruption"),
     ] {
-        let f = Fixture::new();
+        let f = Fixture::with_a_new_app();
         if failure == "checks" {
             f.system.dispatched.set("failure");
         } else {
@@ -94,7 +94,10 @@ fn a_dry_run_that_fails_midway_still_deletes_its_draft_branch_and_files() {
             f.system.has_call(&["gh", "release", "create"]),
             failure == "upload"
         );
-        assert!(f.system.listed.borrow().is_empty(), "{failure}");
+        assert!(
+            !f.system.listed.borrow().iter().any(|r| r["draft"] == true),
+            "{failure}"
+        );
         assert!(f.system.branches.borrow().is_empty(), "{failure}");
         assert_eq!(
             fs::read_dir(release.directory.join("dry-run"))

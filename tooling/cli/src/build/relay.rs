@@ -28,7 +28,7 @@ const VERSION_CODE_MOST: u32 = 2_100_000_000;
 const VERSION_MOST: usize = 40;
 
 /// The builds packed: Dev's (`com.dspdispatch.relay.dev`), which a preview server hands out, and
-/// Production's (`com.dspdispatch.relay`), which only a release's package carries.
+/// Production's (`com.dspdispatch.relay`), none before one was released.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Apps {

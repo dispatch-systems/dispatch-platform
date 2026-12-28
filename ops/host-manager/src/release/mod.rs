@@ -29,10 +29,11 @@ use std::{
 };
 
 const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --root CHECKOUT
-  publish   Release main's head: run its own checks, which build or carry its Production
-            relay app and reuse the tests main's checks passed for the commit, require Dev
-            serving the commit, publish the release once Production can take it, verify
-            Production installs it and report what its log shows (the default). A release
+  publish   Release main's head: require Dev serving it, prepare the build main's checks made
+            of it, publish the release once that whole run passed and Production can take it,
+            verify Production installs it and report what its log shows (the default). A new
+            Production relay app has the release run its own checks first, which build it and
+            reuse the tests main's checks passed for the commit. A release
             that brings migrations publishes only after a backup made for it in the last six
             hours, and once a copy of that backup starts under the release's backend on
             Dev in an isolated sandbox.
@@ -46,11 +47,13 @@ const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --r
   backup    Back Production up for the release over ssh, stopping it for about a second,
             restore and check it on Dev with the prepared candidate, and record it.
   dry-run   Rehearse what only a release runs, for the commit publish would release: its own
-            checks, the package, the smoke check and a verified GitHub draft, then delete the
-            draft, its checks branch and its files. It never publishes or touches Production.
+            checks when it has any, the package, the smoke check and a verified GitHub draft,
+            then delete the draft, its checks branch and its files. It never publishes or
+            touches Production.
 With no version, publish makes a new release, the latest published version bumped. It sets
 aside any release never published, unless that release already holds the same commit, which
-it continues. A version publishes, or finishes publishing, exactly that release.
+it continues, or prepares again once main's checks of it are over a day old. A version
+publishes, or finishes publishing, exactly that release.
 DSP Dispatch: Relay's version goes up, by the same bump, only when the commit changed
 android/, Markdown aside, since the last released app; otherwise the release carries that app
 unchanged.
@@ -165,8 +168,8 @@ struct Journal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     dev_commit: Option<String>,
     commit: Option<String>,
-    /// The `relay-version` its checks run with, decided once for its commit: DSP Dispatch:
-    /// Relay's Production version it releases, or empty to carry the last released one.
+    /// The `relay-version` its build needs, decided once for its commit: DSP Dispatch: Relay's
+    /// Production version it releases, or empty to carry the last released one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     relay_version: Option<String>,
     complete: bool,
@@ -320,57 +323,6 @@ impl<'a> Release<'a> {
             .into_iter()
             .find(|r| r["tag_name"] == self.tag))
     }
-    fn checks(&self, sha: &str, event: &str, branch: Option<&str>, wait: bool) -> Result<Value> {
-        let deadline = self.system.monotonic() + Duration::from_secs(if wait { 1800 } else { 0 });
-        let mut announced = false;
-        loop {
-            let runs = io::github(
-                self.system,
-                &format!(
-                    "actions/workflows/checks.yml/runs?event={event}&head_sha={sha}&per_page=100"
-                ),
-            )?;
-            let run = releases::latest_run(
-                &runs["workflow_runs"],
-                sha,
-                event,
-                branch,
-                event == "pull_request",
-            );
-            if let Some(run) = run {
-                if !announced {
-                    say(format!("Checks: {}", io::text(run, "html_url")));
-                    announced = true;
-                }
-                if run["status"] == "completed" {
-                    require(
-                        releases::passed(run),
-                        &format!(
-                            "Checks ended with {}: {}. Fix the cause and rerun.",
-                            io::text(run, "conclusion"),
-                            io::text(run, "html_url")
-                        ),
-                    )?;
-                    return Ok(run.clone());
-                }
-            }
-            require(
-                wait && self.system.monotonic() < deadline,
-                "Checks have not passed for the selected commit",
-            )?;
-            self.system.sleep(Duration::from_secs(10));
-        }
-    }
-    fn checked_source(&self, commit: &str) -> Result<Value> {
-        require(artifact::hex(commit, 40), "Full source commit required")?;
-        let comparison = io::github(self.system, &format!("compare/{commit}...main"))?;
-        require(
-            matches!(comparison["status"].as_str(), Some("ahead" | "identical")),
-            "Source must be merged into main",
-        )?;
-        self.fully_validated(commit)?
-            .ok_or_else(|| "Checks have not passed for the selected commit".into())
-    }
     fn execute(&self, stage: Stage, requested: Option<&str>) -> Result<Value> {
         if stage == Stage::Status {
             return self.status();
@@ -442,15 +394,18 @@ impl<'a> Release<'a> {
     }
     /// A new release takes the place of every release started after the latest published
     /// one and never published, except one pinned to the commit it releases: a rerun after a
-    /// failure, which it continues.
+    /// failure, which it continues unless what it prepared is outdated.
     fn replace_unpublished(&self, requested: Option<&str>) -> Result<()> {
         let commit = self.resolve(requested)?;
         for version in unpublished(&self.directory, &all_releases(self.system)?)? {
             let other = self.other(&version);
-            if version == self.version && other.journal()?.commit.as_deref() == Some(&commit) {
+            let same =
+                version == self.version && other.journal()?.commit.as_deref() == Some(&commit);
+            if same && !other.outdated()? {
                 continue;
             }
-            other.supersede()?;
+            // Prepared again, the same commit keeps the notes written for it.
+            other.supersede(!same)?;
         }
         Ok(())
     }
