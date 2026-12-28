@@ -1066,9 +1066,14 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         .await
         .unwrap();
     assert!(map::updates::patch(&dsp, &unhydrated, &after).is_none());
-    let patch = map::updates::patch(&dsp, &opened.cursor, &after).unwrap();
-    assert_eq!(patch.changes.len(), 1);
-    assert_eq!(patch.changes[0].1.packages[0].status, "delivered");
+    // The delivery also acquired the pickup's tote via tracking. Both
+    // stops changed, so send a full answer rather than two replacements.
+    assert!(opened.stops[1].packages[0].tote.is_none());
+    assert_eq!(
+        after.stops[1].packages[0].tote.as_deref(),
+        Some("Yellow 427")
+    );
+    assert!(map::updates::patch(&dsp, &opened.cursor, &after).is_none());
     let counts: std::collections::HashMap<_, _> =
         refreshed_counts.publish(&dsp).into_iter().collect();
     assert_eq!(counts["detail_comparisons"], 1);

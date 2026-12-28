@@ -26,6 +26,7 @@ fn only_time_changes_are_compact_and_reordering_forces_a_snapshot() {
     assert_eq!(update.estimates, [(0, None)]);
     assert_eq!(update.changes.len(), 1);
     assert_eq!(update.changes[0].0, 1);
+    assert_eq!(update.changes[0].1.address.as_deref(), Some("Changed"));
     next.stops.swap(1, 2);
     assert!(changes(&before, &next).is_none());
 }
