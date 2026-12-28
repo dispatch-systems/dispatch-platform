@@ -6,10 +6,13 @@ use dispatch_cortex::{
     discovery::Scope,
     routes::{ItineraryCapture, Lists, listed},
 };
-use dispatch_routes::{LiveItineraryTask, live_stops, stamp, work_phone_digits};
+use dispatch_routes::{LiveItineraryStop, LiveItineraryTask, live_stops, stamp, work_phone_digits};
 use dispatch_vans_contract as fleet;
 use serde_json::Value;
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use super::ShiftCache;
 
@@ -480,20 +483,62 @@ fn parcel(
     (parcel, task_ref)
 }
 
+// Sequence numbers can repeat at the origin. Never infer a station from the
+// address or from PICKED_UP, which is also a state of a pending delivery.
+fn loadout(stops: &[LiveItineraryStop]) -> Option<usize> {
+    let first = stops.iter().position(|s| !s.tasks.is_empty())?;
+    let mut opening = stops.iter().enumerate().filter(|(index, s)| {
+        (s.stop.sequence.is_some_and(|n| n == 0 || n == 1)
+            || (s.stop.sequence.is_none() && *index == first))
+            && !s.tasks.is_empty()
+            && s.tasks
+                .iter()
+                .all(|t| t.task.task_type.as_deref() == Some("PICK_UP"))
+    });
+    if let Some((index, _)) = opening.clone().find(|(_, s)| s.dispatch_stop == Some(true)) {
+        return Some(index);
+    }
+    // Older itineraries omit the flag. Require distinct packages from the
+    // same bulk pickup to appear again as deliveries on this route.
+    let (index, pickup) = opening.find(|(_, s)| s.dispatch_stop.is_none() && s.tasks.len() > 1)?;
+    let mut tracking: HashSet<_> = pickup
+        .tasks
+        .iter()
+        .filter_map(|t| t.task.tracking_id.as_deref())
+        .collect();
+    let matched = stops
+        .iter()
+        .flat_map(|s| &s.tasks)
+        .filter(|t| t.task.task_type.as_deref() == Some("DROP_OFF"))
+        .filter_map(|t| t.task.tracking_id.as_deref())
+        .filter(|id| tracking.remove(id))
+        .take(2)
+        .count();
+    (matched == 2).then_some(index)
+}
+
 pub(super) fn detail(
     capture: ItineraryCapture,
     at: i64,
     shift: &ShiftCache,
 ) -> Result<ShapedDetail> {
-    let itinerary = live_stops(&capture)?;
+    let mut itinerary = live_stops(&capture)?;
+    let origin = loadout(&itinerary.stops);
+    if let Some(index) = origin {
+        // A bag label may only be available at loadout. Preserve that evidence
+        // for the delivery without sending the duplicate parcels to the map.
+        for live in itinerary.stops.remove(index).tasks {
+            if let Some(tote) = live.container {
+                shift.record_tote(None, live.task.tracking_id.as_deref(), &tote);
+            }
+        }
+    }
     let mut stop_tasks = HashMap::new();
     let stops = itinerary
         .stops
         .into_iter()
+        .filter(|stop| !stop.tasks.is_empty())
         .enumerate()
-        // Routes removes tasks belonging to another driver. Leave the original
-        // numbering intact, but do not advertise an empty stop as upcoming work.
-        .filter(|(_, stop)| !stop.tasks.is_empty())
         .map(|(index, live_stop)| {
             let stop = live_stop.stop;
             let position = stop
@@ -511,10 +556,13 @@ pub(super) fn detail(
             stop_tasks.insert(stop.stop_id.clone(), refs);
             LiveStop {
                 id: stop.stop_id,
-                number: stop
-                    .sequence
-                    .and_then(|n| i32::try_from(n).ok())
-                    .unwrap_or(index as i32 + 1),
+                number: if origin.is_some() {
+                    index as i32 + 1
+                } else {
+                    stop.sequence
+                        .and_then(|n| i32::try_from(n).ok())
+                        .unwrap_or(index as i32 + 1)
+                },
                 address,
                 position,
                 planned_at: stop.planned_start_at,
@@ -535,3 +583,7 @@ pub(super) fn detail(
         stop_tasks,
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/shape.rs"]
+mod tests;

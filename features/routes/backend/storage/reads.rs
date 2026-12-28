@@ -174,6 +174,7 @@ pub struct LiveItinerary {
 }
 pub struct LiveItineraryStop {
     pub stop: RouteStop,
+    pub dispatch_stop: Option<bool>,
     pub expected_at: Option<i64>,
     pub tasks: Vec<LiveItineraryTask>,
 }
@@ -256,6 +257,7 @@ pub fn live_stops(captured: &ItineraryCapture) -> Result<LiveItinerary> {
             let live_tasks = by_stop.remove(stop.id.as_str()).unwrap_or_default();
             let tasks = live_tasks.iter().map(|t| t.task.clone()).collect();
             LiveItineraryStop {
+                dispatch_stop: stop.dispatch_stop,
                 stop: RouteStop {
                     stop_id: stop.id.clone(),
                     sequence: stop.sequence,

@@ -130,6 +130,14 @@ the dashboard read cache or browser.
   in memory while the map switch is on. It reads no extra lists for viewers.
   The fleet uses Cortex's remaining count when present. Issues include pickup failures,
   reattempts, missing packages and returns. Detailed issues are grouped by stop.
+- `GET /api/dsp/live-route-stops?view=drivers|all|issues` uses the current DSP roster's
+  in-memory index of existing itinerary reads. Changing tabs never asks Cortex for a route.
+  Drivers reads counts, Issues reads issue stops, and All stops reads all loaded stops.
+  A matching view cursor omits unchanged rows. The index holds up to 65,536 stops independently
+  of the detailed cache, dropping whole routes at the limit. The map marks partial totals
+  with a plus sign and shows route coverage in both stop views. Each roster starts empty,
+  so an old stop or rescue assignment cannot leak into a new poll. Opening a route still
+  checks its assignment and authorization separately.
 - GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
   replaces the list. GPS-only changes replace just its position layer. Visibility and
   network changes cancel the wait. On return the map checks the current assignment
@@ -159,6 +167,15 @@ the dashboard read cache or browser.
   Waiting and reading together have a twelve-second limit. Throttling slows the account's reads.
   A person challenge leaves the connection to its owner as on a list read. No browser opens for a
   selection.
+  A 250 ms hover or touch-down on a driver can start that same read early. Each map
+  allows one speculative read at a time, at most once in five seconds within a roster.
+  A click can take over the in-flight read for that assignment. Completed reads are
+  reused only through the server's current roster cache.
+  The map omits an initial pickup-only dispatch and numbers the remaining stops from
+  one. When the dispatch flag is absent, at least two distinct packages must also
+  have delivery tasks. Customer pickups remain on the itinerary. The map opens on
+  deliveries and Fit map includes the van and pickups. Loaded deliveries remain Left.
+  Only completed stops show lines to delivery scans.
   The map sends the assignment timestamp on detail and stop requests. A changed
   assignment returns 404. With an `after` cursor, the server can send changed stops
   and compact estimated-time updates against that exact version. It holds one

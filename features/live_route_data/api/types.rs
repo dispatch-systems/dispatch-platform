@@ -193,6 +193,55 @@ pub struct LivePosition {
     pub position_at: Option<i64>,
 }
 
+/// A per-roster map projection. Counts cover only the routes already read.
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveOverview {
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub updated_at: i64,
+    pub cursor: String,
+    pub loaded: usize,
+    pub left: usize,
+    pub completed: usize,
+    pub issues: usize,
+    pub routes: Option<Vec<LiveMapRoute>>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMapRoute {
+    pub id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub assignment_at: i64,
+    pub stops: Vec<LiveMapStop>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+pub struct LiveMapStop {
+    pub id: String,
+    pub number: i32,
+    pub address: Option<String>,
+    pub position: Option<LivePoint>,
+    #[cfg_attr(feature = "ts", ts(type = "'left' | 'completed' | 'issue'"))]
+    pub state: &'static str,
+    pub reason: Option<String>,
+}
+
 /// Only applies to the exact previous version and stop order. ETA-only
 /// updates need no addresses, parcel data or geometry.
 #[derive(Clone, Serialize)]

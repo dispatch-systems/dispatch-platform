@@ -112,6 +112,7 @@ type FleetProps = {
   search: string;
   onSearch: (value: string) => void;
   hover: HoverStore;
+  prepare: (id: string) => void;
   choose: (id: string) => void;
 };
 
@@ -119,11 +120,13 @@ const DriverRow = memo(function DriverRow({
   driver: d,
   hover,
   time,
+  prepare,
   choose,
 }: {
   driver: LiveDriver;
   hover: HoverStore;
   time: Clock;
+  prepare: (id: string) => void;
   choose: (id: string) => void;
 }) {
   const hot = useSyncExternalStore(
@@ -145,6 +148,9 @@ const DriverRow = memo(function DriverRow({
       data-highlight={hot}
       onPointerEnter={() => hover.set(d.id)}
       onPointerLeave={() => hover.clear(d.id)}
+      onPointerDown={(e) => {
+        if (e.isPrimary && e.pointerType === 'touch') prepare(d.id);
+      }}
       onClick={() => choose(d.id)}
     >
       <span className="lr-driver-top">
@@ -203,6 +209,7 @@ export const Fleet = memo(function Fleet({
   search,
   onSearch,
   hover,
+  prepare,
   choose,
 }: FleetProps) {
   const [sortBy, setSortBy] = useState<DriverSort>('pace');
@@ -287,7 +294,14 @@ export const Fleet = memo(function Fleet({
       </div>
       <div className="lr-scroll" key={search + sortBy + sortDir}>
         {sorted.map((d) => (
-          <DriverRow key={d.id} driver={d} hover={hover} time={time} choose={choose} />
+          <DriverRow
+            key={d.id}
+            driver={d}
+            hover={hover}
+            time={time}
+            prepare={prepare}
+            choose={choose}
+          />
         ))}
         {!sorted.length && (
           <div className="lr-empty">{empty ? 'No live routes' : 'No matching drivers'}</div>

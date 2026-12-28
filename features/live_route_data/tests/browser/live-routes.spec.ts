@@ -14,6 +14,7 @@ import {
 } from '../../../../core/shell/tests/support/fixtures.js';
 import type {
   LiveDriver,
+  LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
   LiveRoutes,
@@ -160,9 +161,11 @@ test.describe('copying a map address', () => {
     const y = box.y + box.height / 2 - 93;
     // Pan the demo house into the area the bar will cover.
     const bottom = box.y + box.height - 33;
-    await page.mouse.move(x - 100, y - 35);
+    // Start to the right of the pace legend, on the map.
+    const dragX = box.x + box.width - 60;
+    await page.mouse.move(dragX, y - 35);
     await page.mouse.down();
-    await page.mouse.move(x - 100, bottom - 35, { steps: 18 });
+    await page.mouse.move(dragX, bottom - 35, { steps: 18 });
     await page.mouse.up();
     const card = map.getByRole('group', { name: 'Map address' });
     const cdp = await page.context().newCDPSession(page);
@@ -578,6 +581,42 @@ async function stopCenter(
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+test('fleet views use the shared stop index and open only the chosen issue', async ({
+  page,
+  dispatch,
+}) => {
+  const detailReads: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/dsp\/live-routes\/[^/]+$/.test(new URL(request.url()).pathname))
+      detailReads.push(request.url());
+  });
+  const map = await openMap(page, dispatch);
+  const tabs = map.getByRole('group', { name: 'Map view' });
+  await expect(tabs.getByRole('button', { name: /Drivers.*74/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await tabs.getByRole('button', { name: /All stops.*11\d{3}/ }).click();
+  await expect(map.getByText('Left', { exact: false })).toBeVisible();
+  await tabs.getByRole('button', { name: /Issues.*222/ }).click();
+  const issues = page.getByRole('region', { name: 'Fleet issues' });
+  await expect(issues.getByRole('button')).toHaveCount(222);
+  await issues.getByRole('searchbox').fill('CX101');
+  const pins = issues.getByRole('button', { name: /CX101/ });
+  await expect(pins).toHaveCount(3);
+  await pins.first().click();
+  await expect(map.getByText(/CX101.*Stop 40/)).toBeVisible();
+  expect(detailReads).toEqual([]);
+  await map.getByRole('button', { name: 'Open route' }).click();
+  const route = page.getByRole('region', { name: 'Driver stops' });
+  await expect(route.locator('.lr-stop-row[aria-expanded=true]')).toContainText('40');
+  await map.getByRole('button', { name: 'Issues', exact: true }).click();
+  await expect(pins).toHaveCount(3);
+  await tabs.getByRole('button', { name: /Drivers/ }).click();
+  await expect(page.getByRole('region', { name: 'Drivers' })).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);
+});
+
 test('the fleet map opens a route and shows issue packages in the linked list', async ({
   page,
   dispatch,
@@ -609,8 +648,16 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await list.getByRole('button', { name: /^103 / }).click();
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
-  await list.getByRole('button', { name: 'Next stop' }).click();
+  await expect(list.getByText('GRN 3318').first()).toBeVisible();
+  await expect(list.getByText('Picked up')).toHaveCount(0);
+  await expect(map.getByText(/^Actual · /)).toHaveCount(0);
+  await expect(list.getByRole('button', { name: /^(Previous|Next) stop$/ })).toHaveCount(0);
+  await list.getByRole('button', { name: /^104 / }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
+  await stopSearch.fill('#39');
+  await list.getByRole('button', { name: /^39 / }).click();
+  await expect(map.getByText('Planned', { exact: true })).toBeVisible();
+  await expect(map.getByText(/^Actual · /).first()).toBeVisible();
   await map.getByRole('button', { name: 'Fit map' }).click();
   await stopSearch.fill('#40');
   let issuePoint = { x: NaN, y: NaN };
@@ -631,13 +678,171 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
     'true',
   );
   await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
-  await expect(map.getByText('Planned', { exact: true })).toBeVisible();
-  await expect(map.getByText(/^Actual · /).first()).toBeVisible();
+  await expect(map.getByText('Planned', { exact: true })).toHaveCount(0);
+  await expect(map.getByText(/^Actual · /)).toHaveCount(0);
   await expect(list.getByText('Customer unavailable')).toBeVisible();
   await expect(list.getByText('Animal present')).toBeVisible();
   await expect(list.getByText(/^TBA/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+});
+
+test('a driver click takes over the early read and frames deliveries without the distant van or pickup', async ({
+  page,
+  dispatch,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const alex = driver('Alex Gray', -116.6);
+  const pickup = { latitude: 43.62, longitude: -116.1 };
+  let pickupFailed = false;
+  const fleet: LiveRoutes = {
+    fixture: false,
+    houseNumbersVersion: null,
+    cursor: '',
+    updatedAt: 1,
+    drivers: [alex],
+    timezone: 'America/Denver',
+    intervalSeconds: 60,
+  };
+  await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+  await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads: string[] = [];
+  await page.route('**/api/dsp/live-routes/*', async (route) => {
+    reads.push(new URL(route.request().url()).search);
+    await wait;
+    await route.fulfill({
+      json: {
+        id: alex.id,
+        cursor: 'detail',
+        updatedAt: 1,
+        stops: Array.from({ length: 138 }, (_, i) => ({
+          id: String(i),
+          number: i + 1,
+          address: 'Example St',
+          plannedAt: null,
+          expectedAt: null,
+          position: i === 137 ? pickup : { latitude: 43.62, longitude: -116.39 + i * 0.0001 },
+          packages: [
+            {
+              id: String(i),
+              tracking: null,
+              addressId: null,
+              address: null,
+              plannedPosition: null,
+              driverAid: null,
+              tote: null,
+              notes: [],
+              accessCodes: [],
+              animal: false,
+              detailsLoaded: true,
+              status: i !== 137 ? 'picked_up' : pickupFailed ? 'issue' : 'left',
+              task: i === 137 ? 'PICK_UP' : 'DROP_OFF',
+              reason: null,
+              startAt: null,
+              endAt: null,
+              executedAt: null,
+              position: alex.position,
+            },
+          ],
+        })),
+      } satisfies LiveRouteDetail,
+    });
+  });
+  await page.route('**/api/dsp/live-route-stops?*', (route) =>
+    route.fulfill({
+      json: {
+        updatedAt: 1,
+        cursor: pickupFailed ? 'updated' : 'empty',
+        loaded: pickupFailed ? 1 : 0,
+        left: pickupFailed ? 137 : 0,
+        completed: 0,
+        issues: pickupFailed ? 1 : 0,
+        routes: pickupFailed
+          ? [
+              {
+                id: alex.id,
+                assignmentAt: alex.assignmentAt,
+                stops: [
+                  {
+                    id: '137',
+                    number: 138,
+                    address: 'Example St',
+                    position: pickup,
+                    state: 'issue',
+                    reason: 'PICKUP_FAILED',
+                  },
+                ],
+              },
+            ]
+          : [],
+      } satisfies LiveOverview,
+    }),
+  );
+  const map = await openMap(page, dispatch);
+  const views = map.getByRole('group', { name: 'Map view' });
+  await views.getByRole('button', { name: /All stops/ }).click();
+  await expect(map.getByText('0 of 1 routes')).toBeVisible();
+  await views.getByRole('button', { name: /Issues/ }).click();
+  await expect(map.getByText('0 of 1 routes')).toBeVisible();
+  await views.getByRole('button', { name: /Drivers/ }).click();
+  expect(reads).toEqual([]);
+  const row = page.getByRole('button', { name: /Alex Gray/ });
+  await row.hover();
+  await expect.poll(() => reads).toEqual(['?assignment=1']);
+  await row.click();
+  const list = page.getByRole('region', { name: 'Driver stops' });
+  await expect(list).toBeVisible();
+  release();
+  await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
+  expect(reads).toEqual(['?assignment=1']);
+  const span = async () =>
+    (await stopCenter(list, map, 137)).x - (await stopCenter(list, map, 1)).x;
+  const width = (await map.boundingBox())!.width;
+  await expect.poll(span).toBeGreaterThan(width / 2);
+  await map.getByRole('button', { name: 'Fit map' }).click();
+  await expect.poll(span).toBeLessThan(width / 10);
+  await stopCenter(list, map, 138);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^138 ·/ })).toBeInViewport();
+
+  // The same pickup is now an issue. Move it below the viewport, in the
+  // column to the right of the card. Selection should bring it back.
+  pickupFailed = true;
+  await map.getByRole('button', { name: 'All drivers' }).click();
+  await views.getByRole('button', { name: /Issues/ }).click();
+  const issues = page.getByRole('region', { name: 'Fleet issues' });
+  const issue = issues.getByRole('button', { name: /^138 / });
+  const pin = map.locator('.lr-tip-anchor', { hasText: /^138 ·/ });
+  await issue.hover();
+  await expect(pin).toBeInViewport();
+  const box = (await map.boundingBox())!;
+  const x = box.x + box.width * 0.8;
+  await page.mouse.move(x, box.y + box.height * 0.18);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * 0.9, { steps: 16 });
+  await page.mouse.up();
+  await issue.hover();
+  await expect(pin).toBeAttached();
+  await expect(pin).not.toBeInViewport();
+  await issue.click();
+  await map.getByRole('button', { name: 'Close', exact: true }).click();
+  await issue.hover();
+  await expect(pin).toBeInViewport();
+
+  // Opening that exact stop should include both it and the delivery area.
+  await issue.click();
+  await map.getByRole('button', { name: 'Open route' }).click();
+  await expect(list.getByRole('button', { name: /^138 / })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(pin).toBeInViewport();
+  await stopCenter(list, map, 1);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
 });
 
 test('the route map keeps same-building stops aligned across resizes, zooms and a cancelled drag', async ({

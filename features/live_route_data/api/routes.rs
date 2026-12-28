@@ -20,6 +20,7 @@ pub fn routes() -> Vec<Route> {
             Box::pin(async move { numbers::tile(&state.config, request).await })
         }),
         read("/api/dsp/live-routes", VIEW, roster),
+        read("/api/dsp/live-route-stops", VIEW, overview),
         async_get(
             "/api/dsp/live-routes/addresses/{version}/{x}/{y}",
             VIEW,
@@ -52,6 +53,22 @@ fn decode_id(raw: &str) -> String {
 fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     validate::fields(&input.query, &[])?;
     Reply::of(&map::routes(db, c.state, c, Some(VIEW))?.0)
+}
+
+fn overview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    validate::fields(&input.query, &["view", "after"])?;
+    let view = validate::text(&input.query, "view", 1, 8)?;
+    ensure(
+        matches!(view, "drivers" | "all" | "issues"),
+        "invalid_input",
+        400,
+    )?;
+    let after = input
+        .query
+        .get("after")
+        .map(|_| validate::text(&input.query, "after", 1, 100))
+        .transpose()?;
+    Reply::of(&map::overview::read(db, c.state, c, view, after)?)
 }
 
 async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {

@@ -2,6 +2,7 @@
 //! roster or its session alive. Only a kept poll replaces the roster.
 mod cache;
 pub(crate) mod gps;
+pub(crate) mod overview;
 mod retry;
 mod shape;
 pub(crate) mod updates;
@@ -82,6 +83,7 @@ struct Roster {
     shown_with_vans: Mutex<Option<Vec<crate::api::types::LiveDriver>>>,
     before: HashMap<String, updates::Baseline>,
     cached: Mutex<updates::Details>,
+    overview: Mutex<overview::Index>,
     /// Current-poll stop membership per opened itinerary (cleared on every poll refresh).
     route_tasks: Mutex<HashMap<String, Arc<RouteTaskIndex>>>,
     shift: Arc<ShiftCache>,
@@ -170,6 +172,7 @@ impl Publication {
                 shown_with_vans: Mutex::new(None),
                 before: HashMap::new(),
                 cached: Mutex::default(),
+                overview: Mutex::default(),
                 route_tasks: Mutex::new(HashMap::new()),
                 shift: Arc::default(),
                 turn: day.turn.clone(),
@@ -878,6 +881,12 @@ impl Roster {
             super::contributions::offer(folder, &self.scope.date, shaped.capture);
         }
         let detail = Arc::new(shaped.detail);
+        if let Some(driver) = self.driver(&detail.id) {
+            self.overview
+                .lock()
+                .expect("stop overview")
+                .remember(&detail, driver.shown.assignment_at);
+        }
         let itinerary_id = &detail.id;
         let route = Arc::new(RouteTaskIndex {
             rms_route_id: shaped.rms_route_id,
@@ -978,6 +987,7 @@ impl Roster {
     }
 
     fn clear_cache(&self) {
+        *self.overview.lock().expect("stop overview") = Default::default();
         *self.cached.lock().expect("live route cache") = Default::default();
         self.route_tasks.lock().expect("live route tasks").clear();
         self.shift.clear();

@@ -6,6 +6,8 @@ import { picture } from '../../../core/shell/frontend/runtime/transfer.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { applyDetail } from './detail.js';
 import type {
+  LiveDriver,
+  LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
   LiveRoutes,
@@ -54,13 +56,44 @@ function nextSnapshot(signal: AbortSignal) {
   });
 }
 
-export type FleetView = LiveRoutes & { active: AbortSignal };
+export type FleetView = LiveRoutes & { active: AbortSignal; assignments: LiveDriver[] };
+
+export type FleetMode = 'drivers' | 'all' | 'issues';
+
+// Keep one comparison base inside the mounted view. A new roster, session or
+// tab must get its own answer before any stop from it can be displayed.
+export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) {
+  const { updatedAt, active } = data;
+  const path =
+    enabled && !data.fixture && data.drivers.length ? '/api/dsp/live-route-stops?view=' + mode : '';
+  const scope = path + '@' + updatedAt;
+  const read = useMemo(() => {
+    let previous: LiveOverview | undefined;
+    return async (signal: AbortSignal) => {
+      const request = AbortSignal.any([active, signal]);
+      const base = previous;
+      const url = base ? path + '&after=' + encodeURIComponent(base.cursor) : path;
+      const answer = await api<LiveOverview>(url, undefined, request);
+      request.throwIfAborted();
+      if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
+      if (!answer.routes && base && base.cursor === answer.cursor) return base;
+      previous = answer;
+      return answer;
+    };
+  }, [path, active, updatedAt]);
+  const result = useData<LiveOverview>(path, 30_000, undefined, scope, false, read);
+  return {
+    data: path && !active.aborted && !result.error ? result.data : undefined,
+    error: result.error,
+  };
+}
 
 export function useFleet() {
   const [data, setData] = useState<FleetView>();
   const [error, setError] = useState('');
   useEffect(() => {
     let current: LiveRoutes | undefined;
+    let assignments: LiveDriver[] = [];
     let active = new AbortController();
     let snapshot = true;
     let fallback = false;
@@ -68,6 +101,7 @@ export function useFleet() {
     const clear = () => {
       clearTimeout(expire);
       current = undefined;
+      assignments = [];
       setData(undefined);
     };
     const poll = longPoll(
@@ -77,6 +111,7 @@ export function useFleet() {
           const result = await api<LiveRoutes>(fleet, undefined, signal);
           if (signal.aborted) return;
           current = result;
+          assignments = result.drivers;
           snapshot = false;
         } else {
           const update = await api<LiveUpdates>(
@@ -86,9 +121,11 @@ export function useFleet() {
           );
           if (signal.aborted || !current) return;
           current = applyPositions(current, update);
+          if (update.fleet) assignments = update.fleet.drivers;
           fallback = false;
         }
-        if (current !== previous) setData({ ...current, active: active.signal });
+        // GPS-only changes must not rebuild the entire fleet's stop map.
+        if (current !== previous) setData({ ...current, assignments, active: active.signal });
         setError('');
         clearTimeout(expire);
         // A lost connection must not leave a frozen map on screen indefinitely.
@@ -132,14 +169,65 @@ export function useFleet() {
   return { data, error };
 }
 
+function routePath(id: string, assignment: number | undefined) {
+  return fleet + '/' + encodeURIComponent(id) + '?assignment=' + assignment;
+}
+
+// One speculative read per map at a time. Never retain completed answers here:
+// a later click gets the server's current, permission-checked per-poll result.
+function earlyRead(active: AbortSignal) {
+  let pending:
+    { path: string; controller: AbortController; answer: Promise<LiveRouteDetail> } | undefined;
+  let next = 0;
+  function cancel() {
+    pending?.controller.abort();
+    pending = undefined;
+  }
+  return {
+    cancel,
+    prepare: (driver: LiveDriver) => {
+      if (
+        active.aborted ||
+        document.hidden ||
+        !navigator.onLine ||
+        pending ||
+        performance.now() < next
+      )
+        return;
+      const path = routePath(driver.id, driver.assignmentAt);
+      const controller = new AbortController();
+      const signal = AbortSignal.any([active, controller.signal]);
+      next = performance.now() + 5000;
+      const answer = api<LiveRouteDetail>(path, undefined, signal, 'low');
+      pending = { path, controller, answer };
+      const release = () => {
+        if (pending?.controller === controller) pending = undefined;
+      };
+      void answer.then(release, release);
+    },
+    take(path: string, signal: AbortSignal) {
+      const read = pending;
+      if (!read || read.path !== path) {
+        cancel();
+        return;
+      }
+      pending = undefined;
+      const abort = () => read.controller.abort();
+      signal.addEventListener('abort', abort, { once: true });
+      return read.answer.finally(() => signal.removeEventListener('abort', abort));
+    },
+  };
+}
+
 // This base belongs only to one opening in one mounted map. The server still
 // checks membership, permission and assignment on each incremental read.
 function detailReader(path: string, id: string | undefined) {
   let previous: LiveRouteDetail | undefined;
-  return async (signal: AbortSignal) => {
+  return async (signal: AbortSignal, early: ReturnType<typeof earlyRead>) => {
     const base = previous;
     const url = base?.cursor ? path + '&after=' + encodeURIComponent(base.cursor) : path;
-    const answer = await api<LiveRouteDetail | LiveRoutePatch>(url, undefined, signal);
+    const answer = await (early.take(url, signal) ??
+      api<LiveRouteDetail | LiveRoutePatch>(url, undefined, signal));
     let detail = answer && 'stops' in answer ? answer : base && applyDetail(base, answer);
     if (!detail && base?.cursor && !signal.aborted) {
       detail = await api<LiveRouteDetail>(path, undefined, signal);
@@ -158,20 +246,23 @@ export function useRoute(
   opening: number,
   active: AbortSignal,
 ) {
-  const path = id ? fleet + '/' + encodeURIComponent(id) + '?assignment=' + assignment : '';
+  const path = id ? routePath(id, assignment) : '';
+  const early = useMemo(() => earlyRead(active), [active, updatedAt]);
+  useEffect(() => early.cancel, [early]);
   const scope = path + '@' + opening;
   const reader = useMemo(() => detailReader(path, id), [path, id, opening]);
   const load = useCallback(
     async (signal: AbortSignal) => {
       const request = AbortSignal.any([active, signal]);
       request.throwIfAborted();
-      const detail = await reader(request);
+      const detail = await reader(request, early);
       request.throwIfAborted();
       return detail;
     },
-    [active, reader],
+    [active, reader, early],
   );
-  return useData<LiveRouteDetail>(path, -1, String(updatedAt), scope, false, load);
+  const result = useData<LiveRouteDetail>(path, -1, String(updatedAt), scope, false, load);
+  return { ...result, prepare: early.prepare };
 }
 export function fetchStopDetails(
   routeId: string,

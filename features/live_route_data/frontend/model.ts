@@ -57,9 +57,15 @@ export function initials(name: string) {
       .toUpperCase() || '?'
   );
 }
+
 export function stopState(s: LiveStop): StopState {
   if (s.packages.some((p) => p.status === 'issue')) return 'issue';
-  return s.packages.some((p) => p.status === 'left') ? 'left' : 'completed';
+  return s.packages.length > 0 &&
+    s.packages.every(
+      (p) => p.status === 'delivered' || (p.task === 'PICK_UP' && p.status === 'picked_up'),
+    )
+    ? 'completed'
+    : 'left';
 }
 const ISSUE_ACRONYMS: Record<string, string> = {
   ACCESS_PROBLEM: 'UTA',
@@ -169,6 +175,13 @@ export function parseTote(raw: string | null | undefined): ToteBadge | null {
   if (!raw) return null;
   const trimmed = raw.trim();
   if (!trimmed || trimmed.toUpperCase() === 'N/A') return null;
+  // Scanned bag codes put the color after the number, e.g. NA_HA-DB-3318_GRN.
+  const code = /(?:^|[-_])(\d+)[-_]([a-z]{3})$/i.exec(trimmed);
+  if (code) {
+    const suffix = code[2]!.toUpperCase();
+    const match = TOTE_DOTS.find(([pattern]) => pattern.test(suffix));
+    if (match) return { color: match[1], label: `${suffix} ${code[1]}` };
+  }
   for (const [pattern, color, abbr] of TOTE_DOTS) {
     if (pattern.test(trimmed)) {
       const num = trimmed
@@ -333,7 +346,8 @@ export function matchesStop(s: LiveStop, query: string) {
         p.tracking?.toLowerCase().includes(query) ||
         p.address?.toLowerCase().includes(query) ||
         p.driverAid?.toLowerCase().includes(query) ||
-        p.tote?.toLowerCase().includes(query),
+        p.tote?.toLowerCase().includes(query) ||
+        parseTote(p.tote)?.label.toLowerCase().includes(query),
     )
   );
 }
@@ -392,7 +406,13 @@ function clusterScans(
 ): DeliveryScan[] {
   const clusters: { lat: number; lng: number; count: number; allIssue: boolean }[] = [];
   for (const parcel of packages) {
-    if (!valid(parcel.position)) continue;
+    if (
+      parcel.task === 'PICK_UP' ||
+      parcel.status === 'picked_up' ||
+      parcel.status === 'left' ||
+      !valid(parcel.position)
+    )
+      continue;
     const { latitude, longitude } = parcel.position;
     const existing = clusters.find(
       (c) =>

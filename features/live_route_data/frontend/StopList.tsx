@@ -1,5 +1,13 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
@@ -47,16 +55,18 @@ function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
           </span>
         )}
       </div>
-      <div className="lr-pkg-meta">
-        {code && <span className="lr-issue-tag">{code}</span>}
-        <b data-state={p.status}>{outcome}</b>
-        {when && <span>· {when}</span>}
-        {p.status === 'left' && p.startAt != null && p.endAt != null && (
-          <span>
-            · {time(p.startAt)} – {time(p.endAt)}
-          </span>
-        )}
-      </div>
+      {(p.status !== 'picked_up' || p.task === 'PICK_UP') && (
+        <div className="lr-pkg-meta">
+          {code && <span className="lr-issue-tag">{code}</span>}
+          <b data-state={p.status}>{outcome}</b>
+          {when && <span>· {when}</span>}
+          {p.status === 'left' && p.startAt != null && p.endAt != null && (
+            <span>
+              · {time(p.startAt)} – {time(p.endAt)}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -88,8 +98,6 @@ const StopRow = memo(function StopRow({
   time,
   hover,
   select,
-  previous,
-  following,
 }: {
   row: LiveStop;
   active: boolean;
@@ -99,8 +107,6 @@ const StopRow = memo(function StopRow({
   onToggleLoc: (key: string) => void;
   next: boolean;
   anchor: boolean;
-  previous?: LiveStop;
-  following?: LiveStop;
 } & Pick<Props, 'time' | 'hover' | 'select'>) {
   const hot = useSyncExternalStore(
     useCallback((cb) => hover.subscribeKey(s.id, cb), [hover, s.id]),
@@ -112,10 +118,35 @@ const StopRow = memo(function StopRow({
   const at =
     state === 'left'
       ? (s.expectedAt ?? s.plannedAt)
-      : s.packages.find((p) => p.executedAt != null)?.executedAt;
+      : s.packages.find(
+          (p) => p.executedAt != null && (p.status !== 'picked_up' || p.task === 'PICK_UP'),
+        )?.executedAt;
   const heading =
     (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
   const ref = useRef<HTMLDivElement>(null);
+  const disclosure = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(active);
+  useLayoutEffect(() => {
+    if (active) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    // Retain only the closing content while its grid collapses. Reduced
+    // motion and a close before the first paint have no transition.
+    const transitions = disclosure.current?.getAnimations();
+    if (!transitions?.length) {
+      setMounted(false);
+      return;
+    }
+    let closed = true;
+    void Promise.allSettled(transitions.map((t) => t.finished)).then(() => {
+      if (closed) setMounted(false);
+    });
+    return () => {
+      closed = false;
+    };
+  }, [active, mounted]);
   useLayoutEffect(() => {
     const node = ref.current;
     const list = node?.parentElement;
@@ -175,98 +206,86 @@ const StopRow = memo(function StopRow({
         {at != null && <span>{time(at)}</span>}
         <ChevronDown size={15} />
       </button>
-      <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
+      <div ref={disclosure} className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
-          <div className="lr-stop-panel">
-            {(loc.multiLocation || loc.animal) && (
-              <div className="lr-flags">
-                {loc.multiLocation && <span className="lr-flag lr-flag-multi">Multi-location</span>}
-                {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
-              </div>
-            )}
-            <div className="lr-times">
-              {s.expectedAt != null && (
-                <span>
-                  Expected <b>{time(s.expectedAt)}</b>
-                </span>
+          {(active || mounted) && (
+            <div className="lr-stop-panel">
+              {(loc.multiLocation || loc.animal) && (
+                <div className="lr-flags">
+                  {loc.multiLocation && (
+                    <span className="lr-flag lr-flag-multi">Multi-location</span>
+                  )}
+                  {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
+                </div>
               )}
-              <span>
-                Planned <b>{time(s.plannedAt)}</b>
-              </span>
-              <span className="lr-stop-nav">
-                <button
-                  disabled={!previous}
-                  aria-label="Previous stop"
-                  onClick={() => select(previous)}
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  disabled={!following}
-                  aria-label="Next stop"
-                  onClick={() => select(following)}
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </span>
+              <div className="lr-times">
+                {s.expectedAt != null && (
+                  <span>
+                    Expected <b>{time(s.expectedAt)}</b>
+                  </span>
+                )}
+                <span>
+                  Planned <b>{time(s.plannedAt)}</b>
+                </span>
+              </div>
+              {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
+              <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
+                {loc.groups.map((group) => {
+                  const interactive = loc.multiLocation;
+                  const hot = interactive && focusLoc === group.key;
+                  const dim = interactive && !!focusLoc && focusLoc !== group.key;
+                  return (
+                    <div
+                      key={group.key}
+                      className="lr-loc-card"
+                      data-interactive={interactive || undefined}
+                      data-hot={hot || undefined}
+                      data-dim={dim || undefined}
+                      onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
+                      onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
+                      onClick={interactive ? () => onToggleLoc(group.key) : undefined}
+                    >
+                      {loc.multiLocation && (
+                        <div className="lr-loc-head">
+                          <span className="lr-loc-num">{group.index}</span>
+                          <span className="lr-loc-addr">{group.address}</span>
+                          {state === 'completed' && group.maxFeet != null && (
+                            <span className="lr-loc-dist" data-far={group.far || undefined}>
+                              {formatDistance(group.maxFeet)}
+                            </span>
+                          )}
+                          <small>
+                            {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
+                          </small>
+                        </div>
+                      )}
+                      {(group.accessCodes.length > 0 || group.notes.length > 0) && (
+                        <div className="lr-note-box">
+                          {group.accessCodes.length > 0 && (
+                            <div className="lr-access-codes">
+                              {group.accessCodes.map((code) => (
+                                <span key={code} className="lr-code-chip">
+                                  Code {code}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {group.notes.length > 0 && (
+                            <p>
+                              <b>Notes:</b> {group.notes.join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {group.packages.map((p) => (
+                        <ParcelRow key={p.id} parcel={p} time={time} />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-            {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
-            <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
-              {loc.groups.map((group) => {
-                const interactive = loc.multiLocation;
-                const hot = interactive && focusLoc === group.key;
-                const dim = interactive && !!focusLoc && focusLoc !== group.key;
-                return (
-                  <div
-                    key={group.key}
-                    className="lr-loc-card"
-                    data-interactive={interactive || undefined}
-                    data-hot={hot || undefined}
-                    data-dim={dim || undefined}
-                    onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
-                    onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
-                    onClick={interactive ? () => onToggleLoc(group.key) : undefined}
-                  >
-                    {loc.multiLocation && (
-                      <div className="lr-loc-head">
-                        <span className="lr-loc-num">{group.index}</span>
-                        <span className="lr-loc-addr">{group.address}</span>
-                        {group.maxFeet != null && (
-                          <span className="lr-loc-dist" data-far={group.far || undefined}>
-                            {formatDistance(group.maxFeet)}
-                          </span>
-                        )}
-                        <small>
-                          {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
-                        </small>
-                      </div>
-                    )}
-                    {(group.accessCodes.length > 0 || group.notes.length > 0) && (
-                      <div className="lr-note-box">
-                        {group.accessCodes.length > 0 && (
-                          <div className="lr-access-codes">
-                            {group.accessCodes.map((code) => (
-                              <span key={code} className="lr-code-chip">
-                                Code {code}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {group.notes.length > 0 && (
-                          <p>
-                            <b>Notes:</b> {group.notes.join(' · ')}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {group.packages.map((p) => (
-                      <ParcelRow key={p.id} parcel={p} time={time} />
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>
@@ -337,7 +356,7 @@ export const StopList = memo(function StopList({
         />
       </div>
       <div ref={listRef} className="lr-scroll lr-stops" key={tab + query}>
-        {rows.map((s, i) => (
+        {rows.map((s) => (
           <StopRow
             {...other}
             key={s.id}
@@ -349,8 +368,6 @@ export const StopList = memo(function StopList({
             focusLoc={selected === s ? focusLoc : undefined}
             onHoverLoc={onHoverLoc}
             onToggleLoc={onToggleLoc}
-            previous={rows[i - 1]}
-            following={rows[i + 1]}
           />
         ))}
         {!rows.length && <div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
