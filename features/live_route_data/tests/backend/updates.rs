@@ -78,6 +78,25 @@ fn a_background_scan_cannot_evict_interactive_hits_or_grow_the_cache() {
 }
 
 #[test]
+fn a_fleet_refresh_replaces_the_open_route_and_keeps_its_cache_priority() {
+    let mut cache = Details::default();
+    cache.insert(snapshot(0, true));
+    let mut fresh = snapshot(0, false);
+    Arc::make_mut(&mut fresh.detail).cursor = "refreshed".into();
+    cache.insert(fresh);
+    assert_eq!(cache.open("0").unwrap().cursor, "refreshed");
+    assert_eq!(cache.open("0").unwrap().cursor, "refreshed");
+
+    for id in 1..CACHED_ROUTES {
+        cache.insert(snapshot(id, true));
+    }
+    cache.insert(snapshot(0, false));
+    cache.insert(snapshot(CACHED_ROUTES, false));
+    assert_eq!(cache.open("0").unwrap().cursor, "version-0");
+    assert!(cache.open(&CACHED_ROUTES.to_string()).is_none());
+}
+
+#[test]
 fn only_a_continuing_view_can_simulate_a_skip_and_a_document_change_counts_as_a_miss() {
     let mut baseline = Baseline {
         previous: snapshot(1, true),

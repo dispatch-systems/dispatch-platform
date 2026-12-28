@@ -138,10 +138,11 @@ the dashboard read cache or browser.
   tasks are excluded. Summary counts alone cannot identify an individual package.
 - A visible stop view renews demand for six seconds. One background worker reads missing
   routes first, then the oldest changed routes after 30 seconds, rechecking quiet routes
-  after five minutes. It starts at most two map reads per second, one at a time, through
-  the shared Cortex gate. It checks the viewer, schedule and load again at admission,
-  yields to driver clicks and never requests task details for a fleet view. Ordinary
-  tote capture uses the same worker and can reuse those itineraries.
+  after five minutes. It waits at least 500 ms after a fleet read finishes before
+  starting the next one. It checks the viewer, schedule and load again at admission
+  through the shared Cortex gate. It yields to driver clicks and never requests task
+  details for a fleet view. Ordinary tote capture uses the same worker and can
+  reuse those itineraries.
 - The index holds up to 65,536 stops independently of the detailed cache. A new roster
   carries only projections under ten minutes old with the same connection, scope,
   transporter and load. A replacement or rescue drops the old projection. These rows

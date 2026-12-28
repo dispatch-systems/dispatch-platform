@@ -16,7 +16,7 @@ const MAX_STOPS: usize = 65_536;
 // The client renews every four seconds while filling. Give an admitted
 // request its own deadline so a heartbeat never invalidates it mid-flight.
 const VIEW_LIFETIME: Duration = Duration::from_secs(6);
-const SPACING: Duration = Duration::from_millis(500);
+pub(super) const SPACING: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(20);
 const CHANGED: Duration = Duration::from_secs(30);
 const RECHECK: Duration = Duration::from_secs(300);
@@ -61,7 +61,6 @@ pub(super) struct Index {
     counts: [usize; 3],
     packages: usize,
     viewer: Option<Arc<Viewer>>,
-    next: Option<Instant>,
     retry: HashMap<String, Instant>,
 }
 
@@ -108,6 +107,16 @@ fn bucket(stop: &LiveMapStop) -> usize {
     }
 }
 
+fn progress_changed(before: &Driver, current: &Driver) -> bool {
+    let (a, b) = (&before.shown, &current.shown);
+    a.completed != b.completed
+        || a.total != b.total
+        || a.delivered != b.delivered
+        || a.remaining != b.remaining
+        || a.issues != b.issues
+        || before.package_summary != current.package_summary
+}
+
 impl Index {
     // carry_shift has already matched the session, station, driver and load.
     // Only the projection survives. Never copy task access or a viewer's grant.
@@ -117,7 +126,6 @@ impl Index {
         drivers: &[Driver],
         old: &HashMap<&str, &Driver>,
     ) {
-        self.next = previous.next;
         let now = Instant::now();
         for driver in drivers {
             let id = driver.id();
@@ -135,13 +143,7 @@ impl Index {
                 continue;
             }
             let mut entry = row.clone();
-            let (a, b) = (&before.shown, &driver.shown);
-            entry.dirty |= a.completed != b.completed
-                || a.total != b.total
-                || a.delivered != b.delivered
-                || a.remaining != b.remaining
-                || a.issues != b.issues
-                || before.package_summary != driver.package_summary;
+            entry.dirty |= progress_changed(before, driver);
             entry.revision = 0;
             for stop in &entry.route.stops {
                 self.counts[bucket(stop)] += 1;
@@ -175,19 +177,37 @@ impl Index {
             .map(|(_, d)| d)
     }
 
-    pub(super) fn work<'a>(&mut self, drivers: &'a [Driver]) -> Option<Work<'a>> {
+    pub(super) fn work<'a>(
+        &mut self,
+        drivers: &'a [Driver],
+        next: Option<Instant>,
+    ) -> Option<Work<'a>> {
         let now = Instant::now();
         let viewer = self.viewer.as_ref().filter(|v| now < v.until)?;
         let driver = self.candidate(drivers, now)?;
-        if let Some(at) = self.next.filter(|&at| at > now) {
+        if let Some(at) = next.filter(|&at| at > now) {
             return Some(Work::Wait(at));
         }
-        self.next = Some(now + SPACING);
         self.retry.insert(driver.id().to_owned(), now + RETRY);
         Some(Work::Read(driver, viewer.clone()))
     }
 
+    pub(super) fn forward(&mut self, detail: &LiveRouteDetail, source: &Driver, current: &Driver) {
+        if Arc::ptr_eq(&source.enrichment, &current.enrichment) {
+            // The itinerary may predate an exception in the newer summary.
+            self.store(
+                detail,
+                current.shown.assignment_at,
+                progress_changed(source, current),
+            );
+        }
+    }
+
     pub(super) fn remember(&mut self, detail: &LiveRouteDetail, assignment_at: i64) {
+        self.store(detail, assignment_at, false);
+    }
+
+    fn store(&mut self, detail: &LiveRouteDetail, assignment_at: i64, dirty: bool) {
         self.revision += 1;
         if let Some(old) = self.routes.remove(&detail.id) {
             for stop in &old.route.stops {
@@ -218,7 +238,7 @@ impl Index {
                 }),
                 read: Instant::now(),
                 revision: self.revision,
-                dirty: false,
+                dirty,
             },
         );
     }

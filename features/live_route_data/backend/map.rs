@@ -65,6 +65,7 @@ static DAYS: Mutex<BTreeMap<String, Weak<Day>>> = Mutex::new(BTreeMap::new());
 struct Scan {
     running: bool,
     requested: bool,
+    next_fleet_read: Option<Instant>,
 }
 
 struct Roster {
@@ -566,11 +567,12 @@ async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
         };
         // One queue per DSP. Finish filling the map before spending turns
         // on optional parcel enrichment. No turn is held during pacing.
+        let next = day.scan.lock().expect("background scan").next_fleet_read;
         let work = roster
             .overview
             .lock()
             .expect("stop overview")
-            .work(&roster.drivers);
+            .work(&roster.drivers, next);
         let (driver, viewer) =
             match work {
                 Some(overview::Work::Wait(at)) => {
@@ -597,6 +599,12 @@ async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
         };
         let filling = viewer.is_some();
         let outcome = snapshot_one_route(state, dsp, day, &roster, driver, viewer).await;
+        if filling {
+            // Admission can take longer than the gap. Count from completion,
+            // even if a new poll replaces the roster or a click interrupts us.
+            day.scan.lock().expect("background scan").next_fleet_read =
+                Some(Instant::now() + overview::SPACING);
+        }
         // A partial run can still have captured several successful batches.
         roster.hydrate_cached_route(driver.id());
         match outcome {
@@ -768,13 +776,12 @@ async fn snapshot_one_route(
     if let Some(current) = day.latest.lock().expect("live roster").as_ref()
         && !Arc::ptr_eq(current, roster)
         && let Some(now) = current.driver(route_id)
-        && Arc::ptr_eq(&now.enrichment, &driver.enrichment)
     {
         current
             .overview
             .lock()
             .expect("stop overview")
-            .remember(&detail, now.shown.assignment_at);
+            .forward(&detail, driver, now);
     }
     if filling {
         return SnapshotOutcome::Recorded;

@@ -35,7 +35,7 @@ async fn a_partial_fleet_fills_past_the_detail_limit_and_rechecks_only_changed_l
     let mut index = Index::default();
     detail.id = drivers[0].id().into();
     index.remember(&detail, drivers[0].shown.assignment_at);
-    assert!(index.work(&drivers).is_none(), "no viewer");
+    assert!(index.work(&drivers, None).is_none(), "no viewer");
     for _ in 1..69 {
         let d = index.candidate(&drivers, Instant::now()).unwrap();
         detail.id = d.id().into();
@@ -69,6 +69,15 @@ async fn a_partial_fleet_fills_past_the_detail_limit_and_rechecks_only_changed_l
     assert_eq!(
         refreshed.candidate(&next, Instant::now()).unwrap().id(),
         "route-0"
+    );
+    // The previous poll's in-flight read arrives after the new missing package
+    // was reported. It must not suppress the next changed-route check.
+    detail.id = "route-0".into();
+    refreshed.forward(&detail, old["route-0"], &next[0]);
+    tokio::time::advance(CHANGED).await;
+    assert_eq!(
+        refreshed.candidate(&next, Instant::now()).map(Driver::id),
+        Some("route-0")
     );
     tokio::time::advance(EXPIRE).await;
     let mut expired = Index::default();

@@ -847,7 +847,10 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
             second_body,
             first_body,
         ],
-        move |req| sent.send(req.to_owned()).unwrap(),
+        move |req| {
+            sent.send((req.to_owned(), tokio::time::Instant::now()))
+                .unwrap()
+        },
     )
     .await;
     store.config.fixture_url = Some(session.origin.clone());
@@ -1013,17 +1016,13 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
             .any(|r| r.id == second_id && r.stops.len() == 1)
     );
     // Count at the provider. The last reply can still be in flight here.
+    let (first, start) = requests.try_recv().unwrap();
+    let (second, next) = requests.try_recv().unwrap();
+    assert!(first.contains("itineraryId=itinerary-2"));
+    assert!(second.contains("itineraryId=itinerary-1"));
     assert!(
-        requests
-            .try_recv()
-            .unwrap()
-            .contains("itineraryId=itinerary-2")
-    );
-    assert!(
-        requests
-            .try_recv()
-            .unwrap()
-            .contains("itineraryId=itinerary-1")
+        next - start >= Duration::from_millis(500),
+        "fleet reads too close together"
     );
     assert!(requests.try_recv().is_err());
 }
