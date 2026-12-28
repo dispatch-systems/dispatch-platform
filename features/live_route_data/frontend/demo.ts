@@ -205,7 +205,7 @@ export function demo(now: number) {
   });
   function route(driver: LiveDriver): LiveRouteDetail {
     const road = starting[drivers.indexOf(driver) % starting.length]!;
-    return { id: driver.id, updatedAt: now, stops: stopsFor(driver, road, now) };
+    return { cursor: 'demo', id: driver.id, updatedAt: now, stops: stopsFor(driver, road, now) };
   }
   return { drivers, route, updatedAt: now };
 }

@@ -40,6 +40,10 @@ pub(super) struct RouteTaskIndex {
 
 #[derive(Default)]
 struct Replies {
+    comparisons: u64,
+    candidates: u64,
+    missed: u64,
+    identical: u64,
     requested: u64,
     omitted: u64,
     recovered: u64,
@@ -96,6 +100,10 @@ impl ShiftCache {
     pub(super) fn health(&self) -> dispatch_core::manifest::Counts {
         let replies = std::mem::take(&mut self.state.write().expect("shift cache").replies);
         vec![
+            ("detail_comparisons", replies.comparisons),
+            ("detail_identical", replies.identical),
+            ("detail_skip_candidates", replies.candidates),
+            ("detail_skip_misses", replies.missed),
             ("tasks_requested", replies.requested),
             ("tasks_omitted", replies.omitted),
             ("tasks_recovered", replies.recovered),
@@ -103,6 +111,14 @@ impl ShiftCache {
             ("tasks_missing_id", replies.missing_id),
             ("tasks_missing_tracking", replies.missing_tracking),
         ]
+    }
+
+    pub(super) fn compared(&self, candidate: bool, identical: bool) {
+        let mut state = self.state.write().expect("shift cache");
+        state.replies.comparisons += 1;
+        state.replies.identical += u64::from(identical);
+        state.replies.candidates += u64::from(candidate);
+        state.replies.missed += u64::from(candidate && !identical);
     }
 
     pub(super) fn inspected(&self, route: &RouteTaskIndex) {
@@ -314,14 +330,21 @@ impl ShiftCache {
     }
 
     /// Updates a cached `LiveRouteDetail` in place with newly fetched details for one stop.
-    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) {
+    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) -> bool {
+        let mut changed = false;
         let by_id: HashMap<&str, &LiveParcelDetails> = stop_details
             .parcels
             .iter()
             .map(|p| (p.id.as_str(), p))
             .collect();
         for parcel in &mut stop.packages {
-            if let Some(extra) = by_id.get(parcel.id.as_str()) {
+            if let Some(extra) = by_id.get(parcel.id.as_str())
+                && (!parcel.details_loaded
+                    || parcel.notes != extra.notes
+                    || parcel.access_codes != extra.access_codes
+                    || (extra.tote.is_some() && parcel.tote != extra.tote))
+            {
+                changed = true;
                 if extra.tote.is_some() {
                     parcel.tote = extra.tote.clone();
                 }
@@ -330,10 +353,20 @@ impl ShiftCache {
                 parcel.details_loaded = true;
             }
         }
+        changed
     }
 
     pub(super) fn has_room(&self) -> bool {
         self.state.read().expect("shift cache").parcels.len() < MAX_PARCELS
+    }
+
+    fn retain_unanswered(&self, tasks: &mut Vec<StopTaskRef>) {
+        let state = self.state.read().expect("shift cache");
+        tasks.retain(|task| {
+            task.query
+                .as_ref()
+                .is_some_and(|query| !state.parcels.get(query).is_some_and(|entry| entry.fetched))
+        });
     }
 
     // Unlike missing_queries this must include entries under a retry cooldown.
@@ -349,7 +382,13 @@ impl ShiftCache {
 // Each continuous assignment and load owns its own state. A delayed task batch
 // cannot mark a replacement driver's new load complete.
 #[derive(Default)]
-pub(super) struct Enrichment(Mutex<Progress>);
+pub(super) struct Enrichment {
+    progress: Mutex<Progress>,
+    // Only background work. Never consulted by a request for a specific stop.
+    remaining: Mutex<Option<Work>>,
+}
+
+pub(super) type Work = (String, Vec<StopTaskRef>);
 
 #[derive(Default)]
 enum Progress {
@@ -360,22 +399,48 @@ enum Progress {
 }
 
 impl Enrichment {
+    pub(super) fn remember(
+        &self,
+        rms: Option<String>,
+        mut pending: Vec<StopTaskRef>,
+        shift: &ShiftCache,
+    ) {
+        shift.retain_unanswered(&mut pending);
+        let mut work = self.remaining.lock().expect("unfinished tasks");
+        if pending.is_empty() {
+            *work = None;
+            drop(work);
+            self.complete();
+            return;
+        }
+        *work = rms.map(|id| (id, pending));
+        self.reopen();
+    }
+
+    pub(super) fn remaining(&self, shift: &ShiftCache) -> Option<Work> {
+        let mut work = self.remaining.lock().expect("unfinished tasks");
+        let (_, tasks) = work.as_mut()?;
+        shift.retain_unanswered(tasks);
+        work.clone()
+    }
+
     pub(super) fn due(&self) -> bool {
-        match *self.0.lock().expect("route enrichment") {
+        match *self.progress.lock().expect("route enrichment") {
             Progress::Pending => true,
             Progress::Deferred(at) => tokio::time::Instant::now() >= at,
             Progress::Complete => false,
         }
     }
     pub(super) fn defer(&self) {
-        *self.0.lock().expect("route enrichment") =
+        *self.progress.lock().expect("route enrichment") =
             Progress::Deferred(tokio::time::Instant::now() + std::time::Duration::from_secs(300));
     }
     pub(super) fn complete(&self) {
-        *self.0.lock().expect("route enrichment") = Progress::Complete;
+        *self.remaining.lock().expect("unfinished tasks") = None;
+        *self.progress.lock().expect("route enrichment") = Progress::Complete;
     }
     pub(super) fn reopen(&self) -> bool {
-        let mut status = self.0.lock().expect("route enrichment");
+        let mut status = self.progress.lock().expect("route enrichment");
         if matches!(*status, Progress::Complete) {
             *status = Progress::Pending;
             return true;

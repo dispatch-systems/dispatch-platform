@@ -8,7 +8,13 @@ import {
   openDsp,
   type Dispatch,
 } from '../../../../core/shell/tests/support/fixtures.js';
-import type { LiveDriver, LiveRouteDetail, LiveRoutes, LiveUpdates } from '../../api/index.js';
+import type {
+  LiveDriver,
+  LiveRouteDetail,
+  LiveRoutePatch,
+  LiveRoutes,
+  LiveUpdates,
+} from '../../api/index.js';
 
 function tileAt([lon, lat]: [number, number], zoom: number) {
   const n = 2 ** zoom;
@@ -62,7 +68,11 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   const alex = driver('Alex Gray', -116.39);
   const replacement = { ...alex, name: 'Casey Lee', assignmentAt: 2 };
   let snapshots = 0;
-  let details = 0;
+  const details: (string | null)[] = [];
+  let refresh!: () => void;
+  const nextRoster = new Promise<void>((resolve) => {
+    refresh = resolve;
+  });
   const cursors: string[] = [];
   let sendPosition!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -87,9 +97,23 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
     });
   });
   await page.route('**/api/dsp/live-routes/*', (route) => {
-    details++;
+    const params = new URL(route.request().url()).searchParams;
+    details.push(params.get('after'));
+    if (params.get('after')) {
+      return route.fulfill({
+        json: {
+          id: alex.id,
+          cursor: 'fresh',
+          base: 'wrong',
+          count: 0,
+          changes: [],
+          estimates: [],
+          updatedAt: 2,
+        } satisfies LiveRoutePatch,
+      });
+    }
     return route.fulfill({
-      json: { id: alex.id, updatedAt: 1, stops: [] } satisfies LiveRouteDetail,
+      json: { cursor: 'detail', id: alex.id, updatedAt: 1, stops: [] } satisfies LiveRouteDetail,
     });
   });
   await page.route('**/api/dsp/live-route-updates?*', async (route) => {
@@ -104,6 +128,22 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
           positions: [{ id: alex.id, position: alex.position, positionAt: Date.now() }],
         } satisfies LiveUpdates,
       });
+    } else if (cursor === '1:1') {
+      await nextRoster;
+      await route.fulfill({
+        json: {
+          cursor: '2:1',
+          positions: [],
+          fleet: {
+            fixture: false,
+            cursor: '2:1',
+            updatedAt: 2,
+            drivers: [alex],
+            timezone: 'America/Denver',
+            intervalSeconds: 60,
+          },
+        } satisfies LiveUpdates,
+      });
     } else {
       await fail;
       await route.fulfill({ status: 503, json: { error: 'unavailable' } });
@@ -111,16 +151,18 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   });
   await openMap(page, dispatch);
   await page.getByRole('button', { name: /Alex Gray/ }).click();
-  await expect.poll(() => details).toBe(1);
+  await expect.poll(() => details).toEqual([null]);
   sendPosition();
   await expect(page.getByRole('region', { name: 'Driver stops' }).getByText(/^GPS /)).toBeVisible();
   await expect.poll(() => cursors).toEqual(['1:0', '1:1']);
   expect(snapshots).toBe(1);
-  expect(details).toBe(1);
+  expect(details).toEqual([null]);
+  refresh();
+  await expect.poll(() => details).toEqual([null, 'detail', null]);
   disconnect();
   await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
   expect(snapshots).toBe(2);
-  expect(details).toBe(1);
+  expect(details).toEqual([null, 'detail', null]);
   await expect(page.getByText(/^GPS /)).toHaveCount(0);
 });
 
@@ -191,6 +233,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     route.fulfill({
       json: {
         id: alex.id,
+        cursor: 'detail',
         updatedAt: null,
         stops: [
           {

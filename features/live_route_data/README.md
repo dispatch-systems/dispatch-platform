@@ -99,6 +99,12 @@ start a collection. The live reader runs through core's live readers
   The `tasks_*` counts show missing IDs and tracking on inspected itineraries, plus task
   details requested in answered batches, omitted or ambiguous answers, recoveries and
   confirmed details without a known tote. A missing label alone does not imply an error.
+  On consecutive polls, `detail_comparisons` measures how often a fresh itinerary
+  has a cached predecessor for the same assignment. `detail_identical` counts
+  identical mapped stops including their parcels and ETAs. `detail_skip_candidates`
+  counts stable load, progress, remaining, issue, pace and finish signals.
+  `detail_skip_misses` counts candidates whose mapped stops actually changed.
+  These counters never decide whether to fetch an itinerary. They require no probes.
   These counts contain no coordinates, package numbers, contact details or task text.
 - **Data:** none of its own: live route data and historical route data are Routes'.
 - No extra upkeep or environment settings.
@@ -138,6 +144,18 @@ the dashboard read cache or browser.
   Waiting and reading together have a twelve-second limit. Throttling slows the account's reads.
   A person challenge leaves the connection to its owner as on a list read. No browser opens for a
   selection.
+  The map sends the assignment timestamp on detail and stop requests. A changed
+  assignment returns 404. With an `after` cursor, the server can send changed stops
+  and compact estimated-time updates against that exact version. It holds one
+  previous poll of bounded comparison bases in memory. A missing base or changed
+  stop order returns the full route. The client retries a mismatched patch once
+  without a cursor. A hydrated tote or note gets a fresh cursor too.
+  Viewers share transient failures per load and endpoint with a one-second retry
+  delay doubling to 15 seconds. Provider failures on three distinct loads in
+  30 seconds pause that endpoint for 15 seconds. In-flight network timeouts count.
+  Admission waits and viewer cancellation do not. Success or an invalid response
+  resets the sequence. The next demand after the pause tests recovery.
+  A rejected session stops detail work until the next successful list publication.
 - `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
   for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.
   Captured totes and notes live in a bounded, interned in-memory shift cache (`RwLock`) shared
@@ -151,7 +169,10 @@ the dashboard read cache or browser.
   itinerary open. Only missing task and type pairs are requested again.
   Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
   foreground retry, with another background attempt on a later poll after five minutes.
-  Task notes and access codes stay specific to the pickup or delivery.
+  The last interactive waiter resumes interrupted background work. Unanswered
+  task references follow a continuous load across polls, separate from the
+  current stop index. A fresh itinerary supersedes them. Confirmed tasks need
+  no additional lookups. Task notes and access codes stay specific to the pickup or delivery.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
   No map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.

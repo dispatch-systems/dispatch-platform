@@ -423,6 +423,7 @@ pub(super) fn detail(
         .collect();
     Ok(ShapedDetail {
         detail: LiveRouteDetail {
+            cursor: dispatch_core::foundation::crypto::id("route")?,
             id: capture.id,
             updated_at: Some(at),
             stops,

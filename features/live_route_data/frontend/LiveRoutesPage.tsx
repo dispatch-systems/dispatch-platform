@@ -34,14 +34,19 @@ function Board({ data }: { data: LiveRoutes }) {
   const driver = drivers.find(
     (d) => d.id === selection.id && d.assignmentAt === selection.assignmentAt,
   );
-  const detail = useRoute(sample ? undefined : driver?.id, data.updatedAt, selection.opening);
+  const detail = useRoute(
+    sample ? undefined : driver?.id,
+    driver?.assignmentAt,
+    data.updatedAt,
+    selection.opening,
+  );
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
     [sample, driver],
   );
   const route =
     simulated ?? (!detail.error && detail.data?.id === driver?.id ? detail.data : undefined);
-  const routeScope = route ? `${route.id}@${route.updatedAt ?? ''}` : '';
+  const routeScope = route ? `${route.id}@${driver?.assignmentAt}@${route.cursor}` : '';
   const activeExtras = stopExtras.scope === routeScope ? stopExtras : null;
   const stops = useMemo(() => {
     const raw = route?.stops ?? [];
@@ -66,6 +71,7 @@ function Board({ data }: { data: LiveRoutes }) {
   }, [route, activeExtras]);
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
   const driverId = driver?.id;
+  const assignment = driver?.assignmentAt;
   const needsStopFetch = Boolean(
     !sample &&
     driver &&
@@ -74,14 +80,14 @@ function Board({ data }: { data: LiveRoutes }) {
     stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
   );
   useEffect(() => {
-    if (!needsStopFetch || !driverId || !stop) {
+    if (!needsStopFetch || !driverId || assignment === undefined || !stop) {
       setLoadingStopId(undefined);
       return;
     }
     const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
     const controller = new AbortController();
     setLoadingStopId(stop.id);
-    fetchStopDetails(driverId, stop.id, controller.signal)
+    fetchStopDetails(driverId, stop.id, assignment, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
         setStopExtras((prev) => {
@@ -104,7 +110,7 @@ function Board({ data }: { data: LiveRoutes }) {
         }
       });
     return () => controller.abort();
-  }, [needsStopFetch, driverId, stop, routeScope]);
+  }, [needsStopFetch, driverId, assignment, stop, routeScope]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(

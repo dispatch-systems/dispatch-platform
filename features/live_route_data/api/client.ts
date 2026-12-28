@@ -1,9 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import type { LiveRouteDetail, LiveRoutes, LiveUpdates, LiveStopDetails } from './index.js';
+import { applyDetail } from './detail.js';
+import type {
+  LiveRouteDetail,
+  LiveRoutePatch,
+  LiveRoutes,
+  LiveUpdates,
+  LiveStopDetails,
+} from './index.js';
 
 const fleet = '/api/dsp/live-routes';
 
@@ -114,15 +121,42 @@ export function useFleet() {
   return { data, error };
 }
 
-export function useRoute(id: string | undefined, updatedAt: number | null, opening: number) {
-  const path = id ? fleet + '/' + encodeURIComponent(id) : '';
-  return useData<LiveRouteDetail>(path, -1, String(updatedAt), path + '@' + opening);
+// This base belongs only to one opening in one mounted map. The server still
+// checks membership, permission and assignment on each incremental read.
+function detailReader(path: string, id: string | undefined) {
+  let previous: LiveRouteDetail | undefined;
+  return async (signal: AbortSignal) => {
+    const base = previous;
+    const url = base?.cursor ? path + '&after=' + encodeURIComponent(base.cursor) : path;
+    const answer = await api<LiveRouteDetail | LiveRoutePatch>(url, undefined, signal);
+    let detail = answer && 'stops' in answer ? answer : base && applyDetail(base, answer);
+    if (!detail && base?.cursor && !signal.aborted) {
+      detail = await api<LiveRouteDetail>(path, undefined, signal);
+    }
+    if (!detail || detail.id !== id || !Array.isArray(detail.stops))
+      throw new Error('Route unavailable.');
+    if (!signal.aborted) previous = detail;
+    return detail;
+  };
+}
+
+export function useRoute(
+  id: string | undefined,
+  assignment: number | undefined,
+  updatedAt: number | null,
+  opening: number,
+) {
+  const path = id ? fleet + '/' + encodeURIComponent(id) + '?assignment=' + assignment : '';
+  const scope = path + '@' + opening;
+  const load = useMemo(() => detailReader(path, id), [path, id, opening]);
+  return useData<LiveRouteDetail>(path, -1, String(updatedAt), scope, false, load);
 }
 export function fetchStopDetails(
   routeId: string,
   stopId: string,
+  assignment: number,
   signal?: AbortSignal,
 ): Promise<LiveStopDetails> {
   const path = fleet + '/' + encodeURIComponent(routeId) + '/stops/' + encodeURIComponent(stopId);
-  return api<LiveStopDetails>(path, undefined, signal);
+  return api<LiveStopDetails>(path + '?assignment=' + assignment, undefined, signal);
 }
