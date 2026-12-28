@@ -161,9 +161,11 @@ test.describe('copying a map address', () => {
     const y = box.y + box.height / 2 - 93;
     // Pan the demo house into the area the bar will cover.
     const bottom = box.y + box.height - 33;
-    await page.mouse.move(x - 100, y - 35);
+    // Start to the right of the pace legend, on the map.
+    const dragX = box.x + box.width - 60;
+    await page.mouse.move(dragX, y - 35);
     await page.mouse.down();
-    await page.mouse.move(x - 100, bottom - 35, { steps: 18 });
+    await page.mouse.move(dragX, bottom - 35, { steps: 18 });
     await page.mouse.up();
     const card = map.getByRole('group', { name: 'Map address' });
     const cdp = await page.context().newCDPSession(page);
@@ -649,7 +651,8 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(list.getByText('GRN 3318').first()).toBeVisible();
   await expect(list.getByText('Picked up')).toHaveCount(0);
   await expect(map.getByText(/^Actual · /)).toHaveCount(0);
-  await list.getByRole('button', { name: 'Next stop' }).click();
+  await expect(list.getByRole('button', { name: /^(Previous|Next) stop$/ })).toHaveCount(0);
+  await list.getByRole('button', { name: /^104 / }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
   await stopSearch.fill('#39');
   await list.getByRole('button', { name: /^39 / }).click();

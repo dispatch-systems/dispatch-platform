@@ -1,5 +1,5 @@
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
@@ -90,8 +90,6 @@ const StopRow = memo(function StopRow({
   time,
   hover,
   select,
-  previous,
-  following,
 }: {
   row: LiveStop;
   active: boolean;
@@ -101,8 +99,6 @@ const StopRow = memo(function StopRow({
   onToggleLoc: (key: string) => void;
   next: boolean;
   anchor: boolean;
-  previous?: LiveStop;
-  following?: LiveStop;
 } & Pick<Props, 'time' | 'hover' | 'select'>) {
   const hot = useSyncExternalStore(
     useCallback((cb) => hover.subscribeKey(s.id, cb), [hover, s.id]),
@@ -199,22 +195,6 @@ const StopRow = memo(function StopRow({
                 )}
                 <span>
                   Planned <b>{time(s.plannedAt)}</b>
-                </span>
-                <span className="lr-stop-nav">
-                  <button
-                    disabled={!previous}
-                    aria-label="Previous stop"
-                    onClick={() => select(previous)}
-                  >
-                    <ChevronLeft size={14} />
-                  </button>
-                  <button
-                    disabled={!following}
-                    aria-label="Next stop"
-                    onClick={() => select(following)}
-                  >
-                    <ChevronRight size={14} />
-                  </button>
                 </span>
               </div>
               {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
@@ -345,7 +325,7 @@ export const StopList = memo(function StopList({
         />
       </div>
       <div ref={listRef} className="lr-scroll lr-stops" key={tab + query}>
-        {rows.map((s, i) => (
+        {rows.map((s) => (
           <StopRow
             {...other}
             key={s.id}
@@ -357,8 +337,6 @@ export const StopList = memo(function StopList({
             focusLoc={selected === s ? focusLoc : undefined}
             onHoverLoc={onHoverLoc}
             onToggleLoc={onToggleLoc}
-            previous={rows[i - 1]}
-            following={rows[i + 1]}
           />
         ))}
         {!rows.length && <div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}

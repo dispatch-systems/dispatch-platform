@@ -212,12 +212,16 @@
   z-index: 1;
 }
 .lr-map-top {
+  pointer-events: none;
   top: 16px;
   left: 16px;
   max-width: calc(100% - 32px);
   display: grid;
   justify-items: start;
   gap: 8px;
+}
+.lr-map-top > * {
+  pointer-events: auto;
 }
 .lr-map-top:has(.lr-views) {
   grid-template-rows: minmax(48px, auto) auto;
