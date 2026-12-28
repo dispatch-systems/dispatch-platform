@@ -183,8 +183,9 @@ fn a_draft_of_mains_build_resumed_after_its_audit_is_prepared_again_from_its_own
         .to_string();
     assert!(error.contains("over a day ago"), "{error}");
     assert_eq!(f.system.count(&["-F", "draft=false"]), 0);
-    // A new release takes its place, of the same commit and version.
-    fs::write(&release.notes, "Release notes\n").unwrap();
+    // A new release takes its place, of the same commit and version, with the notes written
+    // for it since.
+    fs::write(&release.notes, "Notes for this retry\n").unwrap();
     assert_eq!(
         f.publish(&["--bump", "major"]).unwrap()["stage"],
         "complete"
@@ -192,6 +193,8 @@ fn a_draft_of_mains_build_resumed_after_its_audit_is_prepared_again_from_its_own
     let prepared = release.prepared(None).unwrap();
     assert_eq!(prepared.commit, f.system.commit);
     assert_eq!(prepared.workflow_run, 6);
+    let notes = fs::read_to_string(release.output.join("notes.md")).unwrap();
+    assert!(notes.contains("Notes for this retry"), "{notes}");
     // One from the release's own checks keeps what it prepared, however old.
     let f = Fixture::with_a_new_app();
     let release = f.release();
