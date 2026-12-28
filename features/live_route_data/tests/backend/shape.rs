@@ -23,9 +23,16 @@ fn a_marked_package_remains_visible_with_its_delivery_and_not_the_station_return
             ]}}).to_string()
         ).unwrap(),
     };
-    let stops = detail(capture, 1, &ShiftCache::default()).unwrap().detail.stops;
-    let marked: Vec<_> = stops.iter().flat_map(|s| &s.packages)
-        .filter(|p| p.status == "issue").map(|p| p.id.as_str()).collect();
+    let stops = detail(capture, 1, &ShiftCache::default())
+        .unwrap()
+        .detail
+        .stops;
+    let marked: Vec<_> = stops
+        .iter()
+        .flat_map(|s| &s.packages)
+        .filter(|p| p.status == "issue")
+        .map(|p| p.id.as_str())
+        .collect();
     assert_eq!(marked, ["a", "b", "c", "d"]);
 }
 

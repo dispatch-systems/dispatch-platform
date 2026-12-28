@@ -155,6 +155,7 @@ fn grouped_stop() -> Baseline {
                 animal: false,
                 details_loaded: false,
                 status: "left",
+                exception: None,
                 reason: None,
                 start_at: None,
                 end_at: None,

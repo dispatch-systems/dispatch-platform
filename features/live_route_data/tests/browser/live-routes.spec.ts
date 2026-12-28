@@ -598,12 +598,22 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   );
   await tabs.getByRole('button', { name: /All stops.*11\d{3}/ }).click();
   await expect(map.getByText('Left', { exact: false })).toBeVisible();
-  await tabs.getByRole('button', { name: /Issues.*222/ }).click();
+  await tabs.getByRole('button', { name: /Issues.*259/ }).click();
   const issues = page.getByRole('region', { name: 'Fleet issues' });
-  await expect(issues.getByRole('button')).toHaveCount(222);
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(222);
+  const categories = issues.getByRole('group', { name: 'Package status' });
+  await categories.getByRole('button', { name: /Missing.*37/ }).click();
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(37);
+  await issues.getByRole('searchbox').fill('TBA550000009063');
+  const missing = issues.getByRole('button', { name: /CX101/ });
+  await expect(missing).toContainText('TBA550000009063');
+  await expect(missing).not.toContainText('TBA550000009062');
+  await categories.getByRole('button', { name: /^All/ }).click();
   await issues.getByRole('searchbox').fill('CX101');
   const pins = issues.getByRole('button', { name: /CX101/ });
   await expect(pins).toHaveCount(3);
+  await expect(pins.nth(1)).toContainText('TBA550000009062');
+  await expect(pins.nth(1)).toContainText('TBA550000009063');
   await pins.first().click();
   await expect(map.getByText(/CX101.*Stop 40/)).toBeVisible();
   expect(detailReads).toEqual([]);
@@ -761,6 +771,8 @@ test('a driver click takes over the early read and frames deliveries without the
         left: pickupFailed ? 137 : 0,
         completed: 0,
         issues: pickupFailed ? 1 : 0,
+        packageIssues: pickupFailed ? 1 : 0,
+        refreshing: false,
         routes: pickupFailed
           ? [
               {
@@ -774,6 +786,7 @@ test('a driver click takes over the early read and frames deliveries without the
                     position: pickup,
                     state: 'issue',
                     reason: 'PICKUP_FAILED',
+                    exceptions: [{ kind: 'pickupFailed', tracking: null, reason: 'PICKUP_FAILED' }],
                   },
                 ],
               },

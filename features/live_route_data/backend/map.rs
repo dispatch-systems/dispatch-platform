@@ -123,7 +123,7 @@ impl Drop for InteractiveGuard {
             && let (Some(day), Some(state)) = (self.day.upgrade(), self.server.upgrade())
             && !state.config.fixture
         {
-            maybe_snapshot_totes(state, self.dsp.clone(), day);
+            start_scan(state, self.dsp.clone(), day);
         }
     }
 }
@@ -207,7 +207,7 @@ impl Publication {
         if let Some(state) = state {
             state.topics.notify(gps::FLEET, dsp);
             if !state.config.fixture {
-                maybe_snapshot_totes(state, dsp.to_owned(), self.day);
+                start_scan(state, dsp.to_owned(), self.day);
             }
         }
         counts
@@ -509,11 +509,9 @@ pub(crate) async fn stop_details(
     }
 }
 
-/// Opportunistically captures tote labels and notes for each new or changed load before
-/// drivers deliver and Cortex clears `bagName`. Runs one route at a time, cancels and yields
-/// immediately if an interactive viewer arrives, pauses on any throttle or schedule close, and
-/// never opens a browser.
-fn maybe_snapshot_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
+/// One worker fills requested fleet views and captures tote labels before
+/// Cortex clears them. Both yield to interactive opens and account cooldown.
+fn start_scan(state: Arc<State>, dsp: String, day: Arc<Day>) {
     let mut scan = day.scan.lock().expect("background scan");
     if scan.running {
         scan.requested = true;
@@ -523,7 +521,7 @@ fn maybe_snapshot_totes(state: Arc<State>, dsp: String, day: Arc<Day>) {
     drop(scan);
     tokio::spawn(async move {
         loop {
-            snapshot_day_totes(&state, &dsp, &day).await;
+            scan_routes(&state, &dsp, &day).await;
             let mut scan = day.scan.lock().expect("background scan");
             if !std::mem::take(&mut scan.requested) {
                 scan.running = false;
@@ -557,7 +555,7 @@ fn bg_authorized(
     ensure(same_route, "live_routes_unavailable", 503)
 }
 
-async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
+async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
     loop {
         if day.interactive_waiters.load(Ordering::Acquire) > 0 {
             return;
@@ -566,22 +564,39 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
             Some(r) => r,
             None => return,
         };
-        if !roster.shift.has_room() {
-            return;
-        }
-        let next_route = roster.drivers.iter().find(|d| {
-            let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            in_progress && d.enrichment.due(d.readiness)
-        });
-        let Some(driver) = next_route else {
-            return;
-        };
+        // One queue per DSP. Finish filling the map before spending turns
+        // on optional parcel enrichment. No turn is held during pacing.
+        let work = roster
+            .overview
+            .lock()
+            .expect("stop overview")
+            .work(&roster.drivers);
+        let (driver, viewer) =
+            match work {
+                Some(overview::Work::Wait(at)) => {
+                    tokio::time::sleep_until(at).await;
+                    continue;
+                }
+                Some(overview::Work::Read(driver, viewer)) => (driver, Some(viewer)),
+                None => {
+                    if !roster.shift.has_room() || state.config.fixture {
+                        return;
+                    }
+                    let Some(driver) = roster.drivers.iter().find(|d| {
+                        d.shown.total > d.shown.completed && d.enrichment.due(d.readiness)
+                    }) else {
+                        return;
+                    };
+                    (driver, None)
+                }
+            };
         // Keep the turn through recording each answer. Foreground requests
         // interrupt the network step and the final waiter restarts the scan.
         let Ok(turn) = day.turn.try_lock() else {
             return;
         };
-        let outcome = snapshot_one_route(state, dsp, day, &roster, driver).await;
+        let filling = viewer.is_some();
+        let outcome = snapshot_one_route(state, dsp, day, &roster, driver, viewer).await;
         // A partial run can still have captured several successful batches.
         roster.hydrate_cached_route(driver.id());
         match outcome {
@@ -590,7 +605,10 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
             }
             SnapshotOutcome::Recorded => {}
             SnapshotOutcome::Defer => {
-                driver.enrichment.defer();
+                // A failed map refresh must not reset the tote plan.
+                if !filling {
+                    driver.enrichment.defer();
+                }
             }
             SnapshotOutcome::Stop => return,
             SnapshotOutcome::Captcha => {
@@ -643,7 +661,9 @@ async fn snapshot_one_route(
     day: &Arc<Day>,
     roster: &Arc<Roster>,
     driver: &shape::Driver,
+    viewer: Option<Arc<overview::Viewer>>,
 ) -> SnapshotOutcome {
+    let filling = viewer.is_some();
     let route_id = driver.id();
     let transporter = driver.transporter.as_str();
     let check = {
@@ -660,9 +680,13 @@ async fn snapshot_one_route(
                 route_id.clone(),
                 transporter.clone(),
             );
+            let viewer = viewer.clone();
             Box::pin(async move {
                 let state = srv.clone();
                 srv.read(move |db| {
+                    if let Some(viewer) = viewer {
+                        viewer.check(db, &dsp_id)?;
+                    }
                     bg_authorized(db, &state, &dsp_id, &roster, &route_id, &transporter)
                 })
                 .await
@@ -675,10 +699,10 @@ async fn snapshot_one_route(
     }
 
     // Reuse an interactive read of this poll, and let an interactive open reuse our read.
-    if let Some(tasks) = driver.enrichment.remaining(&roster.shift) {
+    if !filling && let Some(tasks) = driver.enrichment.remaining(&roster.shift) {
         return snapshot_batches(state, day, roster, driver, tasks, &check).await;
     }
-    if roster.has_route_index(route_id) {
+    if !filling && roster.has_route_index(route_id) {
         // A missing RMS identifier needs a future itinerary, not a guess.
         return SnapshotOutcome::Defer;
     }
@@ -738,7 +762,23 @@ async fn snapshot_one_route(
     if check().await.is_err() {
         return SnapshotOutcome::Stop;
     }
-    roster.remember(shaped, updates::Read::Background);
+    let detail = roster.remember(shaped, updates::Read::Background);
+    // A poll can finish during the native read. Carry only the map projection
+    // into the latest roster and only if this load survived every intervening poll.
+    if let Some(current) = day.latest.lock().expect("live roster").as_ref()
+        && !Arc::ptr_eq(current, roster)
+        && let Some(now) = current.driver(route_id)
+        && Arc::ptr_eq(&now.enrichment, &driver.enrichment)
+    {
+        current
+            .overview
+            .lock()
+            .expect("stop overview")
+            .remember(&detail, now.shown.assignment_at);
+    }
+    if filling {
+        return SnapshotOutcome::Recorded;
+    }
     let Some(tasks) = driver.enrichment.remaining(&roster.shift) else {
         // remember recorded either completion or an ID retry.
         return SnapshotOutcome::Recorded;

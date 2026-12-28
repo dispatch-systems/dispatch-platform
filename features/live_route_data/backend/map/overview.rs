@@ -1,22 +1,81 @@
-//! Only stops from verified itinerary reads of this roster. The overview never
-//! contacts the provider and cannot authorize an itinerary or parcel lookup.
-use super::{READER, SWITCH, current, missing};
-use crate::api::types::{LiveMapRoute, LiveMapStop, LiveOverview, LiveRouteDetail, LiveStop};
+//! Share a compact map across viewers of a continuous assignment. This index
+//! never authorizes a route detail or a parcel lookup.
+use super::{READER, SWITCH, current, missing, shape::Driver};
+use crate::api::types::{
+    LiveMapRoute, LiveMapStop, LiveOverview, LivePackageIssue, LiveRouteDetail, LiveStop,
+};
 use dispatch_core::{Result, State, accounts::Context, db::Store, manifest::LiveReader};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::time::Instant;
 
 const MAX_STOPS: usize = 65_536;
+const VIEW_LIFETIME: Duration = Duration::from_secs(9);
+const SPACING: Duration = Duration::from_millis(500);
+const RETRY: Duration = Duration::from_secs(20);
+const CHANGED: Duration = Duration::from_secs(30);
+const RECHECK: Duration = Duration::from_secs(300);
+const EXPIRE: Duration = Duration::from_secs(600);
+
+#[derive(Clone)]
+struct Entry {
+    route: Arc<LiveMapRoute>,
+    read: Instant,
+    dirty: bool,
+    revision: u64,
+}
+
+pub(super) struct Viewer {
+    member: Context,
+    until: Instant,
+}
+
+impl Viewer {
+    pub(super) fn check(&self, db: &Store, dsp: &str) -> Result<()> {
+        if self.until <= Instant::now() || self.member.dsp.id != dsp {
+            return Err(missing());
+        }
+        let member = crate::api::routes::VIEW.revalidate(db, &self.member)?;
+        if !member.has(SWITCH) || member.dsp.id != dsp {
+            return Err(missing());
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum Work<'a> {
+    Wait(Instant),
+    Read(&'a Driver, Arc<Viewer>),
+}
 
 #[derive(Default)]
 pub(super) struct Index {
-    routes: BTreeMap<String, Arc<LiveMapRoute>>,
-    cursor: String,
+    routes: BTreeMap<String, Entry>,
+    revision: u64,
+    reset: u64,
     counts: [usize; 3],
+    packages: usize,
+    viewer: Option<Arc<Viewer>>,
+    next: Option<Instant>,
+    retry: HashMap<String, Instant>,
 }
 
 fn point(stop: &LiveStop) -> LiveMapStop {
-    let issue = stop.packages.iter().find(|p| p.status == "issue");
-    let state = if issue.is_some() {
+    let issues: Vec<_> = stop
+        .packages
+        .iter()
+        .filter_map(|p| {
+            Some(LivePackageIssue {
+                kind: p.exception?,
+                tracking: p.tracking.clone(),
+                reason: p.reason.clone(),
+            })
+        })
+        .collect();
+    let state = if !issues.is_empty() {
         "issue"
     } else if !stop.packages.is_empty()
         && stop.packages.iter().all(|p| {
@@ -34,7 +93,8 @@ fn point(stop: &LiveStop) -> LiveMapStop {
         address: stop.address.clone(),
         position: stop.position.clone(),
         state,
-        reason: issue.and_then(|p| p.reason.clone()),
+        reason: issues.first().and_then(|p| p.reason.clone()),
+        exceptions: (!issues.is_empty()).then_some(issues),
     }
 }
 
@@ -47,28 +107,117 @@ fn bucket(stop: &LiveMapStop) -> usize {
 }
 
 impl Index {
+    // carry_shift has already matched the session, station, driver and load.
+    // Only the projection survives. Never copy task access or a viewer's grant.
+    pub(super) fn inherit(
+        &mut self,
+        previous: &Self,
+        drivers: &[Driver],
+        old: &HashMap<&str, &Driver>,
+    ) {
+        self.next = previous.next;
+        let now = Instant::now();
+        for driver in drivers {
+            let id = driver.id();
+            let Some(before) = old.get(id) else { continue };
+            if !Arc::ptr_eq(&driver.enrichment, &before.enrichment) {
+                continue;
+            }
+            if let Some(&until) = previous.retry.get(id).filter(|&&at| at > now) {
+                self.retry.insert(id.to_owned(), until);
+            }
+            let Some(row) = previous.routes.get(id) else {
+                continue;
+            };
+            if now.duration_since(row.read) >= EXPIRE {
+                continue;
+            }
+            let mut entry = row.clone();
+            let (a, b) = (&before.shown, &driver.shown);
+            entry.dirty |= a.completed != b.completed
+                || a.total != b.total
+                || a.delivered != b.delivered
+                || a.remaining != b.remaining
+                || a.issues != b.issues
+                || before.package_summary != driver.package_summary;
+            entry.revision = 0;
+            for stop in &entry.route.stops {
+                self.counts[bucket(stop)] += 1;
+                self.packages += stop.exceptions.as_ref().map_or(0, Vec::len);
+            }
+            self.routes.insert(id.to_owned(), entry);
+        }
+    }
+
+    fn candidate<'a>(&self, drivers: &'a [Driver], now: Instant) -> Option<&'a Driver> {
+        drivers
+            .iter()
+            .filter_map(|d| {
+                if self.retry.get(d.id()).is_some_and(|&until| now < until) {
+                    return None;
+                }
+                let read = match self.routes.get(d.id()) {
+                    None => None,
+                    Some(row) => {
+                        let age = now.duration_since(row.read);
+                        if age < RECHECK && (!row.dirty || age < CHANGED) {
+                            return None;
+                        }
+                        Some(row.read)
+                    }
+                };
+                // Missing first (especially reported exceptions), then oldest.
+                Some(((read, d.shown.issues == 0), d))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, d)| d)
+    }
+
+    pub(super) fn work<'a>(&mut self, drivers: &'a [Driver]) -> Option<Work<'a>> {
+        let now = Instant::now();
+        let viewer = self.viewer.as_ref().filter(|v| now < v.until)?;
+        let driver = self.candidate(drivers, now)?;
+        if let Some(at) = self.next.filter(|&at| at > now) {
+            return Some(Work::Wait(at));
+        }
+        self.next = Some(now + SPACING);
+        self.retry.insert(driver.id().to_owned(), now + RETRY);
+        Some(Work::Read(driver, viewer.clone()))
+    }
+
     pub(super) fn remember(&mut self, detail: &LiveRouteDetail, assignment_at: i64) {
-        self.cursor.clone_from(&detail.cursor);
+        self.revision += 1;
         if let Some(old) = self.routes.remove(&detail.id) {
-            for stop in &old.stops {
+            for stop in &old.route.stops {
                 self.counts[bucket(stop)] -= 1;
+                self.packages -= stop.exceptions.as_ref().map_or(0, Vec::len);
             }
         }
         // Keep coverage honest under pressure. Never publish part of a route.
         if self.counts.iter().sum::<usize>() + detail.stops.len() > MAX_STOPS {
+            self.reset = self.revision;
+            self.retry
+                .insert(detail.id.clone(), Instant::now() + RECHECK);
             return;
         }
+        self.retry.remove(&detail.id);
         let stops: Vec<_> = detail.stops.iter().map(point).collect();
         for stop in &stops {
             self.counts[bucket(stop)] += 1;
+            self.packages += stop.exceptions.as_ref().map_or(0, Vec::len);
         }
         self.routes.insert(
             detail.id.clone(),
-            Arc::new(LiveMapRoute {
-                id: detail.id.clone(),
-                assignment_at,
-                stops,
-            }),
+            Entry {
+                route: Arc::new(LiveMapRoute {
+                    id: detail.id.clone(),
+                    assignment_at,
+                    stops,
+                }),
+                read: Instant::now(),
+                revision: self.revision,
+                dirty: false,
+            },
         );
     }
 }
@@ -79,6 +228,7 @@ pub(crate) fn read(
     member: &Context,
     view: &str,
     after: Option<&str>,
+    delta: bool,
 ) -> Result<LiveOverview> {
     if !member.has(SWITCH) {
         return Err(missing());
@@ -86,16 +236,44 @@ pub(crate) fn read(
     let dsp = &member.dsp.id;
     let schedule = READER.schedule(db, dsp)?.ok_or_else(missing)?;
     let roster = current(db, state, dsp, schedule)?.ok_or_else(missing)?;
-    let index = roster.overview.lock().expect("stop overview");
-    let cursor = format!("{}:{}:{}", roster.updated, view, index.cursor);
+    let mut index = roster.overview.lock().expect("stop overview");
+    let prefix = format!("{}:{}:", roster.updated, view);
+    let cursor = format!("{prefix}{}", index.revision);
+    let now = Instant::now();
+    let fill = view != "drivers"
+        && !super::demo(&db.config)
+        && index.candidate(&roster.drivers, now).is_some();
+    if fill {
+        index.viewer = Some(Arc::new(Viewer {
+            member: member.clone(),
+            until: now + VIEW_LIFETIME,
+        }));
+    }
     let [left, completed, issues] = index.counts;
+    let package_issues = index.packages;
     let loaded = index.routes.len();
-    let routes = (view != "drivers" && after != Some(&cursor))
-        .then(|| index.routes.values().cloned().collect::<Vec<_>>());
+    let since = after
+        .filter(|_| delta && view != "drivers")
+        .and_then(|s| s.strip_prefix(&prefix)?.parse::<u64>().ok())
+        .filter(|n| (index.reset..index.revision).contains(n));
+    let routes = (view != "drivers" && after != Some(&cursor)).then(|| {
+        index
+            .routes
+            .values()
+            .filter(|row| since.is_none_or(|n| row.revision > n))
+            .map(|row| row.route.clone())
+            .collect::<Vec<_>>()
+    });
     drop(index);
+    if fill && let (Some(day), Some(server)) = (roster.day.upgrade(), roster.server.upgrade()) {
+        super::start_scan(server, dsp.clone(), day);
+    }
     Ok(LiveOverview {
         updated_at: roster.updated,
         cursor,
+        base: since.and(after).map(str::to_owned),
+        refreshing: fill,
+        package_issues,
         loaded,
         left,
         completed,
@@ -109,10 +287,26 @@ pub(crate) fn read(
                         .stops
                         .iter()
                         .filter(|p| view == "all" || p.state == "issue")
-                        .cloned()
+                        .map(|p| LiveMapStop {
+                            id: p.id.clone(),
+                            number: p.number,
+                            address: p.address.clone(),
+                            position: p.position.clone(),
+                            state: p.state,
+                            reason: p.reason.clone(),
+                            exceptions: if view == "issues" {
+                                p.exceptions.clone()
+                            } else {
+                                None
+                            },
+                        })
                         .collect(),
                 })
                 .collect()
         }),
     })
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/overview.rs"]
+mod tests;
