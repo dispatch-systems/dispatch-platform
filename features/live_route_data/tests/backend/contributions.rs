@@ -74,16 +74,14 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
         write(&data),
         json!([[-121.0, 38.0, "123 Ring Road", "South Gate", "CA", "90000"]])
     );
-    for line in [
-        "123 Back Bay Road",
-        "123 N Back Bay Road",
-        "123 Front Range Drive",
+    for (line, name) in [
+        ("123 Back Bay Road", "BACK BAY RD"),
+        ("123 N Back Bay Road", "N BACK BAY RD"),
+        ("123 Front Range Drive", "FRONT RANGE DR"),
     ] {
         data["addresses"][0]["address1"] = json!(line);
-        assert_eq!(
-            write(&data),
-            json!([[-121.0, 38.0, line, "South Gate", "CA", "90000"]])
-        );
+        let proof = crypto::sha(format!("123|{name}|SOUTH GATE|CA|90000"));
+        assert_eq!(write(&data), json!([[-121.0, 38.0, proof]]));
     }
     for (line, city) in [
         ("123 Example Road", "Example Do Not Ring"),
@@ -92,6 +90,10 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
         ("123 Ring Road", "Example Meet At Back Gate"),
         ("123 Park In Back Alley", "Example"),
         ("123 Park In Back-Right Alley", "Example"),
+        ("123 Back Right Alley", "Example"),
+        ("123 Back Porch Via Alley", "Example"),
+        ("123 N Front Left Way", "Example"),
+        ("123 Example Road", "Example Back-Right"),
         ("123 Use-Front Alley", "Example"),
         ("123 Deliver In Front Lane", "Example"),
         ("123 Example Road", "Example Ring Bell"),
