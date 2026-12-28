@@ -176,7 +176,7 @@ function markerBand(
   prefix: string,
   source: string,
   dark: boolean,
-  filter?: FilterSpecification,
+  filter?: ExpressionSpecification,
   highlighted = false,
 ): LayerSpecification[] {
   const card = dark ? '#171c26' : '#ffffff';

@@ -57,7 +57,7 @@ export function useFleetMap(
   const local = useMemo(() => (sample ? example(sample, details) : undefined), [sample, details]);
   const result = useOverview(data, mode, !open);
   const index = local ?? result.data;
-  const drivers = sample?.drivers ?? data.drivers;
+  const drivers = sample?.drivers ?? data.assignments;
   const points = useMemo(() => {
     if (!details || !index?.routes) return [];
     const byId = new Map(drivers.map((d) => [d.id, d]));
@@ -70,9 +70,10 @@ export function useFleetMap(
         if (mode === 'issues' && stop.state !== 'issue') continue;
         if (
           !matched &&
-          !stop.address?.toLowerCase().includes(query) &&
-          !String(stop.number).startsWith(query.replace(/^#/, '')) &&
-          !stop.reason?.toLowerCase().replaceAll('_', ' ').includes(query)
+          (mode !== 'issues' ||
+            (!stop.address?.toLowerCase().includes(query) &&
+              !String(stop.number).startsWith(query.replace(/^#/, '')) &&
+              !stop.reason?.toLowerCase().replaceAll('_', ' ').includes(query)))
         )
           continue;
         pins.push({
@@ -145,7 +146,10 @@ export function OverviewControls({
             <button key={key} type="button" aria-pressed={mode === key} onClick={() => change(key)}>
               <Icon size={15} />
               {modeNames[key]}
-              <b>{key !== 'drivers' && count && !index?.loaded ? '–' : (counts[key] ?? 0)}</b>
+              <b>
+                {key !== 'drivers' && count && !index?.loaded ? '–' : (counts[key] ?? 0)}
+                {key !== 'drivers' && !!index?.loaded && !all && '+'}
+              </b>
             </button>
           );
         })}

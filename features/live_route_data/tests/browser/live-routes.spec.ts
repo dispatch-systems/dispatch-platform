@@ -14,6 +14,7 @@ import {
 } from '../../../../core/shell/tests/support/fixtures.js';
 import type {
   LiveDriver,
+  LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
   LiveRoutes,
@@ -756,7 +757,7 @@ test('a driver click takes over the early read and frames deliveries without the
         completed: 0,
         issues: 0,
         routes: [],
-      },
+      } satisfies LiveOverview,
     }),
   );
   const map = await openMap(page, dispatch);

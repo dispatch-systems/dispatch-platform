@@ -379,11 +379,12 @@ export const RouteMap = memo(function RouteMap({
   const fleetCamera = useRef<FleetCamera>(undefined);
   const pendingCamera = useRef<CameraTarget>(undefined);
 
+  const fleetDrivers = overview ? undefined : drivers;
   const { markersGeoJson, byId } = useMemo(() => {
     const features: MarkerFeature[] = [];
     const lookup = new Map<string, MarkerRecord>();
     const nextId = nextStop(stops)?.id;
-    for (const d of driver ? [driver] : overview ? [] : drivers) {
+    for (const d of driver ? [driver] : (fleetDrivers ?? [])) {
       if (!valid(d.position)) continue;
       const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
       const kind = driver ? 'van' : 'driver';
@@ -444,14 +445,14 @@ export const RouteMap = memo(function RouteMap({
         : EMPTY_GEOJSON,
       byId: lookup,
     };
-  }, [drivers, driver, stops, overview, mode]);
+  }, [fleetDrivers, driver, stops, overview, mode]);
 
   const fitted = useMemo<(LivePoint | null)[]>(
     () =>
       driver
         ? [driver.position, ...stops.map((s) => s.position)]
-        : (overview ?? drivers).map((d) => d.position),
-    [driver, drivers, stops, overview],
+        : (overview ?? fleetDrivers ?? []).map((d) => d.position),
+    [driver, fleetDrivers, stops, overview],
   );
 
   const locInfo = useMemo(

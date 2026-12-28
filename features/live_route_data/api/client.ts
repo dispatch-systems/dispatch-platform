@@ -56,7 +56,7 @@ function nextSnapshot(signal: AbortSignal) {
   });
 }
 
-export type FleetView = LiveRoutes & { active: AbortSignal };
+export type FleetView = LiveRoutes & { active: AbortSignal; assignments: LiveDriver[] };
 
 export type FleetMode = 'drivers' | 'all' | 'issues';
 
@@ -93,6 +93,7 @@ export function useFleet() {
   const [error, setError] = useState('');
   useEffect(() => {
     let current: LiveRoutes | undefined;
+    let assignments: LiveDriver[] = [];
     let active = new AbortController();
     let snapshot = true;
     let fallback = false;
@@ -100,6 +101,7 @@ export function useFleet() {
     const clear = () => {
       clearTimeout(expire);
       current = undefined;
+      assignments = [];
       setData(undefined);
     };
     const poll = longPoll(
@@ -109,6 +111,7 @@ export function useFleet() {
           const result = await api<LiveRoutes>(fleet, undefined, signal);
           if (signal.aborted) return;
           current = result;
+          assignments = result.drivers;
           snapshot = false;
         } else {
           const update = await api<LiveUpdates>(
@@ -118,9 +121,11 @@ export function useFleet() {
           );
           if (signal.aborted || !current) return;
           current = applyPositions(current, update);
+          if (update.fleet) assignments = update.fleet.drivers;
           fallback = false;
         }
-        if (current !== previous) setData({ ...current, active: active.signal });
+        // GPS-only changes must not rebuild the entire fleet's stop map.
+        if (current !== previous) setData({ ...current, assignments, active: active.signal });
         setError('');
         clearTimeout(expire);
         // A lost connection must not leave a frozen map on screen indefinitely.
