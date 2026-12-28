@@ -398,9 +398,10 @@ impl Release<'_> {
         Ok(())
     }
     /// Sets aside a release that was never published, so another can take its place. Its
-    /// GitHub draft is deleted: a draft has no tag, and Production never sees one. Its notes,
-    /// prepared directory and journal move to `superseded/` rather than being deleted.
-    pub(super) fn supersede(&self) -> Result<()> {
+    /// GitHub draft is deleted: a draft has no tag, and Production never sees one. Its prepared
+    /// directory and journal, and its `notes` when asked, move to `superseded/` rather than
+    /// being deleted.
+    pub(super) fn supersede(&self, notes: bool) -> Result<()> {
         if let Some(release) = self.listed_release()? {
             require(
                 release["draft"] == true,
@@ -424,7 +425,11 @@ impl Release<'_> {
         io::private_directory(&target)?;
         // Only the directory and journal mark a release unpublished, so they move last: a
         // run interrupted here leaves this release for the next one to set aside.
-        for path in [self.notes.clone(), self.output.clone(), self.journal_path()] {
+        let notes = notes.then(|| self.notes.clone());
+        for path in notes
+            .into_iter()
+            .chain([self.output.clone(), self.journal_path()])
+        {
             if path.try_exists()? {
                 fs::rename(&path, target.join(path.file_name().ok_or("Invalid path")?))?;
             }
