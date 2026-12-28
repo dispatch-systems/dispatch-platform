@@ -27,13 +27,18 @@ impl Updater<'_> {
             &json!({"tag":release["tag_name"],"digest":current.digest,"checkedAt":self.system.now()}),
         )
     }
-    /// Whether this tick tried: not while it waits out the delay after a failed attempt.
-    pub(super) fn update_production(&self) -> Result<bool> {
+    /// Installs the release `named`, or on a tick, which names none, the latest. Answers whether
+    /// it tried: a tick doesn't while it waits out the delay after a failed attempt.
+    pub(super) fn update_production(&self, named: Option<&str>) -> Result<bool> {
         // Checked on every tick, so a missing tool is reported before a release needs it.
         require(
             self.system.executable(Path::new(GH)),
             &format!("Production's updater needs {GH}"),
         )?;
+        if let Some(version) = named {
+            self.install(&format!("releases/tags/v{version}"))?;
+            return Ok(true);
+        }
         // Nothing new since the last full check: the recorded digest tells, so the runtime is
         // hashed again only once there may be something to do, at least every ten minutes.
         if self.settled(&artifact::manifest(&self.active)?.digest) {
@@ -44,7 +49,7 @@ impl Updater<'_> {
         if self.system.now() < pending["retryAt"].as_f64().unwrap_or(f64::NEG_INFINITY) {
             return Ok(false);
         }
-        let result = self.install_latest();
+        let result = self.install("releases/latest");
         if result.is_ok() {
             if retry.try_exists()? {
                 fs::remove_file(&retry)?;
@@ -62,9 +67,11 @@ impl Updater<'_> {
         }
         result.map(|()| true)
     }
-    fn install_latest(&self) -> Result<()> {
+    /// Installs the release GitHub answers at `endpoint` when it's newer than the one running,
+    /// once everything of it is verified.
+    fn install(&self, endpoint: &str) -> Result<()> {
         let current = artifact::verify(&self.active, None)?;
-        let release = releases::public_github(self.system, "releases/latest")?;
+        let release = releases::public_github(self.system, endpoint)?;
         require(
             release["immutable"] == true,
             "Production release must be immutable",
@@ -193,7 +200,7 @@ impl Updater<'_> {
         artifact::verify(&candidate, Some(&commit))?;
         let manifest = artifact::stamp(&candidate, &commit, &selected)?;
         require(published == manifest, "Published release inventory differs")?;
-        if releases::public_github(self.system, "releases/latest")?["id"] != release["id"] {
+        if releases::public_github(self.system, endpoint)?["id"] != release["id"] {
             return Ok(());
         }
         if let Err(error) = self.activate(&candidate, &commit) {

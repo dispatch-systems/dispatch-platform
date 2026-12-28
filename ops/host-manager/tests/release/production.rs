@@ -75,6 +75,30 @@ fn production_problems_hold_publication_until_fixed_and_rerun() {
 }
 
 #[test]
+fn production_is_told_to_install_the_release_and_installs_it_by_itself_when_that_fails() {
+    for failure in [None, Some("tell")] {
+        let f = Fixture::new();
+        f.draft();
+        let release = f.release();
+        if let Some(point) = failure {
+            f.system.fail(point);
+        }
+        assert_eq!(
+            release.execute(Stage::Publish, None).unwrap()["stage"],
+            "complete"
+        );
+        // Told once, by its version, in a unit a dropped connection leaves running.
+        let calls = f.system.calls.borrow();
+        let told: Vec<_> = calls
+            .iter()
+            .filter_map(|call| call.last().filter(|script| script.contains("systemd-run")))
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert!(told[0].contains("host production --root \"$public\" --release 1.0.0"));
+    }
+}
+
+#[test]
 fn production_log_warnings_errors_and_failed_migrations_are_reported_after_the_install() {
     let f = Fixture::new();
     f.system.log.replace(vec![

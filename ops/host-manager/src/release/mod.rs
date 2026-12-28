@@ -31,11 +31,11 @@ use std::{
 const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --root CHECKOUT
   publish   Release main's head: run its own checks, which build or carry its Production
             relay app and reuse the tests main's checks passed for the commit, require Dev
-            serving the commit, publish the release once Production can take it, verify
-            Production installs it and report what its log shows (the default). A release
-            that brings migrations publishes only after a backup made for it in the last six
-            hours, and once a copy of that backup starts under the release's backend on
-            Dev in an isolated sandbox.
+            serving the commit, publish the release once Production can take it, tell
+            Production to install it, verify it did and report what its log shows (the
+            default). A release that brings migrations publishes only after a backup made for
+            it in the last six hours, and once a copy of that backup starts under the release's
+            backend on Dev in an isolated sandbox.
             --backup takes that backup when it's missing, as backup does, once Production
             passes its checks, then publishes. It stops Production for about a second, so pass
             it only with the owner's approval.
@@ -398,6 +398,7 @@ impl<'a> Release<'a> {
         let prepared = self.prepared(None)?;
         self.record_commit(&prepared.commit)?;
         let (release, backup) = self.publish(&prepared)?;
+        self.tell_production();
         self.verify_production(&prepared, &release)?;
         let (log, slack) = self.check_installed(&release)?;
         self.clean()?;

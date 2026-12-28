@@ -941,6 +941,47 @@ fn production_download_rechecks_publication_and_records_failed_release() {
     }
 }
 #[test]
+fn production_installs_the_release_it_is_told_of_before_github_calls_it_the_latest() {
+    let f = Fixture::new(Environment::Production);
+    f.running_latest();
+    let u = f.updater();
+    // Its last tick found nothing newer, and another would neither: GitHub still answers the one
+    // before as the latest.
+    u.run_locked().unwrap();
+    u.run_locked().unwrap();
+    f.assert_old();
+    let release = f.production_release();
+    let tag = format!("https://api.github.com/repos/{REPOSITORY}/releases/tags/v0.1.1");
+    // One it can't verify is refused, and leaves the ticks as they were.
+    let mut mutable = release.clone();
+    mutable["immutable"] = json!(false);
+    f.system.reply(&tag, vec![mutable]);
+    let error = u.install_release("0.1.1").unwrap_err().to_string();
+    assert!(error.contains("must be immutable"), "{error}");
+    f.assert_old();
+    assert!(!u.platform.join("production-update-retry.json").exists());
+    f.system.reply(&tag, vec![release]);
+    u.install_release("0.1.1").unwrap();
+    assert_eq!(artifact::verify(&u.active, None).unwrap(), f.new_manifest);
+    // Ticks that still see the older one as the latest leave the new one running, and told
+    // again it has nothing to do.
+    let actions = f.system.actions();
+    u.run_locked().unwrap();
+    u.install_release("0.1.1").unwrap();
+    assert_eq!(f.system.actions(), actions);
+    assert!(!u.failure_file.exists());
+}
+#[test]
+fn a_release_told_to_production_waits_for_the_tick_running() {
+    let f = Fixture::new(Environment::Production);
+    let u = f.updater();
+    let tick = fs::File::create(u.platform.join("production-update.lock")).unwrap();
+    fs2::FileExt::try_lock_exclusive(&tick).unwrap();
+    let error = u.install_release("0.1.1").unwrap_err().to_string();
+    assert!(error.contains("still running"), "{error}");
+    assert!(f.system.actions().is_empty());
+}
+#[test]
 fn production_installs_releases_published_under_either_repository_name() {
     // A release can report asset URLs under the name the repository had when it was made.
     let moved = "dillonlille/dispatch-platform";
