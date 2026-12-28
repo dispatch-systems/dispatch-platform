@@ -402,13 +402,13 @@ impl<'a> Release<'a> {
         let commit = self.resolve(requested)?;
         for version in unpublished(&self.directory, &all_releases(self.system)?)? {
             let other = self.other(&version);
-            if version == self.version
-                && other.journal()?.commit.as_deref() == Some(&commit)
-                && !other.outdated()?
-            {
+            let same =
+                version == self.version && other.journal()?.commit.as_deref() == Some(&commit);
+            if same && !other.outdated()? {
                 continue;
             }
-            other.supersede()?;
+            // Prepared again, the same commit keeps the notes written for it.
+            other.supersede(!same)?;
         }
         Ok(())
     }

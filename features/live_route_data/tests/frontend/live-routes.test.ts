@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyDetail } from '../../api/detail.js';
+import { applyDetail, applyOverview } from '../../api/detail.js';
+import type { LiveOverview } from '../../api/index.js';
 import type { LiveDriver, LiveParcel, LiveRoutePatch, LiveStop } from '../../api/index.js';
 import {
   deliveryScans,
@@ -20,6 +21,54 @@ import {
   valid,
   visibleStops,
 } from '../../frontend/model.js';
+
+test('progressive results keep existing routes, clear resolved issues and reject a stale base', () => {
+  const one = {
+    id: 'first',
+    assignmentAt: 1,
+    stops: [
+      {
+        id: 's',
+        state: 'issue' as const,
+        number: 1,
+        position: null,
+        address: null,
+        reason: 'MISSING',
+      },
+    ],
+  };
+  const two = { ...one, id: 'second' };
+  const base: LiveOverview = {
+    cursor: 'a',
+    updatedAt: 1,
+    loaded: 1,
+    left: 0,
+    completed: 0,
+    issues: 1,
+    packageIssues: 1,
+    refreshing: true,
+    routes: [one],
+  };
+  const delta = {
+    ...base,
+    base: 'a',
+    cursor: 'b',
+    loaded: 2,
+    issues: 2,
+    packageIssues: 2,
+    routes: [two],
+  };
+  const full = applyOverview(base, delta);
+  assert.deepEqual(full?.routes, [one, two]);
+  const cleared = { ...base, base: 'b', cursor: 'c', loaded: 2, routes: [{ ...one, stops: [] }] };
+  assert.deepEqual(applyOverview(full, cleared)?.routes, [...cleared.routes, two]);
+  assert.equal(applyOverview(base, cleared), undefined);
+  assert.equal(applyOverview({ ...base, updatedAt: 2 }, delta), undefined);
+  assert.equal(
+    applyOverview(full, { ...cleared, routes: [{ ...one, assignmentAt: 3 }] }),
+    undefined,
+  );
+});
 
 const baseParcel: LiveParcel = {
   id: '1',

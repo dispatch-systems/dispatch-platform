@@ -305,6 +305,37 @@
   border-bottom: 1px solid var(--border);
   text-align: left;
 }
+.lr-tabs.lr-issue-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 10px;
+}
+.lr-tabs.lr-issue-filters button {
+  padding: 5px 6px;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.lr-tabs.lr-issue-filters button[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--selection);
+}
+.lr-package-issue {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.lr-package-issue .lr-issue-tag {
+  white-space: normal;
+}
 .lr-fleet .lr-stop-row[aria-pressed='true'] {
   background: var(--selection);
 }

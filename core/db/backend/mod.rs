@@ -20,7 +20,7 @@ pub use row::{FromRow, Row};
 pub use schema::{
     DATABASES as CORE_DATABASES, MIGRATIONS as CORE_MIGRATIONS, TABLES as CORE_TABLES,
 };
-pub use store::{CACHE, DspLease, Store};
+pub use store::{CACHE, DspLease, HOUSE_NUMBERS, Store};
 pub fn identifier(value: &str, prefix: &str) -> bool {
     value
         .strip_prefix(prefix)
