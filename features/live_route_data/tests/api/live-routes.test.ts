@@ -118,7 +118,12 @@ test('the live map and a selected route require the separate part and permission
   assert.equal((await owner.get(layer + '/17/0/0')).status, 404);
   assert.equal((await owner.get(layer + '/16/0/0')).status, 404);
   assert.equal((await owner.get(layer + '/14/065/2')).status, 404);
+  assert.equal((await owner.get(layer + '/15/0/0')).status, 404);
+  // An empty pair remains valid within a sparse catalog.
+  const sparse = { ...overlay, bounds: [0, 0, 2895, 5981] };
+  writeFileSync(join(directory, 'current.json'), JSON.stringify(sparse));
   const absent = await f.raw(layer + '/15/0/0', undefined, owner.headers);
+  activate(overlay.base);
   assert.equal(absent.status, 200);
   assert.deepEqual(Buffer.from(await absent.arrayBuffer()), Buffer.alloc(4));
   for (const url of [current, privateLabel, privateDetail]) {

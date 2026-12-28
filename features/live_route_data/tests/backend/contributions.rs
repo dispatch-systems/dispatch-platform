@@ -17,7 +17,7 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     batch.store().unwrap();
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     fs::write(dir.path().join("enabled"), "").unwrap();
-    let mut task = json!({"addressId":"home","taskState":"DELIVERED","taskType":"DROP_OFF","executionStatus":"COMPLETE","addressTypeInfo":"RESIDENTIAL,STREET_DELIVERY","trackingId":"private","latitude":10});
+    let mut task = json!({"taskId":"a","addressId":"home","taskState":"DELIVERED","taskType":"DROP_OFF","executionStatus":"COMPLETE","addressTypeInfo":"RESIDENTIAL,STREET_DELIVERY","trackingId":"private","latitude":10});
     let mut data = json!({"addresses":[{"addressId":"home","geocode":{"longitude":-121,"latitude":38},
         "address1":"123 Example Road","city":"Example","state":"CA","postalCode":"90000",
         "name":"private","instructions":"private"}],
@@ -37,6 +37,15 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     );
     data["addresses"][0]["address2"] = json!("unit 2");
     assert_eq!(write(&data), json!([[-121.0, 38.0, "", "", "", ""]]));
+    let mut foreign = task.clone();
+    foreign["transporterId"] = json!("other");
+    data["itineraryDetails"]["stops"] = json!([{"tasks":null},{},{"tasks":[foreign]}]);
+    assert_eq!(write(&data), json!([]));
+    let mut corrected = task.clone();
+    corrected["taskState"] = json!("FAILED");
+    data["itineraryDetails"]["stops"] = json!([{"sequenceNumber":"1","tasks":[corrected,task]},
+        {"sequenceNumber":1,"tasks":[{"taskId":"b","taskType":"DROP_OFF","taskState":"DELIVERED","executionStatus":"COMPLETE","addressId":"home"}]}]);
+    assert_eq!(write(&data), json!([]));
     task["taskState"] = json!("FAILED");
     data["itineraryDetails"]["stops"][0]["tasks"] = json!([task]);
     assert_eq!(write(&data), json!([]));

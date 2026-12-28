@@ -5,7 +5,7 @@ use dispatch_core::foundation::crypto;
 use dispatch_cortex::routes::ItineraryCapture;
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -67,7 +67,7 @@ impl Batch {
             .detail
             .text()
             .map_err(|_| io::ErrorKind::InvalidData)?;
-        let data = project(&serde_json::from_str(&text)?)?;
+        let data = project(&serde_json::from_str(&text)?, &self.capture.transporter_id)?;
         if data.len() > 1024 * 1024 {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -128,12 +128,29 @@ fn eligible(a: &Value, t: &Value) -> bool {
         })
 }
 
-fn project(body: &Value) -> io::Result<Vec<u8>> {
+fn list(value: &Value) -> io::Result<&[Value]> {
+    match value {
+        Value::Null => Ok(&[]),
+        Value::Array(rows) => Ok(rows),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+fn identifier(value: &Value) -> Option<String> {
+    match value {
+        Value::Number(n) => Some(n.to_string()),
+        Value::String(s)
+            if !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control) =>
+        {
+            Some(s.clone())
+        }
+        _ => None,
+    }
+}
+
+fn project(body: &Value, transporter: &str) -> io::Result<Vec<u8>> {
     let mut addresses = HashMap::new();
-    for a in body["addresses"]
-        .as_array()
-        .ok_or(io::ErrorKind::InvalidData)?
-    {
+    for a in list(&body["addresses"])? {
         if let Some(id) = a["addressId"].as_str().filter(|s| !s.is_empty()) {
             addresses
                 .entry(id)
@@ -142,11 +159,30 @@ fn project(body: &Value) -> io::Result<Vec<u8>> {
         }
     }
     let mut rows = Vec::new();
-    for stop in body["itineraryDetails"]["stops"]
-        .as_array()
-        .ok_or(io::ErrorKind::InvalidData)?
-    {
-        for task in stop["tasks"].as_array().ok_or(io::ErrorKind::InvalidData)? {
+    // Mirror Routes' itinerary identity rules, including rescues. The first
+    // owned copy wins even when it is a cancellation or a failed delivery.
+    let mut stops = HashSet::new();
+    let mut tasks = HashSet::new();
+    for (index, stop) in list(&body["itineraryDetails"]["stops"])?.iter().enumerate() {
+        let n = &stop["sequenceNumber"];
+        let id = identifier(&stop["stopId"])
+            .or_else(|| {
+                n.as_f64()
+                    .or_else(|| n.as_str()?.trim().parse::<f64>().ok())
+                    .map(|v| format!("seq-{}", v.round() as i64))
+            })
+            .unwrap_or_else(|| format!("index-{index}"));
+        if !stops.insert(id) {
+            continue;
+        }
+        for task in list(&stop["tasks"])? {
+            if task["transporterId"]
+                .as_str()
+                .is_some_and(|t| t != transporter)
+                || !identifier(&task["taskId"]).is_some_and(|id| tasks.insert(id))
+            {
+                continue;
+            }
             if task["taskType"] != "DROP_OFF"
                 || task["taskState"] != "DELIVERED"
                 || task["executionStatus"] != "COMPLETE"
