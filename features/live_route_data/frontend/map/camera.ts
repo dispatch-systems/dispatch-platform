@@ -52,6 +52,14 @@ export function moveCamera(
   return target;
 }
 
+// The fleet has a second row of controls. Measure it so wrapped counts
+// and compact screens leave room for the topmost bubble.
+function topInset(container: HTMLElement) {
+  const controls = container.parentElement?.querySelector<HTMLElement>('.lr-map-top');
+  const bottom = controls ? controls.offsetTop + controls.offsetHeight : 0;
+  return Math.min(container.clientHeight * 0.4, bottom + 24);
+}
+
 /** The camera moves. Every dot, including coincident stops, stays at its given coordinate. */
 export function focus(
   map: MapLibreMap,
@@ -65,7 +73,7 @@ export function focus(
 
   const places = points.filter(valid);
   const compact = width < 580 || height < 470;
-  const top = compact ? 66 : 86;
+  const top = topInset(container);
   const [right, bottom, left] = compact ? ([48, 36, 25] as const) : ([74, 54, 54] as const);
   let target: CameraTarget;
   if (places.length === 1) {
@@ -99,15 +107,19 @@ export function reveal(map: MapLibreMap, point: LivePoint): CameraTarget | undef
   const lngLat: [number, number] = [point.longitude, point.latitude];
   const pixel = map.project(lngLat);
   const marginX = Math.min(48, width * 0.15);
-  const marginTop = Math.min(86, height * 0.2);
-  const marginBottom = Math.min(48, height * 0.15);
+  const marginTop = topInset(container);
+  const card = container.parentElement?.querySelector<HTMLElement>('.lr-fleet-card');
+  const bottom = card ? card.offsetTop - 20 : height - Math.min(48, height * 0.15);
   if (
     pixel.x >= marginX &&
     pixel.x <= width - marginX &&
     pixel.y >= marginTop &&
-    pixel.y <= height - marginBottom
+    (pixel.y <= bottom || (card && pixel.x > card.offsetLeft + card.offsetWidth + 20))
   ) {
     return undefined;
   }
-  return moveCamera(map, { center: lngLat, zoom: map.getZoom() }, 350, easeOut);
+  const center = card
+    ? map.unproject([pixel.x, pixel.y + (height - marginTop - bottom) / 2]).toArray()
+    : lngLat;
+  return moveCamera(map, { center, zoom: map.getZoom() }, 350, easeOut);
 }

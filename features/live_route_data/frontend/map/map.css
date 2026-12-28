@@ -219,6 +219,9 @@
   justify-items: start;
   gap: 8px;
 }
+.lr-map-top:has(.lr-views) {
+  grid-template-rows: minmax(48px, auto) auto;
+}
 .lr-views {
   position: relative;
   display: grid;
@@ -459,6 +462,10 @@
     top: 10px;
     left: 10px;
     max-width: calc(100% - 20px);
+  }
+  .lr-map-top:has(.lr-views) {
+    grid-template-rows: minmax(44px, auto) auto;
+    gap: 5px;
   }
   .lr-credit {
     font-size: 9px;
