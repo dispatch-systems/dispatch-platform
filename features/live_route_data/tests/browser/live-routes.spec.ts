@@ -258,6 +258,11 @@ test.describe('copying a map address', () => {
     await expect(card).toContainText(/Nearby · [0-9]+ ft/);
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(card).toContainText('2102 N LARK PL');
+    // The house is already visible. A desktop selection must not pan the
+    // viewport, even when the inner canvas wrapper has no layout height.
+    const marker = (await map.locator('.lr-address-pin').boundingBox())!;
+    expect(Math.abs(marker.y + marker.height / 2 - y)).toBeLessThan(20);
+    expect(Math.abs(marker.x + marker.width / 2 - x)).toBeLessThan(20);
     // Headless Chromium denies clipboard writes by default. Limit this to the test DSP.
     await page
       .context()

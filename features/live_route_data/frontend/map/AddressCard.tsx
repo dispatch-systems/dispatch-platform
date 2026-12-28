@@ -39,7 +39,7 @@ export function AddressCard({
     const pin = marker.current;
     const panel = card.current;
     if (!scene || !nearby || !pin || !panel) return;
-    const canvas = scene.getCanvasContainer();
+    const canvas = scene.getContainer();
     const bottom = panel.offsetWidth === canvas.clientWidth ? panel.offsetTop : canvas.clientHeight;
     const projected = scene.project(nearby);
     const overflow = (value: number, limit: number) =>
