@@ -69,7 +69,14 @@ export async function nearby(
         key,
         other && (other.street !== line || other.locality !== locality)
           ? null
-          : { parkLine: other ? undefined : p.parkLine, street: line, locality, x: px, y: py, d },
+          : {
+              parkLine: other && other.parkLine !== p.parkLine ? undefined : p.parkLine,
+              street: line,
+              locality,
+              x: px,
+              y: py,
+              d,
+            },
       );
     }
   }

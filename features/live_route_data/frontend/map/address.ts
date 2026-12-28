@@ -311,9 +311,11 @@ export function buildings(tile: Tile) {
             ))
         )
           return;
-        const preferred = candidates.length === 1 && candidates[0]!.parkLine;
+        const { x, y, parkLine } = candidates[0]!;
+        const preferred =
+          parkLine && candidates.every((q) => q.x === x && q.y === y && q.parkLine === parkLine);
         return {
-          street: preferred || number + ' ' + street,
+          street: preferred ? parkLine : number + ' ' + street,
           locality: city + ', ' + state + ' ' + zip,
         };
       },

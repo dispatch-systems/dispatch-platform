@@ -300,6 +300,12 @@ test('a verified park address changes only the copy text at its exact public poi
     street: '5200 N MAIN RD SPC 12',
     locality: 'Test, OR 97000',
   });
+  const corroborated = (x: number) => ({
+    ...addresses(at(address, 150.5), at({ ...address, local: true }, x)),
+    extra: shared.extra,
+  });
+  assert.equal(hit.resolve([corroborated(150.5)], [labels('12')])?.street, '5200 N MAIN RD SPC 12');
+  assert.equal(hit.resolve([corroborated(151)], [labels('12')])?.street, '12 Example St');
   assert.equal(hit.resolve([shared], [labels('5200')]), undefined);
   assert.equal(hit.resolve([{ ...addresses(), extra: shared.extra }], [labels('12')]), undefined);
   const plain = '12 Example St';
@@ -325,7 +331,7 @@ test('nearby keeps the public distance, honors vetoes and drops park text on a p
       async (x, y) => {
         if (x !== center)
           return { ...addresses(), x, y, extra: complete ? new ArrayBuffer(0) : undefined };
-        const items = [point(22, 1800)];
+        const items = [point(22, 1800), point(22, 1800, { ...address, local: true })];
         if (conflict) items.push(point(22, 1800, { ...address, number: '13' }));
         return { ...addresses(...items), x, y, extra };
       },
