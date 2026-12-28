@@ -104,7 +104,18 @@ start a collection. The live reader runs through core's live readers
   identical mapped stops including their parcels and ETAs. `detail_skip_candidates`
   counts stable load, progress, remaining, issue, pace and finish signals.
   `detail_skip_misses` counts candidates whose mapped stops actually changed.
-  These counters never decide whether to fetch an itinerary. They require no probes.
+  `detail_expanded_candidates` also requires matching task, driver and stop event
+  timestamps, execution state, detailed progress, issue categories and pause and
+  sequence signals. Missing key events or counts rule out a prediction.
+  `detail_refreshes` counts first reads of a poll carrying the last viewed cursor
+  and assignment. `detail_would_skip` simulates skipping one of those reads on an
+  expanded match, always checking again on the next poll. `detail_would_miss` counts
+  proposed skips that would hide a mapped change or a different route or task key.
+  The overlapping `detail_changed_*` counts break these misses down by routing
+  (including membership changes), delivery, issue, ETA and tote. They count reads,
+  not individual packages. Other changes still count toward the total.
+  Only the first fetch per itinerary per poll counts. A background fetch or first
+  open cannot be a simulated skip. All reads still happen, with no extra probes.
   These counts contain no coordinates, package numbers, contact details or task text.
 - **Data:** none of its own: live route data and historical route data are Routes'.
 - No extra upkeep or environment settings.
@@ -121,7 +132,9 @@ the dashboard read cache or browser.
   reattempts, missing packages and returns. Detailed issues are grouped by stop.
 - GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
   replaces the list. GPS-only changes replace just its position layer. Visibility and
-  network changes cancel the wait. A failed subscription falls back to a fresh snapshot.
+  network changes cancel the wait. On return the map checks the current assignment
+  in one Dispatch snapshot before refreshing the open itinerary. A continuing view
+  keeps its patch cursor. A failed subscription falls back to a fresh snapshot.
   While viewed, an eligible fleet shares one native locationUpdate POST every 30 seconds
   or slower under account throttling. The current driver's last valid reading survives
   partial failures for up to five minutes. Assignment changes discard that position.
@@ -141,13 +154,16 @@ the dashboard read cache or browser.
   roster after admission and before returning data. A missing, stale or foreign route returns 404.
   The reader caches up to 32 opened itineraries per poll across viewers, answering cached hits
   without waiting on other viewers' reads, and clears them on the next poll or a person challenge.
+  Opening a background result promotes it. Background tote reads can replace only
+  unviewed details. If all 32 have been viewed, tote capture still proceeds.
   Waiting and reading together have a twelve-second limit. Throttling slows the account's reads.
   A person challenge leaves the connection to its owner as on a list read. No browser opens for a
   selection.
   The map sends the assignment timestamp on detail and stop requests. A changed
   assignment returns 404. With an `after` cursor, the server can send changed stops
   and compact estimated-time updates against that exact version. It holds one
-  previous poll of bounded comparison bases in memory. A missing base or changed
+  previous poll of bounded comparison bases in memory. Previous task keys are for
+  comparison only. Stop lookups always use current membership. A missing base or changed
   stop order returns the full route. The client retries a mismatched patch once
   without a cursor. A hydrated tote or note gets a fresh cursor too.
   Viewers share transient failures per load and endpoint with a one-second retry
@@ -169,6 +185,11 @@ the dashboard read cache or browser.
   itinerary open. Only missing task and type pairs are requested again.
   Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
   foreground retry, with another background attempt on a later poll after five minutes.
+  If a pending load lacks its RMS route ID, retry in five minutes, or ten minutes
+  for a quiet, not-yet-departed route more than five minutes before its wave.
+  A change of wave, activity, departure, rescue, load change or reaching the
+  five-minute window wakes the background work on the next roster. An interactive
+  read can find the missing ID sooner. Other failure cooldowns are unchanged.
   The last interactive waiter resumes interrupted background work. Unanswered
   task references follow a continuous load across polls, separate from the
   current stop index. A fresh itinerary supersedes them. Confirmed tasks need

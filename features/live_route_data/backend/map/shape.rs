@@ -120,8 +120,76 @@ impl Load {
     }
 }
 
+// Missing document IDs before departure are common. Only lengthen the retry
+// while the lists positively identify a quiet route well before its wave.
+fn quiet_wave(row: &Value, now: i64) -> Option<i64> {
+    let wave = stamp(&row["waveStartTime"])?;
+    let progress = &row["stopProgress"];
+    let packages = row["packageSummary"].as_object()?;
+    (row["executionStatus"] == "NOT_DEPARTED"
+        && (300_001..=86_400_000).contains(&wave.saturating_sub(now))
+        && row["projectedCompletionTime"].is_null()
+        && row["transporterTimeAttributes"]["actualDepartureTime"].is_null()
+        && row["latestTaskExecutionTime"].is_null()
+        && row["lastDriverEventTime"].is_null()
+        && row["lastStopExecutionTime"].is_null()
+        && count(&row["completedLocations"]) == Some(0)
+        && count(&progress["completed"]) == Some(0)
+        && count(&progress["inProgress"]) == Some(0)
+        && count(&row["packageSummary"]["REMAINING"])? > 0
+        && packages
+            .iter()
+            .all(|(k, v)| k == "REMAINING" || count(v) == Some(0))
+        && row["rescueActions"].as_array().is_some_and(Vec::is_empty))
+    .then_some(wave)
+}
+
+// Only make a prediction when the key events and counts are known. Keep
+// individual categories because a return can replace a missing package.
+fn activity(row: &Value) -> Option<Vec<Value>> {
+    for field in [
+        "latestTaskExecutionTime",
+        "lastDriverEventTime",
+        "lastStopExecutionTime",
+    ] {
+        stamp(&row[field])?;
+    }
+    for field in ["completedLocations", "totalLocations", "totalPackages"] {
+        count(&row[field])?;
+    }
+    count(&row["packageSummary"]["REMAINING"])?;
+    count(&row["stopProgress"]["completed"])?;
+    count(&row["stopProgress"]["total"])?;
+    row["executionStatus"].as_str()?;
+    Some(
+        [
+            "latestTaskExecutionTime",
+            "lastDriverEventTime",
+            "lastStopExecutionTime",
+            "lastStopExecutionType",
+            "completedLocations",
+            "completedGroupStops",
+            "executionStatus",
+            "progressStatus",
+            "packageSummary",
+            "stopProgress",
+            "routePauseStatus",
+            "routePauseEvents",
+            "sequenceEditInfo",
+            "stopsImpacted",
+            "packagesImpacted",
+            "waveStartTime",
+        ]
+        .into_iter()
+        .map(|field| row[field].clone())
+        .collect(),
+    )
+}
+
 pub(super) struct Driver {
     load: Load,
+    pub quiet_wave: Option<i64>,
+    pub signals: Option<Vec<Value>>,
     pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
     vin: Option<String>,
@@ -196,6 +264,8 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
             });
             Some(Driver {
                 load: Load::from(row),
+                quiet_wave: quiet_wave(row, lists.finished_at),
+                signals: activity(row),
                 enrichment: Arc::default(),
                 transporter,
                 vin: text(&row["vinNumber"])

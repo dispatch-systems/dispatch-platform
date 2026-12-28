@@ -73,7 +73,15 @@ async fn detail(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
         })
         .await?;
     let dsp = member.dsp.id.clone();
-    let detail = map::detail(&state, access, member, id, assigned).await?;
+    let detail = map::detail(
+        &state,
+        access,
+        member,
+        id,
+        assigned,
+        assigned.and(after.as_deref()),
+    )
+    .await?;
     if let Some(patch) = after.and_then(|base| map::updates::patch(&dsp, &base, &detail)) {
         return Reply::of(&patch);
     }

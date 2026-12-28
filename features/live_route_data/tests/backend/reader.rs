@@ -742,7 +742,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     assert_eq!(first.delta, Some(-1));
     assert_eq!((first.remaining, first.issues), (4, 6));
     assert!(routes.drivers[1].position.is_none());
-    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None);
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None, None);
     assert_eq!(open("itinerary-2").await.err().unwrap().status, 404);
     // Even matching IDs do not admit an explicitly foreign response.
     assert_eq!(
@@ -872,7 +872,7 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert_eq!(routes.drivers.len(), 2);
     let first_id = routes.drivers[0].id.clone();
     let second_id = routes.drivers[1].id.clone();
-    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None);
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None, None);
     let a1 = open(&first_id).await.unwrap();
     let b1 = open(&second_id).await.unwrap();
     assert!(
@@ -955,6 +955,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     let mut list = capture.lists.summaries.clone();
     list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
 
+    list["itinerarySummaries"][0]["latestTaskExecutionTime"] = json!(now);
     // Inject rmsRouteId, driverAssistText, DOG_RISK_LEVEL, and a non-delivered task for stop 1.
     let mut first_json: serde_json::Value =
         serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
@@ -975,6 +976,10 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskStateContext"] =
         json!("DELIVERED_TO_DOORSTEP");
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["executionStatus"] = json!("COMPLETE");
+    // The same summary also hides an issue and a revised ETA at the next stop.
+    let second = &mut first_json["itineraryDetails"]["stops"][1];
+    second["tasks"][1]["taskState"] = json!("DAMAGED");
+    second["expectedStartTime"] = json!(now + 60_000);
     let after_delivery = first_json.to_string();
 
     let tr_details_body = json!({
@@ -1057,7 +1062,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     READER.kept(&reading, read).await.unwrap();
     let routes = map::routes(&store, &state, &member, None).unwrap().0;
     let route_id = routes.drivers[0].id.clone();
-    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None)
+    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None, None)
         .await
         .unwrap();
     let unhydrated = opened.cursor.clone();
@@ -1086,7 +1091,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
 
     // Second expand within the omission cooldown makes zero calls.
-    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None)
+    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None, None)
         .await
         .unwrap();
     assert_ne!(opened.cursor, unhydrated);
@@ -1106,9 +1111,16 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
 
     // Next poll sees the package DELIVERED (no bagName in Cortex anymore): tote stays preserved!
     refreshed.publish(&dsp);
-    let after = map::detail(&state, access, member.clone(), route_id, None)
-        .await
-        .unwrap();
+    let after = map::detail(
+        &state,
+        access,
+        member.clone(),
+        route_id,
+        Some(routes.drivers[0].assignment_at),
+        Some(&opened.cursor),
+    )
+    .await
+    .unwrap();
     assert!(map::updates::patch(&dsp, &unhydrated, &after).is_none());
     // The delivery also acquired the pickup's tote via tracking. Both
     // stops changed, so send a full answer rather than two replacements.
@@ -1123,6 +1135,13 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     assert_eq!(counts["detail_comparisons"], 1);
     assert_eq!(counts["detail_skip_candidates"], 1);
     assert_eq!(counts["detail_skip_misses"], 1);
+    assert_eq!(counts["detail_would_skip"], 1);
+    assert_eq!(counts["detail_would_miss"], 1);
+    assert_eq!(counts["detail_changed_delivery"], 1);
+    assert_eq!(counts["detail_changed_tote"], 1);
+    assert_eq!(counts["detail_changed_issue"], 1);
+    assert_eq!(counts["detail_changed_eta"], 1);
+    assert_eq!(counts["detail_changed_routing"], 0);
     let parcel_after = &after.stops[0].packages[0];
     assert_eq!(parcel_after.status, "delivered");
     assert_eq!(parcel_after.tote.as_deref(), Some("Yellow 427"));

@@ -5,13 +5,15 @@
 //! minimal RAM (interned `Arc<str>` tote labels, empty-zero `Option<Arc<[String]>>` notes,
 //! bounded entry count) and zero disk growth. Multiple dashboard viewers read concurrently
 //! through an `RwLock` without blocking behind Cortex fetches.
-use super::shape::StopTaskRef;
+use super::{shape::StopTaskRef, updates::Comparison};
 use crate::api::types::{LiveParcelDetails, LiveStop, LiveStopDetails};
 use dispatch_cortex::routes::{TaskDetail, TaskDetailQuery};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex, RwLock},
+    time::Duration,
 };
+use tokio::time::Instant;
 
 /// Upper bound on cached parcels per DSP shift (~120 routes × 250 pkgs).
 const MAX_PARCELS: usize = 32_768;
@@ -38,12 +40,38 @@ pub(super) struct RouteTaskIndex {
     pub stops: HashMap<String, Vec<StopTaskRef>>,
 }
 
+impl RouteTaskIndex {
+    pub(super) fn same_membership(&self, next: &Self) -> bool {
+        self.rms_route_id == next.rms_route_id
+            && self.stops.len() == next.stops.len()
+            && self.stops.iter().all(|(id, tasks)| {
+                next.stops.get(id).is_some_and(|other| {
+                    tasks.len() == other.len()
+                        && tasks.iter().zip(other).all(|(a, b)| {
+                            a.parcel_id == b.parcel_id
+                                && a.query == b.query
+                                && a.tracking == b.tracking
+                        })
+                })
+            })
+    }
+}
+
 #[derive(Default)]
 struct Replies {
     comparisons: u64,
     candidates: u64,
     missed: u64,
     identical: u64,
+    expanded: u64,
+    refreshes: u64,
+    skips: u64,
+    skip_misses: u64,
+    routing: u64,
+    deliveries: u64,
+    issues: u64,
+    estimates: u64,
+    totes: u64,
     requested: u64,
     omitted: u64,
     recovered: u64,
@@ -104,6 +132,15 @@ impl ShiftCache {
             ("detail_identical", replies.identical),
             ("detail_skip_candidates", replies.candidates),
             ("detail_skip_misses", replies.missed),
+            ("detail_expanded_candidates", replies.expanded),
+            ("detail_refreshes", replies.refreshes),
+            ("detail_would_skip", replies.skips),
+            ("detail_would_miss", replies.skip_misses),
+            ("detail_changed_routing", replies.routing),
+            ("detail_changed_delivery", replies.deliveries),
+            ("detail_changed_issue", replies.issues),
+            ("detail_changed_eta", replies.estimates),
+            ("detail_changed_tote", replies.totes),
             ("tasks_requested", replies.requested),
             ("tasks_omitted", replies.omitted),
             ("tasks_recovered", replies.recovered),
@@ -113,12 +150,24 @@ impl ShiftCache {
         ]
     }
 
-    pub(super) fn compared(&self, candidate: bool, identical: bool) {
+    pub(super) fn compared(&self, result: Comparison) {
         let mut state = self.state.write().expect("shift cache");
-        state.replies.comparisons += 1;
-        state.replies.identical += u64::from(identical);
-        state.replies.candidates += u64::from(candidate);
-        state.replies.missed += u64::from(candidate && !identical);
+        let replies = &mut state.replies;
+        replies.comparisons += 1;
+        replies.identical += u64::from(result.identical);
+        replies.candidates += u64::from(result.candidate);
+        replies.missed += u64::from(result.candidate && !result.identical);
+        replies.expanded += u64::from(result.expanded);
+        replies.refreshes += u64::from(result.refresh);
+        if result.skip {
+            replies.skips += 1;
+            replies.skip_misses += u64::from(!result.identical || result.routing);
+            replies.routing += u64::from(result.routing);
+            replies.deliveries += u64::from(result.delivery);
+            replies.issues += u64::from(result.issue);
+            replies.estimates += u64::from(result.eta);
+            replies.totes += u64::from(result.tote);
+        }
     }
 
     pub(super) fn inspected(&self, route: &RouteTaskIndex) {
@@ -394,7 +443,11 @@ pub(super) type Work = (String, Vec<StopTaskRef>);
 enum Progress {
     #[default]
     Pending,
-    Deferred(tokio::time::Instant),
+    Deferred(Instant),
+    MissingId {
+        wave: Option<i64>,
+        retry: Instant,
+    },
     Complete,
 }
 
@@ -403,6 +456,7 @@ impl Enrichment {
         &self,
         rms: Option<String>,
         mut pending: Vec<StopTaskRef>,
+        quiet_wave: Option<i64>,
         shift: &ShiftCache,
     ) {
         shift.retain_unanswered(&mut pending);
@@ -414,7 +468,16 @@ impl Enrichment {
             return;
         }
         *work = rms.map(|id| (id, pending));
-        self.reopen();
+        if work.is_some() {
+            // An interactive read may have found the missing ID before the timer.
+            self.reopen();
+        } else {
+            let seconds = if quiet_wave.is_some() { 600 } else { 300 };
+            *self.progress.lock().expect("route enrichment") = Progress::MissingId {
+                wave: quiet_wave,
+                retry: Instant::now() + Duration::from_secs(seconds),
+            };
+        }
     }
 
     pub(super) fn remaining(&self, shift: &ShiftCache) -> Option<Work> {
@@ -424,16 +487,19 @@ impl Enrichment {
         work.clone()
     }
 
-    pub(super) fn due(&self) -> bool {
+    pub(super) fn due(&self, quiet_wave: Option<i64>) -> bool {
         match *self.progress.lock().expect("route enrichment") {
             Progress::Pending => true,
-            Progress::Deferred(at) => tokio::time::Instant::now() >= at,
+            Progress::Deferred(at) => Instant::now() >= at,
+            // The new poll supplies its own signals even when the previous
+            // background read was still completing at publication.
+            Progress::MissingId { wave, retry } => wave != quiet_wave || Instant::now() >= retry,
             Progress::Complete => false,
         }
     }
     pub(super) fn defer(&self) {
         *self.progress.lock().expect("route enrichment") =
-            Progress::Deferred(tokio::time::Instant::now() + std::time::Duration::from_secs(300));
+            Progress::Deferred(Instant::now() + Duration::from_secs(300));
     }
     pub(super) fn complete(&self) {
         *self.remaining.lock().expect("unfinished tasks") = None;
@@ -441,7 +507,7 @@ impl Enrichment {
     }
     pub(super) fn reopen(&self) -> bool {
         let mut status = self.progress.lock().expect("route enrichment");
-        if matches!(*status, Progress::Complete) {
+        if matches!(*status, Progress::Complete | Progress::MissingId { .. }) {
             *status = Progress::Pending;
             return true;
         }

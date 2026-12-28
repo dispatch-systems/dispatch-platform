@@ -70,6 +70,7 @@ export function useFleet() {
     };
     const poll = longPoll(
       async (signal) => {
+        const previous = current;
         if (snapshot || !current?.cursor) {
           const result = await api<LiveRoutes>(fleet, undefined, signal);
           if (signal.aborted) return;
@@ -85,7 +86,7 @@ export function useFleet() {
           current = applyPositions(current, update);
           fallback = false;
         }
-        setData({ ...current, active: active.signal });
+        if (current !== previous) setData({ ...current, active: active.signal });
         setError('');
         clearTimeout(expire);
         // A lost connection must not leave a frozen map on screen indefinitely.

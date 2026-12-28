@@ -468,7 +468,20 @@ test('a returning map checks the assignment before refreshing its open route onc
         id: alex.id,
         cursor: 'detail-' + reads.length,
         updatedAt: snapshots,
-        stops: [],
+        stops:
+          reads.length === 1
+            ? []
+            : [
+                {
+                  id: 'step',
+                  number: reads.length,
+                  position: alex.position,
+                  address: '200 Example St',
+                  plannedAt: null,
+                  expectedAt: null,
+                  packages: [],
+                },
+              ],
       } satisfies LiveRouteDetail,
     });
   });
@@ -484,11 +497,14 @@ test('a returning map checks the assignment before refreshing its open route onc
   await expect.poll(() => snapshots).toBe(2);
   expect(reads).toEqual([null]);
   release();
-  await expect.poll(() => reads).toEqual([null, 'detail-1']);
+  const list = page.getByRole('region', { name: 'Driver stops' });
+  await expect(list.getByRole('button', { name: /^2 / })).toBeVisible();
+  expect(reads).toEqual([null, 'detail-1']);
   // A reconnect on the same roster must revalidate too, keeping the patch cursor.
   const reconnect = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
   await reconnect();
-  await expect.poll(() => reads).toEqual([null, 'detail-1', 'detail-2']);
+  await expect(list.getByRole('button', { name: /^3 / })).toBeVisible();
+  expect(reads).toEqual([null, 'detail-1', 'detail-2']);
   await reconnect();
   await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
   expect(reads).toEqual([null, 'detail-1', 'detail-2']);

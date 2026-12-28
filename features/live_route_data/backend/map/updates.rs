@@ -1,38 +1,205 @@
 //! A previous answer is a comparison base only. Never serve it in place of
 //! today's fresh read or use it to authorize a stop.
-use super::{LiveRouteDetail, Roster, active_day, shape::Driver};
+use super::{CACHED_ROUTES, LiveRouteDetail, Roster, RouteTaskIndex, active_day, shape::Driver};
 use crate::api::types::LiveRoutePatch;
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum Read<'a> {
+    Background,
+    Opened(Option<&'a str>),
+}
+
+#[derive(Clone)]
+struct Snapshot {
+    detail: Arc<LiveRouteDetail>,
+    tasks: Arc<RouteTaskIndex>,
+    opened: bool,
+    simulated_skip: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Details(VecDeque<Snapshot>);
+
+impl Details {
+    pub(super) fn open(&mut self, id: &str) -> Option<Arc<LiveRouteDetail>> {
+        let index = self.0.iter().position(|s| s.detail.id == id)?;
+        let mut hit = self.0.remove(index)?;
+        hit.opened = true;
+        let detail = hit.detail.clone();
+        self.0.push_back(hit);
+        Some(detail)
+    }
+
+    pub(super) fn detail_mut(&mut self, id: &str) -> Option<&mut Arc<LiveRouteDetail>> {
+        self.0
+            .iter_mut()
+            .find(|s| s.detail.id == id)
+            .map(|s| &mut s.detail)
+    }
+
+    fn insert(&mut self, entry: Snapshot) {
+        if self.0.len() == CACHED_ROUTES {
+            // Prefer the oldest unviewed entry. A full cache of interactive
+            // results still allows tote capture without evicting a viewer.
+            match self.0.iter().position(|s| !s.opened) {
+                Some(i) => {
+                    self.0.remove(i);
+                }
+                None if entry.opened => {
+                    self.0.pop_front();
+                }
+                None => return,
+            }
+        }
+        self.0.push_back(entry);
+    }
+}
 
 pub(super) struct Baseline {
-    detail: Arc<LiveRouteDetail>,
+    previous: Snapshot,
     candidate: bool,
+    expanded: bool,
 }
 
 impl Roster {
     pub(super) fn keep_baselines(&mut self, previous: &Self) {
-        for detail in previous.cached.lock().expect("live route cache").iter() {
-            let Some((old, new)) = previous.driver(&detail.id).zip(self.driver(&detail.id)) else {
+        for snapshot in &previous.cached.lock().expect("live route cache").0 {
+            let id = &snapshot.detail.id;
+            let Some((old, new)) = previous.driver(id).zip(self.driver(id)) else {
                 continue;
             };
             if old.transporter == new.transporter
                 && old.shown.assignment_at == new.shown.assignment_at
             {
+                let candidate = same_signals(old, new);
                 self.before.insert(
-                    detail.id.clone(),
+                    id.clone(),
                     Baseline {
-                        detail: detail.clone(),
-                        candidate: same_signals(old, new),
+                        previous: snapshot.clone(),
+                        candidate,
+                        expanded: candidate && old.signals.is_some() && old.signals == new.signals,
                     },
                 );
             }
         }
     }
 
-    pub(super) fn compare(&self, detail: &LiveRouteDetail) {
-        if let Some(before) = self.before.get(&detail.id) {
-            self.shift
-                .compared(before.candidate, before.detail.stops == detail.stops);
+    pub(super) fn cache_detail(
+        &self,
+        detail: &Arc<LiveRouteDetail>,
+        tasks: Arc<RouteTaskIndex>,
+        read: Read<'_>,
+        first: bool,
+    ) {
+        let mut snapshot = Snapshot {
+            detail: detail.clone(),
+            tasks,
+            opened: matches!(read, Read::Opened(_)),
+            simulated_skip: false,
+        };
+        // A second fetch after eviction is not a second refresh opportunity.
+        if first && let Some(base) = self.before.get(&detail.id) {
+            let comparison = base.compare(read, &snapshot);
+            snapshot.simulated_skip = comparison.skip;
+            self.shift.compared(comparison);
+        }
+        self.cached
+            .lock()
+            .expect("live route cache")
+            .insert(snapshot);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Comparison {
+    pub identical: bool,
+    pub candidate: bool,
+    pub expanded: bool,
+    pub refresh: bool,
+    pub skip: bool,
+    pub routing: bool,
+    pub delivery: bool,
+    pub issue: bool,
+    pub eta: bool,
+    pub tote: bool,
+}
+
+impl Baseline {
+    fn compare(&self, read: Read<'_>, next: &Snapshot) -> Comparison {
+        let before = &self.previous;
+        let refresh = match read {
+            Read::Opened(Some(after)) => {
+                before.opened && !after.is_empty() && before.detail.cursor == after
+            }
+            _ => false,
+        };
+        let mut result = Comparison {
+            identical: before.detail.stops == next.detail.stops,
+            candidate: self.candidate,
+            expanded: self.expanded,
+            refresh,
+            // A proposed skip forces a fresh read on the next poll. Always
+            // read in reality, even on an exact match, to measure the miss.
+            skip: refresh && self.expanded && !before.simulated_skip,
+            ..Default::default()
+        };
+        if !result.skip {
+            return result;
+        }
+        // The map doesn't expose the RMS or trId keys used to fetch a stop.
+        // A silent change there matters even when the displayed data matches.
+        result.routing = !before.tasks.same_membership(&next.tasks);
+        if !result.identical {
+            result.classify(&before.detail, &next.detail);
+        }
+        result
+    }
+}
+
+impl Comparison {
+    fn classify(&mut self, before: &LiveRouteDetail, next: &LiveRouteDetail) {
+        // Compare estimates for the same stop even when the sequence changes.
+        let stops: HashMap<_, _> = before
+            .stops
+            .iter()
+            .enumerate()
+            .map(|(i, stop)| (&stop.id, (i, stop)))
+            .collect();
+        self.routing |= before.stops.len() != next.stops.len();
+        for (i, b) in next.stops.iter().enumerate() {
+            let Some(&(index, a)) = stops.get(&b.id) else {
+                self.routing = true;
+                continue;
+            };
+            self.routing |= index != i
+                || a.number != b.number
+                || a.address != b.address
+                || a.position != b.position;
+            self.eta |= a.expected_at != b.expected_at;
+        }
+        // Match by task, not position. A rescue can move an otherwise
+        // unchanged package while another delivery completes.
+        let parcels: HashMap<_, _> = before
+            .stops
+            .iter()
+            .flat_map(|s| &s.packages)
+            .map(|p| (&p.id, p))
+            .collect();
+        for b in next.stops.iter().flat_map(|s| &s.packages) {
+            let Some(a) = parcels.get(&b.id) else {
+                self.routing = true;
+                continue;
+            };
+            self.routing |=
+                a.address_id != b.address_id || a.planned_position != b.planned_position;
+            self.delivery |= (a.status == "delivered") != (b.status == "delivered");
+            self.issue |= (a.status == "issue") != (b.status == "issue")
+                || (b.status == "issue" && a.reason != b.reason);
+            self.tote |= a.tote != b.tote;
         }
     }
 }
@@ -66,7 +233,7 @@ pub(crate) fn patch(dsp: &str, after: &str, detail: &LiveRouteDetail) -> Option<
     let base = if after == detail.cursor {
         detail
     } else {
-        roster.before.get(&detail.id)?.detail.as_ref()
+        roster.before.get(&detail.id)?.previous.detail.as_ref()
     };
     if base.cursor != after {
         return None;
