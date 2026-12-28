@@ -578,6 +578,42 @@ async function stopCenter(
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
+test('fleet views use the shared stop index and open only the chosen issue', async ({
+  page,
+  dispatch,
+}) => {
+  const detailReads: string[] = [];
+  page.on('request', (request) => {
+    if (/\/api\/dsp\/live-routes\/[^/]+$/.test(new URL(request.url()).pathname))
+      detailReads.push(request.url());
+  });
+  const map = await openMap(page, dispatch);
+  const tabs = map.getByRole('group', { name: 'Map view' });
+  await expect(tabs.getByRole('button', { name: /Drivers.*74/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await tabs.getByRole('button', { name: /All stops.*11\d{3}/ }).click();
+  await expect(map.getByText('Left', { exact: false })).toBeVisible();
+  await tabs.getByRole('button', { name: /Issues.*222/ }).click();
+  const issues = page.getByRole('region', { name: 'Fleet issues' });
+  await expect(issues.getByRole('button')).toHaveCount(222);
+  await issues.getByRole('searchbox').fill('CX101');
+  const pins = issues.getByRole('button', { name: /CX101/ });
+  await expect(pins).toHaveCount(3);
+  await pins.first().click();
+  await expect(map.getByText(/CX101.*Stop 40/)).toBeVisible();
+  expect(detailReads).toEqual([]);
+  await map.getByRole('button', { name: 'Open route' }).click();
+  const route = page.getByRole('region', { name: 'Driver stops' });
+  await expect(route.locator('.lr-stop-row[aria-expanded=true]')).toContainText('40');
+  await map.getByRole('button', { name: 'Issues', exact: true }).click();
+  await expect(pins).toHaveCount(3);
+  await tabs.getByRole('button', { name: /Drivers/ }).click();
+  await expect(page.getByRole('region', { name: 'Drivers' })).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);
+});
+
 test('the fleet map opens a route and shows issue packages in the linked list', async ({
   page,
   dispatch,
@@ -710,7 +746,27 @@ test('a driver click takes over the early read and frames deliveries without the
       } satisfies LiveRouteDetail,
     });
   });
+  await page.route('**/api/dsp/live-route-stops?*', (route) =>
+    route.fulfill({
+      json: {
+        updatedAt: 1,
+        cursor: 'empty',
+        loaded: 0,
+        left: 0,
+        completed: 0,
+        issues: 0,
+        routes: [],
+      },
+    }),
+  );
   const map = await openMap(page, dispatch);
+  const views = map.getByRole('group', { name: 'Map view' });
+  await views.getByRole('button', { name: /All stops/ }).click();
+  await expect(map.getByText('0 of 1 routes')).toBeVisible();
+  await views.getByRole('button', { name: /Issues/ }).click();
+  await expect(map.getByText('0 of 1 routes')).toBeVisible();
+  await views.getByRole('button', { name: /Drivers/ }).click();
+  expect(reads).toEqual([]);
   const row = page.getByRole('button', { name: /Alex Gray/ });
   await row.hover();
   await expect.poll(() => reads).toEqual(['?assignment=1']);

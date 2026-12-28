@@ -21,6 +21,7 @@ export const MARKER_HIT_LAYERS = [
   'markers-b3-circle',
   'markers-b2-circle',
   'markers-b1-circle',
+  'markers-dots',
 ] as const;
 
 export type MarkerFeature = {
@@ -34,6 +35,7 @@ export type MarkerFeature = {
     textColor: string;
     priority: number;
     next?: boolean;
+    dense?: boolean;
   };
 };
 
@@ -179,7 +181,12 @@ function markerBand(
 ): LayerSpecification[] {
   const card = dark ? '#171c26' : '#ffffff';
   const foreground = dark ? '#edf1f7' : '#171b25';
-  const base = filter ? { filter } : {};
+  const visible: FilterSpecification | undefined = filter && [
+    'all',
+    filter,
+    ['any', ['!=', ['get', 'dense'], true], ['>=', ['zoom'], 15]],
+  ];
+  const base = visible ? { filter: visible } : {};
   const layers: LayerSpecification[] = [
     {
       id: `${prefix}-shadow`,
@@ -344,6 +351,20 @@ function deliveryPointLayers(dark: boolean): LayerSpecification[] {
 
 function markerLayers(dark: boolean): LayerSpecification[] {
   return [
+    {
+      id: 'markers-dots',
+      type: 'circle',
+      source: MARKERS_SOURCE,
+      maxzoom: 15,
+      filter: ['==', ['get', 'dense'], true],
+      layout: { 'circle-sort-key': ['get', 'priority'] },
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 2, 14, 4, 15, 7],
+        'circle-color': ['get', 'color'],
+        'circle-stroke-color': dark ? '#171c26' : '#ffffff',
+        'circle-stroke-width': 0.8,
+      },
+    },
     ...markerBand('markers-b1', MARKERS_SOURCE, dark, ['<=', ['get', 'priority'], 2]),
     ...markerBand('markers-b2', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 3]),
     ...markerBand('markers-b3', MARKERS_SOURCE, dark, ['==', ['get', 'priority'], 4]),

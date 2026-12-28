@@ -7,6 +7,7 @@ import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { applyDetail } from './detail.js';
 import type {
   LiveDriver,
+  LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
   LiveRoutes,
@@ -56,6 +57,36 @@ function nextSnapshot(signal: AbortSignal) {
 }
 
 export type FleetView = LiveRoutes & { active: AbortSignal };
+
+export type FleetMode = 'drivers' | 'all' | 'issues';
+
+// Keep one comparison base inside the mounted view. A new roster, session or
+// tab must get its own answer before any stop from it can be displayed.
+export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) {
+  const { updatedAt, active } = data;
+  const path =
+    enabled && !data.fixture && data.drivers.length ? '/api/dsp/live-route-stops?view=' + mode : '';
+  const scope = path + '@' + updatedAt;
+  const read = useMemo(() => {
+    let previous: LiveOverview | undefined;
+    return async (signal: AbortSignal) => {
+      const request = AbortSignal.any([active, signal]);
+      const base = previous;
+      const url = base ? path + '&after=' + encodeURIComponent(base.cursor) : path;
+      const answer = await api<LiveOverview>(url, undefined, request);
+      request.throwIfAborted();
+      if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
+      if (!answer.routes && base && base.cursor === answer.cursor) return base;
+      previous = answer;
+      return answer;
+    };
+  }, [path, active, updatedAt]);
+  const result = useData<LiveOverview>(path, 30_000, undefined, scope, false, read);
+  return {
+    data: path && !active.aborted && !result.error ? result.data : undefined,
+    error: result.error,
+  };
+}
 
 export function useFleet() {
   const [data, setData] = useState<FleetView>();
@@ -149,7 +180,7 @@ function earlyRead(active: AbortSignal) {
   }
   return {
     cancel,
-    prepare(driver: LiveDriver) {
+    prepare: (driver: LiveDriver) => {
       if (
         active.aborted ||
         document.hidden ||

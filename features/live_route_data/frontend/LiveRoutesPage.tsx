@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { ErrorBox, Header, Loading } from '../../../core/shell/frontend/ui/index.js';
-import { fetchStopDetails, type FleetView, useFleet, useRoute } from '../api/client.js';
+import {
+  fetchStopDetails,
+  type FleetMode,
+  type FleetView,
+  useFleet,
+  useRoute,
+} from '../api/client.js';
+import {
+  FleetCard,
+  FleetIssues,
+  OverviewControls,
+  useFleetMap,
+  type FleetPoint,
+} from './Overview.js';
 import type { LiveParcelDetails, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
@@ -15,6 +28,8 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
+  const [mode, setMode] = useState<FleetMode>('drivers');
+  const [pointKey, setPointKey] = useState<string>();
   const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
     opening: 0,
   });
@@ -122,16 +137,28 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
+  const { index, points, error } = useFleetMap(data, sample, mode, !!driver, normalizedQuery);
+  const selected = pointKey ? points.find((p) => p.key === pointKey) : undefined;
+  const selectPoint = useCallback((point?: FleetPoint) => setPointKey(point?.key), []);
+  const changeMode = (next: FleetMode) => {
+    if (next === mode) return;
+    hover.set(undefined);
+    setGroup(undefined);
+    setQuery('');
+    setPointKey(undefined);
+    setMode(next);
+  };
+  const prepareRoute = detail.prepare;
   const prepare = useCallback(
     (id: string) => {
-      if (sample || driver) return;
+      if (sample || driver || mode !== 'drivers') return;
       const target = visible.find((d) => d.id === id);
-      if (target) detail.prepare(target);
+      if (target) prepareRoute(target);
     },
-    [sample, driver, visible, detail.prepare],
+    [sample, driver, visible, prepareRoute, mode],
   );
   useEffect(() => {
-    if (sample || driver) return;
+    if (sample || driver || mode !== 'drivers') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = hover.subscribe((id) => {
       clearTimeout(timer);
@@ -141,7 +168,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [sample, driver, hover, prepare]);
+  }, [sample, driver, hover, prepare, mode]);
   const state: StopTab = tab ?? 'all';
 
   const filter = useCallback(
@@ -155,6 +182,9 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   );
   const chooseDriver = useCallback(
     (id?: string) => {
+      setPointKey(undefined);
+      setLockedLoc(undefined);
+      setHoverLoc(undefined);
       setDriver((previous) => ({
         id,
         assignmentAt: drivers.find((d) => d.id === id)?.assignmentAt,
@@ -187,25 +217,49 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     },
     [chooseStop],
   );
-  const legend = useMemo(
-    () => <Legend drivers={matching} selected={group} toggle={setGroup} />,
-    [matching, group],
+  const legend = (
+    <>
+      {mode === 'drivers' && <Legend drivers={matching} selected={group} toggle={setGroup} />}
+      <OverviewControls
+        mode={mode}
+        count={drivers.length}
+        index={index}
+        error={error}
+        change={changeMode}
+      />
+    </>
   );
   const activeTab = stop && !search && state !== 'all' ? stopState(stop) : state;
   return (
     <div className="lr-board" data-open={!!driver} data-stop={!!stop}>
       <div className="lr-list">
-        <section className="lr-fleet" aria-label="Drivers" inert={!!driver} aria-hidden={!!driver}>
-          <Fleet
-            drivers={visible}
-            empty={!drivers.length}
-            time={time}
-            search={query}
-            onSearch={setQuery}
-            hover={hover}
-            prepare={prepare}
-            choose={chooseDriver}
-          />
+        <section
+          className="lr-fleet"
+          aria-label={mode === 'issues' ? 'Fleet issues' : 'Drivers'}
+          inert={!!driver}
+          aria-hidden={!!driver}
+        >
+          {mode === 'issues' ? (
+            <FleetIssues
+              points={points}
+              query={query}
+              search={setQuery}
+              select={selectPoint}
+              hover={hover}
+              selected={selected}
+            />
+          ) : (
+            <Fleet
+              drivers={visible}
+              empty={!drivers.length}
+              time={time}
+              search={query}
+              onSearch={setQuery}
+              hover={hover}
+              prepare={prepare}
+              choose={chooseDriver}
+            />
+          )}
         </section>
         {driver && (
           <section key={driver.id} className="lr-detail" aria-label="Driver stops">
@@ -237,7 +291,25 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         fixture={!!sample}
         houseNumbersVersion={data.houseNumbersVersion}
         addressData={addressData}
-        loading={detail.loading}
+        loading={
+          driver ? detail.loading : mode !== 'drivers' && !index && !error && !!drivers.length
+        }
+        mode={mode}
+        overview={!driver && mode !== 'drivers' ? points : undefined}
+        selectedPoint={selected}
+        selectPoint={selectPoint}
+        card={
+          selected && (
+            <FleetCard
+              point={selected}
+              close={() => selectPoint()}
+              open={() => {
+                chooseDriver(selected.driver.id);
+                setStop(selected.id);
+              }}
+            />
+          )
+        }
         drivers={visible}
         driver={driver}
         stops={stops}

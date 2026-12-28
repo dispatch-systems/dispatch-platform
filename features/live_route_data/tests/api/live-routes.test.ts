@@ -9,6 +9,7 @@ import { jobSucceeded } from '../../../../core/collection/tests/support/collect.
 import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 import type { LiveRoutes } from '../../api/generated/LiveRoutes.js';
 import type { LiveRouteDetail } from '../../api/generated/LiveRouteDetail.js';
+import type { LiveOverview } from '../../api/generated/LiveOverview.js';
 
 test('the live map and a selected route require the separate part and permission for this DSP', async (t) => {
   const f = await fixture();
@@ -152,6 +153,10 @@ test('the live map and a selected route require the separate part and permission
   assert.equal(refreshed.status, 200, refreshed.body);
   assert.equal(refreshed.headers.get('cache-control'), 'no-store');
   assert.deepEqual(refreshed.value.fleet, roster.value);
+  const overview = '/api/dsp/live-route-stops?view=';
+  const all = overview + 'all';
+  assert.equal((await owner.get(overview + 'unknown')).status, 400);
+  assert.equal((await owner.read(all)).loaded, 0);
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
   assert.equal(response.status, 200, response.body);
@@ -177,13 +182,63 @@ test('the live map and a selected route require the separate part and permission
     detail.stops[0]!.packages.map((p) => p.status),
     ['delivered', 'issue'],
   );
+  const stops = await owner.get(all);
+  assert.equal(stops.headers.get('cache-control'), 'no-store');
+  const summary = stops.value as LiveOverview;
+  assert.deepEqual([summary.loaded, summary.completed, summary.left, summary.issues], [1, 0, 0, 1]);
+  const first = detail.stops[0]!;
+  assert.deepEqual(summary.routes, [
+    {
+      id: detail.id,
+      assignmentAt: drivers[1]!.assignmentAt,
+      stops: [
+        {
+          id: first.id,
+          number: 1,
+          address: first.address,
+          position: first.position,
+          state: 'issue',
+          reason: first.packages[1]!.reason,
+        },
+      ],
+    },
+  ]);
+  assert.equal((await owner.read(overview + 'drivers')).routes, null);
+  assert.equal(
+    (await owner.read(all + '&after=' + encodeURIComponent(summary.cursor))).routes,
+    null,
+  );
+  assert.deepEqual(
+    (await owner.read(overview + 'issues&after=' + encodeURIComponent(summary.cursor))).routes,
+    summary.routes,
+  );
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);
   await member.select(dsp.id);
-  for (const url of [path, opened, changed, feed, lookup, current, privateLabel, privateDetail])
+  for (const url of [
+    path,
+    all,
+    opened,
+    changed,
+    feed,
+    lookup,
+    current,
+    privateLabel,
+    privateDetail,
+  ])
     assert.equal((await member.get(url)).status, 403);
   const off = await set('live_route_data.map', false);
   assert.ok(off.permissions.includes('live_route_data.manage'));
-  for (const url of [path, opened, changed, feed, lookup, current, privateLabel, privateDetail])
+  for (const url of [
+    path,
+    all,
+    opened,
+    changed,
+    feed,
+    lookup,
+    current,
+    privateLabel,
+    privateDetail,
+  ])
     assert.equal((await owner.get(url)).status, 403);
   // An equally privileged session with the same map edition cannot use another
   // DSP's version, even with the exact same tile coordinates.
@@ -200,6 +255,7 @@ test('the live map and a selected route require the separate part and permission
     assert.equal(changed.status, 200, changed.body);
   }
   await owner.select(other.id);
+  assert.equal((await owner.get(all)).status, 404);
   assert.equal((await owner.get(current)).value, null);
   for (const url of [privateLabel, privateDetail])
     assert.equal((await f.raw(url, undefined, owner.headers)).status, 404);

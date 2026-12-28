@@ -17,6 +17,8 @@ import {
   type VectorSourceSpecification,
 } from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
+import type { FleetMode } from '../../api/client.js';
+import { modeNames, type FleetPoint } from '../Overview.js';
 import { useMapOverlay } from './useMapOverlay.js';
 import type { HoverStore } from '../hover.js';
 import {
@@ -34,7 +36,7 @@ import {
   type StopState,
 } from '../model.js';
 import { AddressCard } from './AddressCard.js';
-import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
+import { duration, focus, moveCamera, reveal, type CameraTarget } from './camera.js';
 import { installMarkerIcons } from './marker-icon.js';
 import {
   ACTIVE_MARKERS_SOURCE,
@@ -61,11 +63,12 @@ type MarkerRecord = {
   title: string;
   packages?: number;
   stop?: LiveStop;
+  point?: FleetPoint;
   feature: MarkerFeature;
 };
 
 type FleetCamera = CameraTarget & {
-  key: 'overview' | 'fleet';
+  key: 'overview' | FleetMode;
   width: number;
   height: number;
 };
@@ -75,6 +78,11 @@ type Props = {
   houseNumbersVersion: string | null;
   addressData: boolean;
   loading: boolean;
+  mode: FleetMode;
+  overview?: FleetPoint[];
+  selectPoint: (point?: FleetPoint) => void;
+  selectedPoint?: FleetPoint;
+  card: ReactNode;
   drivers: LiveDriver[];
   driver?: LiveDriver;
   stops: LiveStop[];
@@ -336,6 +344,11 @@ export const RouteMap = memo(function RouteMap({
   houseNumbersVersion,
   addressData,
   loading,
+  mode,
+  overview,
+  selectPoint,
+  selectedPoint,
+  card,
   drivers,
   driver,
   stops,
@@ -370,7 +383,7 @@ export const RouteMap = memo(function RouteMap({
     const features: MarkerFeature[] = [];
     const lookup = new Map<string, MarkerRecord>();
     const nextId = nextStop(stops)?.id;
-    for (const d of driver ? [driver] : drivers) {
+    for (const d of driver ? [driver] : overview ? [] : drivers) {
       if (!valid(d.position)) continue;
       const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
       const kind = driver ? 'van' : 'driver';
@@ -391,17 +404,20 @@ export const RouteMap = memo(function RouteMap({
       features.push(feature);
       lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
     }
-    for (const s of stops) {
+    for (const s of overview ?? stops) {
       if (!valid(s.position)) continue;
       const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
-      const state = stopState(s);
-      const isNext = s.id === nextId;
-      const title = [s.number, s.address].filter(Boolean).join(' · ');
+      const state = 'state' in s ? s.state : stopState(s);
+      const point = 'key' in s ? s : undefined;
+      const id = point?.key ?? s.id;
+      const isNext = !point && s.id === nextId;
+      const title = [point?.driver.route, s.number, s.address].filter(Boolean).join(' · ');
       const feature: MarkerFeature = {
         type: 'Feature',
         geometry: { type: 'Point', coordinates: lngLat },
         properties: {
-          id: s.id,
+          id,
+          dense: (point && mode === 'all') || undefined,
           kind: 'stop',
           label: String(s.number),
           color: STATE_COLORS[state],
@@ -411,13 +427,14 @@ export const RouteMap = memo(function RouteMap({
         },
       };
       features.push(feature);
-      lookup.set(s.id, {
-        id: s.id,
+      lookup.set(id, {
+        id,
         kind: 'stop',
         lngLat,
         title,
-        packages: s.packages.length,
-        stop: s,
+        packages: 'packages' in s ? s.packages.length : undefined,
+        stop: 'packages' in s ? s : undefined,
+        point,
         feature,
       });
     }
@@ -427,12 +444,14 @@ export const RouteMap = memo(function RouteMap({
         : EMPTY_GEOJSON,
       byId: lookup,
     };
-  }, [drivers, driver, stops]);
+  }, [drivers, driver, stops, overview, mode]);
 
   const fitted = useMemo<(LivePoint | null)[]>(
     () =>
-      driver ? [driver.position, ...stops.map((s) => s.position)] : drivers.map((d) => d.position),
-    [driver, drivers, stops],
+      driver
+        ? [driver.position, ...stops.map((s) => s.position)]
+        : (overview ?? drivers).map((d) => d.position),
+    [driver, drivers, stops, overview],
   );
 
   const locInfo = useMemo(
@@ -450,8 +469,11 @@ export const RouteMap = memo(function RouteMap({
   byIdRef.current = byId;
   const stopRef = useRef(stop);
   stopRef.current = stop;
-  const stopIdRef = useRef(stop?.id);
-  stopIdRef.current = stop?.id;
+  const selectedId = stop?.id ?? selectedPoint?.key;
+  const stopIdRef = useRef(selectedId);
+  stopIdRef.current = selectedId;
+  const pointRef = useRef(selectPoint);
+  pointRef.current = selectPoint;
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
   const scansRef = useRef(scans);
@@ -486,7 +508,7 @@ export const RouteMap = memo(function RouteMap({
       pitchWithRotate: false,
       touchPitch: false,
       renderWorldCopies: false,
-      fadeDuration: 0,
+      fadeDuration: duration(160),
       minZoom: 1,
       maxZoom: 20,
       maxBounds: fixture ? sampleBounds : undefined,
@@ -667,8 +689,9 @@ export const RouteMap = memo(function RouteMap({
     });
     scene.on('click', (e) => {
       const record = hitAt(e.point);
-      if (!record) return;
+      if (!record) return pointRef.current();
       if (record.kind === 'driver') chooseDriverRef.current(record.id);
+      else if (record.point) pointRef.current(record.point);
       else if (record.stop) chooseStopRef.current(record.stop);
     });
     scene.on('dblclick', (e) => {
@@ -784,8 +807,8 @@ export const RouteMap = memo(function RouteMap({
 
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
-  const stopLat = stop?.position?.latitude;
-  const stopLng = stop?.position?.longitude;
+  const stopLat = (stop ?? selectedPoint)?.position?.latitude;
+  const stopLng = (stop ?? selectedPoint)?.position?.longitude;
   useLayoutEffect(() => {
     syncActiveRef.current();
     const scene = map.current;
@@ -796,11 +819,11 @@ export const RouteMap = memo(function RouteMap({
         if (target) pendingCamera.current = target;
       }
     }
-  }, [stop?.id, stopLat, stopLng]);
+  }, [selectedId, stopLat, stopLng]);
 
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh or stop selection.
-    const key = driver ? JSON.stringify([driver.id, !!stops.length]) : 'fleet';
+    const key = driver ? JSON.stringify([driver.id, driver.assignmentAt, !!stops.length]) : mode;
     const scene = map.current;
     if (!scene) return;
     const container = scene.getContainer();
@@ -809,7 +832,7 @@ export const RouteMap = memo(function RouteMap({
     if (!width || !height || loading || last.current === key) return;
     const hasPoints = fitted.some(valid);
     const saved = fleetCamera.current;
-    if (!driver && saved && drivers.length) {
+    if (!driver && saved && (drivers.length || overview)) {
       fleetCamera.current = undefined;
       // Mapped stops can arrive before GPS. Returning to the overview must
       // never count as fitting the first driver positions.
@@ -823,7 +846,7 @@ export const RouteMap = memo(function RouteMap({
       // Keep the current camera through empty polls.
       return;
     }
-    if (driver && (last.current === 'overview' || last.current === 'fleet')) {
+    if (driver && (last.current === 'overview' || last.current === mode)) {
       // Opening a route cancels any fleet fit in progress. Save its destination
       // before that happens. Manual navigation cancels the fit and clears it.
       const center = scene.getCenter();
@@ -844,7 +867,7 @@ export const RouteMap = memo(function RouteMap({
       last.current !== undefined,
     );
     last.current = hasPoints ? key : 'overview';
-  }, [drivers.length, driver, stops, fitted, loading]);
+  }, [drivers.length, driver, stops, fitted, loading, mode, overview]);
 
   function zoom(by: number) {
     const scene = map.current;
@@ -883,11 +906,12 @@ export const RouteMap = memo(function RouteMap({
         overlay={overlay}
         syncRef={syncTipsRef}
       />
+      {card}
       <div className="lr-map-top">
         {driver ? (
           <button type="button" className="lr-back" onClick={() => chooseDriver()}>
             <ArrowLeft size={16} />
-            All drivers
+            {mode === 'drivers' ? 'All drivers' : modeNames[mode]}
           </button>
         ) : (
           legend

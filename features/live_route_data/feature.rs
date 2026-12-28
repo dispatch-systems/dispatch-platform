@@ -45,6 +45,9 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     dispatch_core::typescript!(
         cfg,
         LiveRoutes,
+        LiveOverview,
+        LiveMapRoute,
+        LiveMapStop,
         MapOverlay,
         LiveUpdates,
         LivePosition,
