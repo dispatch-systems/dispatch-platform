@@ -122,6 +122,9 @@ const BRANCH: &str = "main";
 /// How long a runtime just started may take to report itself ready, in seconds, before the
 /// updater puts the one before it back.
 pub(crate) const STARTS_WITHIN: u64 = 40;
+/// How long a release named to Production waits for a tick already running, which may be
+/// installing it.
+const TICK_ENDS: u64 = 120;
 pub struct Updater<'a> {
     pub root: PathBuf,
     pub active: PathBuf,
@@ -511,11 +514,37 @@ impl<'a> Updater<'a> {
         let Some(_lock) = self.lock()? else {
             return Ok(());
         };
+        self.update(None)
+    }
+    /// Installs Production's published release `version` now, which the release command names
+    /// once it published it: GitHub can answer the one before as the latest for minutes more.
+    /// All of it is checked as on any tick, which still installs a release no one named.
+    pub fn install_release(&self, version: &str) -> Result<()> {
+        require(
+            self.environment == Environment::Production,
+            "Only Production installs releases",
+        )?;
+        releases::version(version)?;
+        let deadline = self.system.monotonic() + Duration::from_secs(TICK_ENDS);
+        let _lock = loop {
+            if let Some(lock) = self.lock()? {
+                break lock;
+            }
+            require(
+                self.system.monotonic() < deadline,
+                "Production's updater is still running; its next check installs the release",
+            )?;
+            self.system.sleep(Duration::from_secs(1));
+        };
+        self.update(Some(version))
+    }
+    /// One update, with the lock held.
+    fn update(&self, named: Option<&str>) -> Result<()> {
         let result = self.recover().and_then(|()| match self.environment {
             Environment::Dev => self.update_dev().map(|()| true),
             Environment::Production => {
                 // Release backups expire whatever the update made of this tick.
-                let updated = self.update_production();
+                let updated = self.update_production(named);
                 let expired =
                     expire_release_backups(&self.root.with_file_name("backups"), SystemTime::now());
                 updated.and_then(|updated| expired.map(|()| updated))
