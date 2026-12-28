@@ -79,6 +79,10 @@ test.describe('copying a map address', () => {
     await expect(card).toBeHidden();
     await page.mouse.click(x, y, { button: 'right' });
     await expect(card).toContainText('2102 N LARK PL');
+    // Headless Chromium denies clipboard writes by default. Limit this to the test DSP.
+    await page
+      .context()
+      .grantPermissions(['clipboard-write'], { origin: new URL(page.url()).origin });
     await copy.click();
     await expect(card.getByRole('button', { name: 'Copied' })).toBeVisible();
     await search.fill('');
