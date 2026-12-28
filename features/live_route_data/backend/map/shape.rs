@@ -483,17 +483,34 @@ fn parcel(
     (parcel, task_ref)
 }
 
-// Sequence numbers can repeat at the origin. Never infer a station from the
-// address or from PICKED_UP, which is also a state of a pending delivery.
+// A confirmed station can include empty UNKNOWN placeholders alongside the
+// pickups. Keep a mixed stop if any other task could be a real delivery.
+fn pickup_only(stop: &LiveItineraryStop) -> bool {
+    let mut pickup = false;
+    for live in &stop.tasks {
+        let task = &live.task;
+        match task.task_type.as_deref() {
+            Some("PICK_UP") => pickup = true,
+            Some("UNKNOWN")
+                if stop.dispatch_stop == Some(true)
+                    && task.tracking_id.is_none()
+                    && task.task_state.is_none()
+                    && task.execution_status.is_none()
+                    && task.state_context.is_none() => {}
+            _ => return false,
+        }
+    }
+    pickup
+}
+
+// Sequence numbers can repeat at the origin. PICKED_UP alone also appears
+// on pending deliveries, so only consider pickup tasks.
 fn loadout(stops: &[LiveItineraryStop]) -> Option<usize> {
     let first = stops.iter().position(|s| !s.tasks.is_empty())?;
     let mut opening = stops.iter().enumerate().filter(|(index, s)| {
         (s.stop.sequence.is_some_and(|n| n == 0 || n == 1)
             || (s.stop.sequence.is_none() && *index == first))
-            && !s.tasks.is_empty()
-            && s.tasks
-                .iter()
-                .all(|t| t.task.task_type.as_deref() == Some("PICK_UP"))
+            && pickup_only(s)
     });
     if let Some((index, _)) = opening.clone().find(|(_, s)| s.dispatch_stop == Some(true)) {
         return Some(index);

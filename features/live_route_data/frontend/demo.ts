@@ -49,7 +49,13 @@ function offsetFeet(origin: LivePoint, northFeet: number, eastFeet: number): Liv
   return { latitude: lat, longitude: lng };
 }
 
-const demoTotes = ['Yellow 427', 'Green 118', 'Orange 312', 'Navy 204', 'Black 109', null];
+const demoTotes = [
+  'AP-O-4019-019-YLO',
+  'Green 118',
+  'Orange 312',
+  'AR-B-2197-197-YLO',
+  'Black 109',
+];
 const demoOutcomes = [
   'DELIVERED_TO_DOORSTEP',
   'DELIVERED_TO_PORCH',
@@ -124,7 +130,7 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
       const tote =
         k === pkgCount - 1 && pkgCount > 2
           ? null
-          : demoTotes[(Math.floor(number / 8) + (k >= 5 ? 1 : 0)) % (demoTotes.length - 1)]!;
+          : demoTotes[(Math.floor(number / 8) + (k >= 5 ? 1 : 0)) % demoTotes.length]!;
       const locAngle = angle + locIdx * 1.15;
       const locDist =
         bulk && locIdx === 1 ? 142 : locIdx > 0 ? 34 + ((number * 7 + locIdx * 19) % 28) : dist;

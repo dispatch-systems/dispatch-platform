@@ -146,6 +146,8 @@ test('loadout scans on delivery tasks are still Left and never point back to the
   assert.deepEqual(visibleStops([stop], 'all', 'grn 3318'), [stop]);
   assert.deepEqual(parseTote(bag), { color: '#10b981', label: 'GRN 3318' });
   assert.deepEqual(parseTote('NA_HA-DB-0071_BLU'), { color: '#3b82f6', label: 'BLU 0071' });
+  assert.deepEqual(parseTote('AR-B-2197-197-YLO'), { color: '#eab308', label: 'YLO 197' });
+  assert.deepEqual(parseTote('AP-O-4019-019-YLO'), { color: '#eab308', label: 'YLO 019' });
 });
 
 test('deliveryScans clusters nearby scan points and flags far or issue scans', () => {

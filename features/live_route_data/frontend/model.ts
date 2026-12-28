@@ -160,7 +160,7 @@ export function formatOutcome(parcel: LiveParcel): string {
   return 'On van';
 }
 const TOTE_DOTS: [RegExp, string, string][] = [
-  [/^(?:YEL|YELLOW)\b/i, '#eab308', 'YEL'],
+  [/^(?:YEL|YLO|YELLOW)\b/i, '#eab308', 'YEL'],
   [/^(?:GRE|GRN|GREEN)\b/i, '#10b981', 'GRE'],
   [/^(?:ORA|ORG|ORANGE)\b/i, '#f97316', 'ORA'],
   [/^(?:NAV|NAVY|BLU|BLUE)\b/i, '#3b82f6', 'NAV'],

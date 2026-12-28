@@ -65,7 +65,7 @@ fn an_itinerary_read_straight_from_its_response_shapes_as_from_its_tree() {
         let detail = &tree["itineraryDetails"];
         let (stops, tasks, day) = stop_rows(
             detail["stops"].as_array().into_iter().flatten(),
-            &detail["stopProgress"],
+            detail,
             &captured.transporter_id,
         );
         let removed = detail["inactiveTasks"].as_array().into_iter().flatten();

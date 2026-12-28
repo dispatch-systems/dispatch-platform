@@ -272,13 +272,16 @@ pub(super) fn task_row(task: &impl TaskFields, stop_id: &str) -> Option<TaskRow>
     })
 }
 /// The rows of `stops`, and the day summary they add up to, with the stops completed as
-/// `progress` counts them when it does. A task or stop without an identifier, or one
+/// `stopProgress` counts them when it does. A task or stop without an identifier, or one
 /// repeated, is skipped: it cannot be a row.
 pub(super) fn stop_rows<'a, S: StopFields + 'a>(
     stops: impl Iterator<Item = &'a S>,
-    progress: &Value,
+    detail: &Value,
     transporter: &str,
 ) -> (Vec<StopRow>, Vec<TaskRow>, DayRow) {
+    let station = detail["stationAddressId"]
+        .as_str()
+        .filter(|id| identifier(id, 512));
     let mut rows = Vec::new();
     let mut tasks = Vec::new();
     let mut day = DayRow::default();
@@ -295,6 +298,7 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             continue;
         }
         let mut completed = false;
+        let mut customer_return = stop.field("customerReturnStopFlag") == true;
         for task in stop.tasks() {
             // A task another driver executed belongs to that driver's itinerary.
             if task
@@ -310,6 +314,8 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             if !seen_tasks.insert(row.id.clone()) {
                 continue;
             }
+            customer_return |=
+                row.customer_return == Some(1) || task.field("customerReturnTaskFlag") == true;
             day.tasks_total += 1;
             match (row.task_type.as_deref(), row.task_state.as_deref()) {
                 (Some("DROP_OFF"), Some("DELIVERED")) => {
@@ -330,18 +336,25 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
         if completed {
             day.stops_completed += 1;
         }
+        // Some stations send dispatchStopFlag=false even for loadout. Prefer
+        // the itinerary's station ID, but never classify a customer return as dispatch.
+        let dispatch_stop = match (station, stop.field("addressId").as_str()) {
+            _ if customer_return => Some(false),
+            (Some(station), Some(id)) => Some(station == id),
+            _ => stop.field("dispatchStopFlag").as_bool(),
+        };
         rows.push(StopRow {
             id: stop_id,
             sequence: integer(stop.field("sequenceNumber")),
             address_id: text(stop.field("addressId")),
             stop_type: text(stop.field("itineraryStopType")),
-            dispatch_stop: stop.field("dispatchStopFlag").as_bool(),
+            dispatch_stop,
             planned_start_at: stamp(stop.field("plannedStartTime")),
             planned_end_at: stamp(stop.field("plannedEndTime")),
             expected_start_at: stamp(stop.field("expectedStartTime")),
         });
     }
-    if let Some(completed) = integer(&progress["completed"]) {
+    if let Some(completed) = integer(&detail["stopProgress"]["completed"]) {
         day.stops_completed = completed;
     }
     (rows, tasks, day)
