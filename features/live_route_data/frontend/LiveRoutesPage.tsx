@@ -14,6 +14,7 @@ import {
   OverviewControls,
   useFleetMap,
   type FleetPoint,
+  type IssueFilter,
 } from './Overview.js';
 import type { LiveParcelDetails, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
@@ -29,6 +30,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
   const [mode, setMode] = useState<FleetMode>('drivers');
+  const [issueFilter, setIssueFilter] = useState<IssueFilter>('all');
   const [pointKey, setPointKey] = useState<string>();
   const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
     opening: 0,
@@ -137,7 +139,14 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const { index, points, error } = useFleetMap(data, sample, mode, !!driver, normalizedQuery);
+  const { index, points, counts, error } = useFleetMap(
+    data,
+    sample,
+    mode,
+    !!driver,
+    normalizedQuery,
+    issueFilter,
+  );
   const selected = pointKey ? points.find((p) => p.key === pointKey) : undefined;
   const selectPoint = useCallback((point?: FleetPoint) => setPointKey(point?.key), []);
   const changeMode = (next: FleetMode) => {
@@ -146,6 +155,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     setGroup(undefined);
     setQuery('');
     setPointKey(undefined);
+    setIssueFilter('all');
     setMode(next);
   };
   const prepareRoute = detail.prepare;
@@ -223,6 +233,8 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
       <OverviewControls
         mode={mode}
         count={drivers.length}
+        matchingPackages={counts[issueFilter]}
+        matchingStops={points.length}
         index={index}
         error={error}
         change={changeMode}
@@ -242,6 +254,12 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
           {mode === 'issues' ? (
             <FleetIssues
               points={points}
+              counts={counts}
+              filter={issueFilter}
+              change={(kind) => {
+                setPointKey(undefined);
+                setIssueFilter(kind);
+              }}
               query={query}
               search={setQuery}
               select={selectPoint}
@@ -296,6 +314,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         }
         mode={mode}
         overview={!driver && mode !== 'drivers' ? points : undefined}
+        partial={!!index && index.loaded < drivers.length}
         selectedPoint={selected}
         selectPoint={selectPoint}
         card={

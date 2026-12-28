@@ -4,7 +4,7 @@ import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { picture } from '../../../core/shell/frontend/runtime/transfer.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import { applyDetail } from './detail.js';
+import { applyDetail, applyOverview } from './detail.js';
 import type {
   LiveDriver,
   LiveOverview,
@@ -67,21 +67,24 @@ export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) 
   const path =
     enabled && !data.fixture && data.drivers.length ? '/api/dsp/live-route-stops?view=' + mode : '';
   const scope = path + '@' + updatedAt;
+  const [filling, setFilling] = useState<string>();
   const read = useMemo(() => {
     let previous: LiveOverview | undefined;
     return async (signal: AbortSignal) => {
       const request = AbortSignal.any([active, signal]);
       const base = previous;
-      const url = base ? path + '&after=' + encodeURIComponent(base.cursor) : path;
+      const url = base ? path + '&since=' + encodeURIComponent(base.cursor) : path;
       const answer = await api<LiveOverview>(url, undefined, request);
       request.throwIfAborted();
       if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
-      if (!answer.routes && base && base.cursor === answer.cursor) return base;
-      previous = answer;
-      return answer;
+      previous = applyOverview(base, answer);
+      if (!previous) throw new Error('Route unavailable.');
+      setFilling(answer.refreshing || answer.loaded < data.assignments.length ? scope : undefined);
+      return previous;
     };
-  }, [path, active, updatedAt]);
-  const result = useData<LiveOverview>(path, 30_000, undefined, scope, false, read);
+  }, [path, active, updatedAt, data.assignments.length, scope]);
+  const poll = mode === 'drivers' ? 30_000 : filling === scope ? 4_000 : 15_000;
+  const result = useData<LiveOverview>(path, poll, undefined, scope, false, read);
   return {
     data: path && !active.aborted && !result.error ? result.data : undefined,
     error: result.error,

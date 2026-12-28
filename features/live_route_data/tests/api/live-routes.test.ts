@@ -208,10 +208,27 @@ test('the live map and a selected route require the separate part and permission
     (await owner.read(all + '&after=' + encodeURIComponent(summary.cursor))).routes,
     null,
   );
-  assert.deepEqual(
-    (await owner.read(overview + 'issues&after=' + encodeURIComponent(summary.cursor))).routes,
-    summary.routes,
-  );
+  const marked = (await owner.read(
+    overview + 'issues&after=' + encodeURIComponent(summary.cursor),
+  )) as LiveOverview;
+  assert.equal(marked.packageIssues, 1);
+  assert.deepEqual(marked.routes, [
+    {
+      ...summary.routes![0],
+      stops: [
+        {
+          ...summary.routes![0]!.stops[0],
+          exceptions: [
+            {
+              kind: 'undeliverable',
+              tracking: first.packages[1]!.tracking,
+              reason: first.packages[1]!.reason,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);
   await member.select(dsp.id);
   for (const url of [

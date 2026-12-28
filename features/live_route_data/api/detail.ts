@@ -1,4 +1,33 @@
-import type { LiveRouteDetail, LiveRoutePatch } from './index.js';
+import type { LiveOverview, LiveRouteDetail, LiveRoutePatch } from './index.js';
+
+// A changed route replaces all its stops, including an empty list when its
+// last issue clears. Never merge across an assignment snapshot or map tab.
+export function applyOverview(
+  previous: LiveOverview | undefined,
+  answer: LiveOverview,
+): LiveOverview | undefined {
+  if (!answer.base) {
+    if (answer.routes || !previous || previous.cursor !== answer.cursor) return answer;
+    return previous.refreshing === answer.refreshing
+      ? previous
+      : { ...answer, routes: previous.routes };
+  }
+  if (
+    !previous?.routes ||
+    !answer.routes ||
+    previous.cursor !== answer.base ||
+    previous.updatedAt !== answer.updatedAt
+  )
+    return;
+  const routes = new Map(previous.routes.map((r) => [r.id, r]));
+  for (const next of answer.routes) {
+    const old = routes.get(next.id);
+    if (old && old.assignmentAt !== next.assignmentAt) return;
+    routes.set(next.id, next);
+  }
+  if (routes.size !== answer.loaded) return;
+  return { ...answer, routes: [...routes.values()] };
+}
 
 // Indices are meaningful only within one immutable answer. Leave that answer
 // intact until every change has been checked.

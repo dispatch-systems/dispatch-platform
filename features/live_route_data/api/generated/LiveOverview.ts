@@ -4,4 +4,4 @@ import type { LiveMapRoute } from "./LiveMapRoute";
 /**
  * A per-roster map projection. Counts cover only the routes already read.
  */
-export type LiveOverview = { updatedAt: number, cursor: string, loaded: number, left: number, completed: number, issues: number, routes: Array<LiveMapRoute> | null, };
+export type LiveOverview = { updatedAt: number, cursor: string, base?: string, loaded: number, left: number, completed: number, issues: number, packageIssues: number, refreshing: boolean, routes: Array<LiveMapRoute> | null, };

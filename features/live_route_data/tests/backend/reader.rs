@@ -94,10 +94,10 @@ fn response(status: u16, delay: Option<u64>, body: &str) -> String {
 /// A session signed in to a stand-in for Cortex that answers `responses` in turn, and it, ended
 /// once each is sent.
 async fn stand_in(responses: Vec<String>) -> (SignedIn, tokio::task::JoinHandle<()>) {
-    stand_in_with(responses, || {}).await
+    stand_in_with(responses, |_| {}).await
 }
 
-async fn accept_request(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+async fn accept_request(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, String) {
     let (mut stream, _) = listener.accept().await.unwrap();
     let mut headers = Vec::new();
     while !headers.ends_with(b"\r\n\r\n") {
@@ -122,19 +122,26 @@ async fn accept_request(listener: &tokio::net::TcpListener) -> tokio::net::TcpSt
             );
         }
     }
-    stream
+    (
+        stream,
+        String::from_utf8_lossy(&headers)
+            .lines()
+            .next()
+            .unwrap()
+            .to_owned(),
+    )
 }
 
 async fn stand_in_with(
     responses: Vec<String>,
-    mut before_reply: impl FnMut() + Send + 'static,
+    mut before_reply: impl FnMut(&str) + Send + 'static,
 ) -> (SignedIn, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(async move {
         for response in responses {
-            let mut stream = accept_request(&listener).await;
-            before_reply();
+            let (mut stream, request) = accept_request(&listener).await;
+            before_reply(&request);
             stream.write_all(response.as_bytes()).await.unwrap();
         }
     });
@@ -251,7 +258,7 @@ async fn a_stalled_itinerary_counts_as_a_provider_failure_before_the_map_deadlin
     );
     tokio::pin!(read);
     let stalled = async {
-        let mut page = accept_request(&listener).await;
+        let (mut page, _) = accept_request(&listener).await;
         let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
         page.write_all(response(200, None, key).as_bytes())
             .await
@@ -696,7 +703,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
             answer,         // The two callers share the retry on the new roster.
             response(428, None, ""),
         ],
-        move || {
+        move |_| {
             if let Ok(next) = replacements.try_recv() {
                 next.publish(&target);
             }
@@ -826,16 +833,25 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         {"transporterId":"driver-2", "epochTimestamp":sample, "geocode":{"latitude":-99.0,"longitude":10.0}},
         {"transporterId":"foreign","epochTimestamp":sample,"geocode":{"latitude":12.0,"longitude":34.0}}
     ]}).to_string());
-    let (session, server) = stand_in(vec![
-        response(200, None, key),
-        lists.clone(),
-        lists,
-        first_body.clone(),
-        second_body,
-        batch,
-        first_body,
-        response(503, None, ""),
-    ])
+    let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let (session, server) = stand_in_with(
+        vec![
+            response(200, None, key),
+            lists.clone(),
+            lists,
+            first_body.clone(),
+            second_body.clone(),
+            batch,
+            first_body.clone(),
+            response(503, None, ""),
+            second_body,
+            first_body,
+        ],
+        move |req| {
+            sent.send((req.to_owned(), tokio::time::Instant::now()))
+                .unwrap()
+        },
+    )
     .await;
     store.config.fixture_url = Some(session.origin.clone());
     let state = State::new(store.config.clone()).unwrap();
@@ -920,6 +936,13 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert_ne!(a1.id, b1.id);
     // A new poll clears cached routes so the next open reads fresh stops.
     let counts: std::collections::HashMap<_, _> = refreshed.publish(&dsp).into_iter().collect();
+    // The full detail cache expires, but neither route should vanish from All stops.
+    let fleet = map::overview::read(&store, &state, &member, "all", None, false).unwrap();
+    assert_eq!(fleet.loaded, 2);
+    assert_eq!(
+        fleet.left + fleet.completed + fleet.issues,
+        a1.stops.len() + b1.stops.len()
+    );
     assert_eq!(counts["gps_located"], 1);
     assert_eq!(counts["gps_missing"], 1);
     assert!(counts["gps_oldest_ms"] >= 10_000);
@@ -950,7 +973,58 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let traffic: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
     assert_eq!(traffic["itinerary_requests"], 2); // one fresh read, one shared failure
     assert_eq!(traffic["native_failures"], 1);
-    server.await.unwrap();
+
+    // Both loads changed. All stops and Issues should share the same two
+    // native reads, including finished routes with no tote work left.
+    next_lists.finished_at += 1;
+    for row in next_lists.summaries["itinerarySummaries"]
+        .as_array_mut()
+        .unwrap()
+    {
+        row["totalPackages"] = json!(3);
+    }
+    map::Publication::prepare(
+        &reading,
+        &held.map,
+        &next_lists,
+        revision,
+        dispatch_routes::live_request(&store, &dsp).unwrap(),
+        held.native.as_ref().map(|h| &h.native),
+    )
+    .publish(&dsp);
+    let view =
+        |name, since| map::overview::read(&store, &state, &member, name, since, true).unwrap();
+    while requests.try_recv().is_ok() {}
+    let counts = view("drivers", None);
+    assert!(!counts.refreshing && counts.loaded == 0);
+    let issues = view("issues", None);
+    assert!(issues.refreshing);
+    let all = view("all", None);
+    assert_eq!(all.loaded, 0);
+    // Serving the last request proves the first response was already committed.
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .unwrap()
+        .unwrap();
+    let progress = view("issues", Some(&issues.cursor));
+    assert_eq!(progress.base, Some(issues.cursor));
+    assert_eq!(progress.package_issues, 1);
+    let delta = progress.routes.unwrap();
+    assert!(
+        delta
+            .iter()
+            .any(|r| r.id == second_id && r.stops.len() == 1)
+    );
+    // Count at the provider. The last reply can still be in flight here.
+    let (first, start) = requests.try_recv().unwrap();
+    let (second, next) = requests.try_recv().unwrap();
+    assert!(first.contains("itineraryId=itinerary-2"));
+    assert!(second.contains("itineraryId=itinerary-1"));
+    assert!(
+        next - start >= Duration::from_millis(500),
+        "fleet reads too close together"
+    );
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]

@@ -2,7 +2,13 @@ import { useMemo } from 'react';
 import { ArrowRight, MapPin, TriangleAlert, Users, X } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { useOverview, type FleetMode, type FleetView } from '../api/client.js';
-import type { LiveDriver, LiveMapStop, LiveOverview } from '../api/index.js';
+import type {
+  LiveDriver,
+  LiveIssueKind,
+  LiveMapStop,
+  LiveOverview,
+  LivePackageIssue,
+} from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
 import { formatReason, matchesDriver, states, stopState } from './model.js';
@@ -11,6 +17,24 @@ export type FleetPoint = LiveMapStop & { driver: LiveDriver; key: string };
 const modes = ['drivers', 'all', 'issues'] as const;
 export const modeNames = { drivers: 'Drivers', all: 'All stops', issues: 'Issues' };
 const icons = { drivers: Users, all: MapPin, issues: TriangleAlert };
+const categories = {
+  all: 'All',
+  missing: 'Missing',
+  reattemptable: 'Reattemptable',
+  undeliverable: 'Undeliverable',
+  returned: 'Returned',
+  pickupFailed: 'Pickup failed',
+  other: 'Other',
+} satisfies Record<'all' | LiveIssueKind, string>;
+export type IssueFilter = keyof typeof categories;
+const filters = Object.keys(categories) as IssueFilter[];
+
+function issueLabel(p: LivePackageIssue) {
+  const label = categories[p.kind];
+  if (!p.reason || p.reason === 'OBJECT_MISSING') return label;
+  const reason = formatReason(p.reason);
+  return p.kind === 'other' || reason === label ? reason : label + ' · ' + reason;
+}
 
 function example(sample: ReturnType<typeof demo>, details: boolean): LiveOverview {
   const { drivers, updatedAt } = sample;
@@ -33,6 +57,14 @@ function example(sample: ReturnType<typeof demo>, details: boolean): LiveOvervie
             address: s.address,
             state,
             reason: s.packages.find((p) => p.status === 'issue')?.reason ?? null,
+            exceptions:
+              state === 'issue'
+                ? s.packages.flatMap((p) =>
+                    p.exception
+                      ? [{ kind: p.exception, reason: p.reason, tracking: p.tracking }]
+                      : [],
+                  )
+                : undefined,
           };
         }),
       }))
@@ -43,7 +75,18 @@ function example(sample: ReturnType<typeof demo>, details: boolean): LiveOvervie
       completed += d.completed - d.issues;
       issues += d.issues;
     }
-  return { cursor: 'demo', updatedAt, loaded: drivers.length, left, completed, issues, routes };
+  const packageIssues = drivers.reduce((sum, d) => sum + d.issues, 0);
+  return {
+    cursor: 'demo',
+    updatedAt,
+    loaded: drivers.length,
+    left,
+    completed,
+    issues,
+    packageIssues,
+    refreshing: false,
+    routes,
+  };
 }
 
 export function useFleetMap(
@@ -52,57 +95,85 @@ export function useFleetMap(
   mode: FleetMode,
   open: boolean,
   query: string,
+  filter: IssueFilter,
 ) {
   const details = mode !== 'drivers' && !open;
   const local = useMemo(() => (sample ? example(sample, details) : undefined), [sample, details]);
   const result = useOverview(data, mode, !open);
   const index = local ?? result.data;
+  const routes = index?.routes;
   const drivers = sample?.drivers ?? data.assignments;
-  const points = useMemo(() => {
-    if (!details || !index?.routes) return [];
+  const { points, counts } = useMemo(() => {
+    const counts: Record<IssueFilter, number> = {
+      all: 0,
+      missing: 0,
+      reattemptable: 0,
+      undeliverable: 0,
+      returned: 0,
+      pickupFailed: 0,
+      other: 0,
+    };
+    if (!details || !routes) return { points: [], counts };
     const byId = new Map(drivers.map((d) => [d.id, d]));
     const pins: FleetPoint[] = [];
-    for (const route of index.routes) {
+    for (const route of routes) {
       const driver = byId.get(route.id);
       if (!driver || driver.assignmentAt !== route.assignmentAt) continue;
       const matched = !query || matchesDriver(driver, query);
       for (const stop of route.stops) {
-        if (mode === 'issues' && stop.state !== 'issue') continue;
-        if (
-          !matched &&
-          (mode !== 'issues' ||
-            (!stop.address?.toLowerCase().includes(query) &&
-              !String(stop.number).startsWith(query.replace(/^#/, '')) &&
-              !stop.reason?.toLowerCase().replaceAll('_', ' ').includes(query)))
-        )
-          continue;
+        let exceptions: LivePackageIssue[] | undefined;
+        if (mode === 'issues') {
+          if (stop.state !== 'issue') continue;
+          const whole =
+            matched ||
+            stop.address?.toLowerCase().includes(query) ||
+            String(stop.number).startsWith(query.replace(/^#/, ''));
+          exceptions = stop.exceptions?.filter((p) => {
+            if (
+              !whole &&
+              !p.tracking?.toLowerCase().includes(query) &&
+              !issueLabel(p).toLowerCase().includes(query) &&
+              !p.reason?.toLowerCase().includes(query)
+            )
+              return false;
+            counts.all++;
+            counts[p.kind]++;
+            return filter === 'all' || filter === p.kind;
+          });
+          if (!exceptions?.length) continue;
+        } else if (!matched) continue;
         pins.push({
           ...stop,
+          exceptions,
           driver,
           key: JSON.stringify([driver.id, driver.assignmentAt, stop.id]),
         });
       }
     }
-    return pins;
-  }, [index, drivers, mode, query, details]);
-  return { index, points, error: result.error };
+    return { points: pins, counts };
+  }, [routes, drivers, mode, query, details, filter]);
+  return { index, points, counts, error: result.error };
 }
 
 export function OverviewControls({
   mode,
   count,
+  matchingPackages,
+  matchingStops,
   index,
   error,
   change,
 }: {
   mode: FleetMode;
   count: number;
+  matchingPackages: number;
+  matchingStops: number;
   index?: LiveOverview;
   error: string;
   change: (mode: FleetMode) => void;
 }) {
   const total = index ? index.completed + index.left + index.issues : undefined;
-  const counts = { drivers: count, all: total, issues: index?.issues };
+  const counts = { drivers: count, all: total, issues: index?.packageIssues };
   const all = index && index.loaded === count;
   let coverage;
   if (!count) coverage = 'No live routes';
@@ -125,9 +196,14 @@ export function OverviewControls({
               </span>
             </>
           )}
+          {index && mode === 'issues' && (
+            <span>
+              Packages <b>{matchingPackages}</b>
+            </span>
+          )}
           {index && (
             <span data-state="issue">
-              Issues <b>{index.issues}</b>
+              Issue stops <b>{mode === 'issues' ? matchingStops : index.issues}</b>
             </span>
           )}
           {coverage && <small role="status">{coverage}</small>}
@@ -154,6 +230,9 @@ export function OverviewControls({
 
 export function FleetIssues({
   points,
+  counts,
+  filter,
+  change,
   query,
   search,
   select,
@@ -161,6 +240,9 @@ export function FleetIssues({
   selected,
 }: {
   points: FleetPoint[];
+  counts: Record<IssueFilter, number>;
+  filter: IssueFilter;
+  change: (filter: IssueFilter) => void;
   query: string;
   search: (value: string) => void;
   select: (s: FleetPoint) => void;
@@ -178,7 +260,21 @@ export function FleetIssues({
           onChange={search}
         />
       </div>
-      <div className="lr-scroll" key={query}>
+      <div className="lr-tabs lr-issue-filters" role="group" aria-label="Package status">
+        {filters
+          .filter((kind) => kind !== 'other' || counts.other > 0 || filter === 'other')
+          .map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={kind === filter}
+              onClick={() => change(kind)}
+            >
+              {categories[kind]} <b>{counts[kind]}</b>
+            </button>
+          ))}
+      </div>
+      <div className="lr-scroll" key={filter + query}>
         {points.map((p) => (
           <button
             className="lr-stop-row"
@@ -194,11 +290,18 @@ export function FleetIssues({
             <span className="lr-grow">
               <b>{p.address || 'Stop ' + p.number}</b>
               <small>{[p.driver.route, p.driver.name].filter(Boolean).join(' · ')}</small>
-              {p.reason && <span className="lr-issue-tag">{formatReason(p.reason)}</span>}
+              {p.exceptions?.map((item, i) => (
+                <span key={i} className="lr-package-issue">
+                  <span className="lr-issue-tag">{issueLabel(item)}</span>
+                  {item.tracking && <span>{item.tracking}</span>}
+                </span>
+              ))}
             </span>
           </button>
         ))}
-        {!!query && !points.length && <div className="lr-empty">No matches</div>}
+        {(!!query || filter !== 'all') && !points.length && (
+          <div className="lr-empty">No matches</div>
+        )}
       </div>
     </>
   );
@@ -225,7 +328,11 @@ export function FleetCard({
       </small>
       <b>{point.address || 'Stop ' + point.number}</b>
       <span data-state={point.state}>
-        {point.reason ? formatReason(point.reason) : states[point.state]}
+        {point.exceptions?.length
+          ? [...new Set(point.exceptions.map(issueLabel))].join(' · ')
+          : point.reason
+            ? formatReason(point.reason)
+            : states[point.state]}
       </span>
       <button type="button" onClick={open}>
         Open route <ArrowRight size={15} />

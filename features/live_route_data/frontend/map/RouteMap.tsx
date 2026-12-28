@@ -80,6 +80,7 @@ type Props = {
   loading: boolean;
   mode: FleetMode;
   overview?: FleetPoint[];
+  partial: boolean;
   selectPoint: (point?: FleetPoint) => void;
   selectedPoint?: FleetPoint;
   card: ReactNode;
@@ -348,6 +349,7 @@ export const RouteMap = memo(function RouteMap({
   loading,
   mode,
   overview,
+  partial,
   selectPoint,
   selectedPoint,
   card,
@@ -380,6 +382,7 @@ export const RouteMap = memo(function RouteMap({
   const last = useRef<string>(undefined);
   const fleetCamera = useRef<FleetCamera>(undefined);
   const pendingCamera = useRef<CameraTarget>(undefined);
+  const finishFit = useRef(false);
 
   const fleetDrivers = overview ? undefined : drivers;
   const { markersGeoJson, byId } = useMemo(() => {
@@ -647,6 +650,7 @@ export const RouteMap = memo(function RouteMap({
 
     const cancelPending = () => {
       pendingCamera.current = undefined;
+      finishFit.current = false;
     };
     const onResize = () => {
       width = container.clientWidth;
@@ -755,6 +759,7 @@ export const RouteMap = memo(function RouteMap({
       map.current = null;
       sourceRef.current = null;
       last.current = undefined;
+      finishFit.current = false;
       fleetCamera.current = undefined;
       pendingCamera.current = undefined;
       syncTipsRef.current = () => {};
@@ -834,7 +839,18 @@ export const RouteMap = memo(function RouteMap({
     const container = scene.getContainer();
     const width = container.clientWidth;
     const height = container.clientHeight;
-    if (!width || !height || loading || last.current === navigation) return;
+    if (!width || !height || loading) return;
+    if (selectedPoint) finishFit.current = false;
+    if (last.current === navigation) {
+      if (finishFit.current && !partial) {
+        finishFit.current = false;
+        pendingCamera.current = focus(scene, fitted, true);
+      }
+      return;
+    }
+    // Keep the whole dispatch area in view during a cold fill. Fit to
+    // the stops once when complete, unless the dispatcher took control.
+    finishFit.current = !!overview && partial && !selectedPoint;
     const hasPoints = fitted.some(valid);
     const saved = fleetCamera.current;
     if (!driver && saved && (drivers.length || overview)) {
@@ -867,16 +883,31 @@ export const RouteMap = memo(function RouteMap({
       ? stops
           .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
           .map((s) => s.position)
-      : [];
+      : finishFit.current
+        ? [...drivers.map((d) => d.position), ...fitted]
+        : [];
     pendingCamera.current = focus(
       scene,
       opening.some(valid) ? opening : fitted,
       last.current !== undefined,
     );
     last.current = hasPoints ? navigation : 'overview';
-  }, [drivers.length, driver, stops, fitted, loading, mode, overview, navigation, stop?.id]);
+  }, [
+    drivers,
+    driver,
+    stops,
+    fitted,
+    loading,
+    mode,
+    overview,
+    navigation,
+    stop?.id,
+    partial,
+    selectedPoint,
+  ]);
 
   function zoom(by: number) {
+    finishFit.current = false;
     const scene = map.current;
     if (!scene) return;
     const targetZoom = Math.max(1, Math.min(20, scene.getZoom() + by));
@@ -942,6 +973,7 @@ export const RouteMap = memo(function RouteMap({
           title="Fit map"
           aria-label="Fit map"
           onClick={() => {
+            finishFit.current = false;
             if (map.current) pendingCamera.current = focus(map.current, fitted, true);
           }}
         >

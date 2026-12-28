@@ -89,7 +89,8 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
     const pkgCount = bulk ? 10 : counts(number);
     const packages: LiveParcel[] = Array.from({ length: pkgCount }, (_, k) => {
       const id = String(550000000000 + index * 100000 + number * 197 + k);
-      const failed = issue && k === 0;
+      const missing = number === 46 && k === 1 && index % 2 === 0;
+      const failed = (issue && k === 0) || missing;
       const spread = number % 5 === 0 && k > 0 ? angle + 0.9 : angle;
       const dist = number % 5 === 0 && k > 0 ? scanDist + 28 : scanDist;
       const locIdx = bulk
@@ -147,15 +148,26 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         animal: number % 17 === 0 || number === 40,
         detailsLoaded: true,
         status: failed ? 'issue' : rank < 0 ? 'delivered' : rank === 0 ? 'picked_up' : 'left',
-        reason: failed
-          ? number === 69
-            ? 'BUSINESS_CLOSED'
-            : number === 46
-              ? 'INACCESSIBLE_DELIVERY_LOCATION'
-              : 'CUSTOMER_UNAVAILABLE'
-          : rank < 0
-            ? demoOutcomes[(number + k) % demoOutcomes.length]!
-            : null,
+        exception: missing
+          ? 'missing'
+          : !failed
+            ? undefined
+            : number === 69
+              ? 'returned'
+              : number === 46
+                ? 'undeliverable'
+                : 'reattemptable',
+        reason: missing
+          ? 'OBJECT_MISSING'
+          : failed
+            ? number === 69
+              ? 'BUSINESS_CLOSED'
+              : number === 46
+                ? 'INACCESSIBLE_DELIVERY_LOCATION'
+                : 'CUSTOMER_UNAVAILABLE'
+            : rank < 0
+              ? demoOutcomes[(number + k) % demoOutcomes.length]!
+              : null,
         startAt: when - 120 * minute,
         endAt: when + 120 * minute,
         executedAt: rank < 0 ? when : null,
@@ -201,8 +213,8 @@ export function demo(now: number) {
       completed,
       total,
       packages: count(total),
-      delivered: count(completed) - 3,
-      issues: 3,
+      delivered: count(completed) - 3 - Number(i % 2 === 0),
+      issues: 3 + Number(i % 2 === 0),
       remaining: count(total) - count(completed),
       assignmentAt: now,
       positionAt: now - (i % 4 === 0 ? 135 : 25) * 1000,
