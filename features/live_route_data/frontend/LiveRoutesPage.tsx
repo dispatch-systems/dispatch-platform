@@ -30,7 +30,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<Pace>();
   const [mode, setMode] = useState<FleetMode>('drivers');
-  const [filter, setFilter] = useState<IssueFilter>('all');
+  const [issueFilter, setIssueFilter] = useState<IssueFilter>('all');
   const [pointKey, setPointKey] = useState<string>();
   const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
     opening: 0,
@@ -145,7 +145,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     mode,
     !!driver,
     normalizedQuery,
-    filter,
+    issueFilter,
   );
   const selected = pointKey ? points.find((p) => p.key === pointKey) : undefined;
   const selectPoint = useCallback((point?: FleetPoint) => setPointKey(point?.key), []);
@@ -155,7 +155,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     setGroup(undefined);
     setQuery('');
     setPointKey(undefined);
-    setFilter('all');
+    setIssueFilter('all');
     setMode(next);
   };
   const prepareRoute = detail.prepare;
@@ -253,10 +253,10 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
             <FleetIssues
               points={points}
               counts={counts}
-              filter={filter}
+              filter={issueFilter}
               change={(kind) => {
                 setPointKey(undefined);
-                setFilter(kind);
+                setIssueFilter(kind);
               }}
               query={query}
               search={setQuery}

@@ -101,6 +101,7 @@ export function useFleetMap(
   const local = useMemo(() => (sample ? example(sample, details) : undefined), [sample, details]);
   const result = useOverview(data, mode, !open);
   const index = local ?? result.data;
+  const routes = index?.routes;
   const drivers = sample?.drivers ?? data.assignments;
   const { points, counts } = useMemo(() => {
     const counts: Record<IssueFilter, number> = {
@@ -112,10 +113,10 @@ export function useFleetMap(
       pickupFailed: 0,
       other: 0,
     };
-    if (!details || !index?.routes) return { points: [], counts };
+    if (!details || !routes) return { points: [], counts };
     const byId = new Map(drivers.map((d) => [d.id, d]));
     const pins: FleetPoint[] = [];
-    for (const route of index.routes) {
+    for (const route of routes) {
       const driver = byId.get(route.id);
       if (!driver || driver.assignmentAt !== route.assignmentAt) continue;
       const matched = !query || matchesDriver(driver, query);
@@ -150,7 +151,7 @@ export function useFleetMap(
       }
     }
     return { points: pins, counts };
-  }, [index?.routes, drivers, mode, query, details, filter]);
+  }, [routes, drivers, mode, query, details, filter]);
   return { index, points, counts, error: result.error };
 }
 
