@@ -38,10 +38,16 @@ export function AddressCard({
     const reset = () => {
       held = false;
     };
+    const cancel = () => {
+      if (held) dismiss();
+      held = false;
+    };
     const double = (event: MapMouseEvent) => {
       if (performance.now() - lastHold < 550) event.preventDefault();
     };
-    const outside = (event: PointerEvent) => {
+    const outside = (event: MouseEvent) => {
+      // Let controls receive their click before the bottom bar moves them.
+      if (event.type === 'pointerdown' && !canvas.contains(event.target as Node)) return;
       if (pending.current && !card.current?.contains(event.target as Node)) dismiss();
     };
     const escape = (event: KeyboardEvent) => {
@@ -57,7 +63,7 @@ export function AddressCard({
       if (!template || scene.getZoom() < 17.3 || !scene.getLayer('building')) return;
       held = true;
       const { x, y } = event.point;
-      const position = { x, y };
+      const position = { x: x + 322 <= canvas.clientWidth ? x + 12 : x - 322, y: y - 38 };
       const controller = new AbortController();
       pending.current = controller;
       if (!scene.queryRenderedFeatures(event.point, { layers: ['building'] }).length) {
@@ -83,8 +89,9 @@ export function AddressCard({
     scene.on('dblclick', double);
     canvas.addEventListener('pointerdown', reset, true);
     canvas.addEventListener('touchend', release, { capture: true, passive: false });
-    canvas.addEventListener('touchcancel', reset, true);
+    canvas.addEventListener('touchcancel', cancel, true);
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('click', outside, true);
     document.addEventListener('keydown', escape, true);
     return () => {
       pending.current?.abort();
@@ -94,8 +101,9 @@ export function AddressCard({
       scene.off('dblclick', double);
       canvas.removeEventListener('pointerdown', reset, true);
       canvas.removeEventListener('touchend', release, true);
-      canvas.removeEventListener('touchcancel', reset, true);
+      canvas.removeEventListener('touchcancel', cancel, true);
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('click', outside, true);
       document.removeEventListener('keydown', escape, true);
     };
   }, [map, source, version]);
@@ -123,9 +131,8 @@ export function AddressCard({
       aria-label="Map address"
       style={
         {
-          '--address-left':
-            (x + 322 <= (map.current?.getContainer().clientWidth ?? 0) ? x + 12 : x - 322) + 'px',
-          '--address-top': y - 38 + 'px',
+          '--address-left': x + 'px',
+          '--address-top': y + 'px',
         } as CSSProperties
       }
     >

@@ -55,16 +55,20 @@ def stage(db, release, theme, bounds, work):
         for x, y, X, Y in bounds
     )
     if kind == "address":
+        # Catalog boxes use lower precision than the coordinates. Assign the
+        # point to the same region its tile will be written from.
+        cell = "region(ST_X(geometry), ST_Y(geometry))"
         fields = addresses.OVERTURE
         where = "country IN ('US','PR','VI','GU','MP','AS')"
     else:
+        cell = "region(bbox.xmin, bbox.ymin)"
         fields = "id, geometry"
         # Drop footprints spanning two work regions so a conflicting number on the other
         # side of the boundary cannot accidentally be missed.
         where = "region(bbox.xmin, bbox.ymin) = region(bbox.xmax, bbox.ymax)"
     files = []
     for url in sources(release, theme, bounds):
-        path = work / (("detail-" if kind == "address" else "") + Path(url).name)
+        path = work / (("point-" if kind == "address" else "") + Path(url).name)
         files.append(str(path))
         if path.exists():
             continue
@@ -72,11 +76,16 @@ def stage(db, release, theme, bounds, work):
         db.read_parquet(url).create_view("source", replace=True)
         tmp = path.with_suffix(".partial")
         db.execute(f"""
-            COPY (SELECT {fields}, region(bbox.xmin, bbox.ymin) AS cell
+            COPY (SELECT {fields}, {cell} AS cell
                   FROM source WHERE ({area}) AND {where} ORDER BY cell)
             TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 16384)
         """, [str(tmp)])
         tmp.replace(path)
+    # Empty clips have no GeoParquet metadata. If one is first, DuckDB
+    # otherwise assigns BLOB to the entire collection's geometry column.
+    files = [f for f in files if db.sql("SELECT count(*) FROM read_parquet(?)", params=[f]).fetchall()[0][0]]
+    if not files:
+        raise ValueError(f"No {kind} data in this area")
     db.read_parquet(files).create_view("overture" if kind == "address" else kind)
 
 
@@ -88,7 +97,9 @@ TILES = """
         SELECT b.id, a.number, a.street, b.geometry,
                count(DISTINCT b.id) OVER (PARTITION BY a.geometry) AS buildings
         FROM (SELECT * FROM address WHERE cell = $cell) a
-        JOIN (SELECT * FROM building WHERE cell = $cell) b
+        JOIN (SELECT * FROM building WHERE cell = $cell
+                AND region(ST_XMin(geometry), ST_YMin(geometry)) = $cell
+                AND region(ST_XMax(geometry), ST_YMax(geometry)) = $cell) b
           ON ST_Contains(b.geometry, a.geometry)
     ), labels AS (
         SELECT first(number) AS number, ST_PointOnSurface(first(geometry)) AS point
@@ -122,9 +133,13 @@ def build(db, output, release):
         writer = Writer(file)
         for i, (cell,) in enumerate(cells):
             for x, y, count, tile in db.execute(addresses.DETAILS, {"cell": cell}).fetchall():
+                if x // 64 * 512 + y // 64 != cell:
+                    raise ValueError("Address tile outside its region")
                 writer.write_tile(zxy_to_tileid(15, x, y), gzip.compress(tile, 6, mtime=0))
                 details += count
             for x, y, count, tile in db.execute(TILES, {"cell": cell}).fetchall():
+                if x // 128 * 512 + y // 128 != cell:
+                    raise ValueError("Number tile outside its region")
                 writer.write_tile(zxy_to_tileid(16, x, y), gzip.compress(tile, 6, mtime=0))
                 total += count
             if (i + 1) % 100 == 0:

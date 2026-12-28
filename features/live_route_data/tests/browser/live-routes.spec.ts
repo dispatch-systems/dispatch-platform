@@ -35,6 +35,52 @@ async function openMap(page: Page, dispatch: Dispatch) {
   return page.getByRole('region', { name: 'Route map' });
 }
 
+test.describe('copying a map address', () => {
+  test.use({ hasTouch: true });
+
+  test('only a deliberate selection offers the address of the selected house', async ({
+    page,
+    dispatch,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const map = await openMap(page, dispatch);
+    const search = page.getByRole('searchbox', { name: 'Search drivers' });
+    await search.fill('CX174');
+    await map.getByRole('button', { name: 'Fit map' }).click();
+    const card = map.getByRole('group', { name: 'Map address' });
+    const copy = card.getByRole('button', { name: 'Copy address', exact: true });
+    const canvas = map.locator('canvas');
+    await expect(canvas).toBeVisible();
+    const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
+    for (let i = 0; i < 2; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+    await tile;
+    const box = (await canvas.boundingBox())!;
+    // At zoom 18, the bundled house is just northeast of the CX174 driver.
+    const x = box.x + box.width / 2 + 97,
+      y = box.y + box.height / 2 - 93;
+    const cdp = await page.context().newCDPSession(page);
+    const hold = () =>
+      cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await hold();
+    await expect(card).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect(card).toBeHidden();
+    await hold();
+    await expect(copy).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(card).toContainText('Meridian, ID 83646');
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+    await page.mouse.click(x, y, { button: 'right' });
+    await expect(card).toContainText('2102 N LARK PL');
+    await copy.click();
+    await expect(card.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await search.fill('');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(search).toHaveValue('2102 N LARK PL, Meridian, ID 83646');
+  });
+});
+
 test('an empty map fits the first positions and keeps the chosen zoom across an empty poll', async ({
   page,
   dispatch,

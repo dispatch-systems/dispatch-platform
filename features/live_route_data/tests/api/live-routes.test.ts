@@ -67,11 +67,11 @@ test('the live map and a selected route require the separate part and permission
     assert.equal(refused.headers.get('cache-control'), 'no-store');
   }
   const lookup = path + '/addresses/' + houseNumbersVersion + '/5790/11963';
-  const address = await owner.get(lookup);
+  const address = await f.raw(lookup, undefined, owner.headers);
   assert.equal(address.status, 200);
   assert.equal(address.headers.get('cache-control'), 'no-store');
   assert.equal(address.headers.get('content-type'), 'application/octet-stream');
-  assert.ok(Number(address.headers.get('content-length')) > 0);
+  assert.equal(Buffer.from(await address.arrayBuffer()).readUInt16BE(), 0x1f8b);
   assert.equal((await owner.get(lookup.replace(houseNumbersVersion!, 'old'))).status, 404);
   assert.equal((await owner.get(lookup.replace('/5790/', '/32768/'))).status, 404);
   const opened = `${path}/${drivers[1]!.id}`;
