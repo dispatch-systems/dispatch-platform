@@ -331,6 +331,11 @@ impl LiveReader for Routes {
     /// Its settings' schedule, while Routes keeps the DSP's route data at a station and its
     /// Cortex connection may be read with, none else; spaced for now as its reads need (`pace`).
     fn schedule(&self, db: &Store, dsp: &str) -> Result<Option<Schedule>> {
+        // Dev shares Production's Cortex account. Keep Maps available without
+        // scheduling live reads against that account from a preview server.
+        if db.config.environment.is_preview() && !db.config.fixture {
+            return Ok(None);
+        }
         let routes = db.feature_enabled(dsp, dispatch_routes::FEATURE.switch.id)?;
         if !routes
             || db.profile(dsp)?.station_code.is_empty()
