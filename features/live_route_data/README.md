@@ -151,9 +151,18 @@ server-wide US archive. The viewer requests only the visible zoom-16 tiles and r
 at closer zooms. Its same-origin GETs to
 `/map-tiles/house-numbers/{version}/16/{x}/{y}.mvt` omit credentials, referrers and query
 parameters. Only these public tiles, including empty tiles, can be cached for 30 days.
-The archive contains public numbers and their positions. No Dispatch account, route, stop or
-driver goes into it. Going without the archive, an uncovered street or a failed tile leaves
+The public tiles contain numbers and positions only. No Dispatch account, route, stop or
+driver goes into either layer. Going without the archive, an uncovered street or a failed tile leaves
 the OpenFreeMap labels available.
+
+Right-click or long-press a building at street level to copy its address. The map loads the
+original zoom-14 outline, then just the intersecting number and address tiles. Address points
+are at zoom 15 in the same archive. Only the authenticated Live Routes map endpoint
+(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`, no-store) reads that layer.
+A number from either map source suffices if every label in the building agrees. A point within
+one metre of a wall, a clipped or shared outline, repeated address in one source region, unit,
+missing field or conflicting point prevents copying. The lookup never snaps to a neighbor.
+The match uses public datasets, which can include incorrect or outdated address information.
 
 Build outside the server and checkout, on a machine with ample temporary disk space. From the
 checkout, give the script an output directory on that disk. For all US coverage run
@@ -167,6 +176,17 @@ uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output 
   A point must fall inside a single footprint with one distinct street and number. The label
   goes on an interior point. Buildings spanning a processing region boundary are skipped.
   Coverage varies. No street ranges are interpolated.
+- Missing postal cities use the [GeoNames US ZIP data](https://download.geonames.org/export/zip/)
+  only for a unique match on ZIP, state and locality. Pass `--geonames /path/to/US.zip` to pin
+  the file for a rebuild. GeoNames data is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- To fill regional gaps, run e.g.
+  `python3 features/live_route_data/tooling/public-addresses.py washoe --output /path/to/washoe.csv`,
+  then add `--supplement /path/to/washoe.csv` to the build. Repeat for each export. Supported
+  public point layers are Washoe County, Honolulu, Philadelphia and Allentown. The exporter
+  also accepts `--bbox`. Use current, nonoverlapping exports. Check each source's coverage,
+  terms and attribution before publishing. The CSV fields are longitude, latitude, number,
+  street, city, state, zip and has_unit (1 or 0). Incomplete and unit points block ambiguous
+  matches even though their address text is withheld. No external geocoding runs on a click.
 - The `inputs-*` directory holds intermediate Parquet files for resuming the same build.
   Allow tens of GB for the national build. Only the final `<version>.pmtiles` goes to the server.
   To rebuild the bundled preview sample, add

@@ -1,5 +1,5 @@
-//! A single public, versioned archive per server. Its URLs never depend on a session,
-//! a DSP, a stop, or any other Dispatch data.
+//! A single immutable archive per server. Only the zoom-16 labels are public.
+//! Zoom-15 address points are read on demand through the map permission.
 use axum::{
     body::Bytes,
     extract::Request,
@@ -10,6 +10,7 @@ use dispatch_core::foundation::{
     config::{Config, Site},
     crypto,
 };
+use dispatch_core::{Error, Result, server::http::input::Reply};
 use pmtiles::{
     AsyncPmTilesReader, Compression, FileBackend, MokaCache, PmTilesReader, TileCoord, TileType,
 };
@@ -18,6 +19,8 @@ use tokio::sync::{OnceCell, Semaphore};
 
 pub(crate) const PATH: &str = "/map-tiles/house-numbers/{version}/{z}/{x}/{tile}";
 const ZOOM: u8 = 16;
+const ADDRESSES: u8 = 15;
+static READS: Semaphore = Semaphore::const_new(32);
 const SAMPLE: &[u8] = include_bytes!("numbers.pmtiles");
 
 // Only the version published by this installation can be read. A refresh installs a new
@@ -36,15 +39,16 @@ pub(crate) fn version(config: &Config) -> Option<String> {
         .filter(|v| v.len() == 16 && v.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+fn index(part: &str) -> Option<u32> {
+    let n = part.parse::<u32>().ok()?;
+    (n.to_string() == part).then_some(n)
+}
+
 fn coordinate(path: &str, version: &str) -> Option<TileCoord> {
     let mut parts = path.strip_prefix("/map-tiles/house-numbers/")?.split('/');
     if parts.next()? != version || parts.next()? != "16" {
         return None;
     }
-    let index = |part: &str| {
-        let n = part.parse::<u32>().ok()?;
-        (n.to_string() == part).then_some(n)
-    };
     let x = index(parts.next()?)?;
     let y = index(parts.next()?.strip_suffix(".mvt")?)?;
     if parts.next().is_some() {
@@ -85,12 +89,37 @@ async fn read(
     let header = archive.get_header();
     if header.tile_type != TileType::Mvt
         || header.tile_compression != Compression::Gzip
-        || header.min_zoom != ZOOM
+        || !matches!(header.min_zoom, ADDRESSES | ZOOM)
         || header.max_zoom != ZOOM
     {
         return Err(std::io::Error::other("unexpected house number archive").into());
     }
     archive.get_tile(coord).await
+}
+
+pub(crate) async fn addresses(config: &Config, id: &str, x: &str, y: &str) -> Result<Reply> {
+    let missing = || Error::new("not_found", 404);
+    let unavailable = || Error::new("live_routes_unavailable", 503);
+    if version(config).as_deref() != Some(id) {
+        return Err(missing());
+    }
+    let coord = TileCoord::new(
+        ADDRESSES,
+        index(x).ok_or_else(missing)?,
+        index(y).ok_or_else(missing)?,
+    )
+    .map_err(|_| missing())?;
+    let _permit = READS.try_acquire().map_err(|_| unavailable())?;
+    let data = read(config, id, coord)
+        .await
+        .map_err(|_| unavailable())?
+        .unwrap_or_default();
+    Ok(Reply::download(
+        "application/octet-stream",
+        "addresses.mvt.gz",
+        Some(data.len() as u64),
+        data.into(),
+    ))
 }
 
 pub(crate) async fn tile(config: &Config, request: Request) -> Response {
@@ -106,7 +135,6 @@ pub(crate) async fn tile(config: &Config, request: Request) -> Response {
     };
 
     // A burst of optional label reads must not queue behind, or exhaust, the server's workers.
-    static READS: Semaphore = Semaphore::const_new(32);
     let Ok(_permit) = READS.try_acquire() else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };

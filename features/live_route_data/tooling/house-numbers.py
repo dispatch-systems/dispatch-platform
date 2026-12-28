@@ -2,9 +2,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["duckdb==2.0.1", "pmtiles==3.8.2"]
 # ///
-"""Build public number-only vector tiles offline. See the feature README."""
+"""Build zoom-16 number tiles and zoom-15 lookup tiles offline. See the feature README."""
 
 import argparse
+import shutil
 import gzip
 import hashlib
 import json
@@ -15,6 +16,8 @@ from urllib.request import urlopen
 import duckdb
 from pmtiles.tile import Compression, TileType, zxy_to_tileid
 from pmtiles.writer import Writer
+
+import addresses
 
 US = [(-125, 24, -66, 50), (-180, 51, -129, 72), (172, 51, 180, 54),
       (-161, 18, -154, 23), (-68, 17, -64, 19), (144, 13, 146, 21),
@@ -52,9 +55,8 @@ def stage(db, release, theme, bounds, work):
         for x, y, X, Y in bounds
     )
     if kind == "address":
-        fields = "trim(number) AS number, street, geometry"
-        where = """country IN ('US','PR','VI','GU','MP','AS')
-                   AND regexp_full_match(trim(number), '[0-9][0-9A-Za-z /-]{0,11}')"""
+        fields = addresses.OVERTURE
+        where = "country IN ('US','PR','VI','GU','MP','AS')"
     else:
         fields = "id, geometry"
         # Drop footprints spanning two work regions so a conflicting number on the other
@@ -62,7 +64,7 @@ def stage(db, release, theme, bounds, work):
         where = "region(bbox.xmin, bbox.ymin) = region(bbox.xmax, bbox.ymax)"
     files = []
     for url in sources(release, theme, bounds):
-        path = work / Path(url).name
+        path = work / (("detail-" if kind == "address" else "") + Path(url).name)
         files.append(str(path))
         if path.exists():
             continue
@@ -75,12 +77,12 @@ def stage(db, release, theme, bounds, work):
             TO ? (FORMAT PARQUET, COMPRESSION ZSTD, ROW_GROUP_SIZE 16384)
         """, [str(tmp)])
         tmp.replace(path)
-    db.read_parquet(files).create_view(kind)
+    db.read_parquet(files).create_view("overture" if kind == "address" else kind)
 
 
 # Match by containment only. Reject points in overlapping footprints, multiple street
 # addresses in one building, and conflicting records for the same point. Put the label
-# inside even a concave building. Never include street, unit or building IDs in a tile.
+# inside even a concave building. Keep every street and address field except the number out of public tiles.
 TILES = """
     WITH hits AS (
         SELECT b.id, a.number, a.street, b.geometry,
@@ -92,6 +94,7 @@ TILES = """
         SELECT first(number) AS number, ST_PointOnSurface(first(geometry)) AS point
         FROM hits GROUP BY id
         HAVING max(buildings) = 1 AND count(DISTINCT (number, street)) = 1
+           AND bool_and(coalesce(regexp_full_match(number, '[0-9][0-9A-Za-z /-]{0,11}'), false))
     ), pixels AS (
         SELECT number, tile_x(ST_X(point)) AS x, tile_y(ST_Y(point)) AS y
         FROM labels
@@ -114,9 +117,13 @@ def build(db, output, release):
         raise ValueError("No US addresses in this area")
     path = output / "numbers.partial"
     total = 0
+    details = 0
     with path.open("wb") as file:
         writer = Writer(file)
         for i, (cell,) in enumerate(cells):
+            for x, y, count, tile in db.execute(addresses.DETAILS, {"cell": cell}).fetchall():
+                writer.write_tile(zxy_to_tileid(15, x, y), gzip.compress(tile, 6, mtime=0))
+                details += count
             for x, y, count, tile in db.execute(TILES, {"cell": cell}).fetchall():
                 writer.write_tile(zxy_to_tileid(16, x, y), gzip.compress(tile, 6, mtime=0))
                 total += count
@@ -127,21 +134,29 @@ def build(db, output, release):
         writer.finalize(
             {"tile_type": TileType.MVT, "tile_compression": Compression.GZIP},
             {"name": f"US house numbers from Overture {release}",
-             "attribution": "© OpenStreetMap contributors, Overture Maps Foundation",
+             "attribution": "© OpenStreetMap contributors, Overture Maps Foundation, GeoNames",
              "license": "https://opendatacommons.org/licenses/odbl/1-0/",
-             "vector_layers": [{"id": "housenumber", "fields": {"housenumber": "String"}}]},
+             "vector_layers": [
+                 {"id": "housenumber", "minzoom": 16, "maxzoom": 16, "fields": {"housenumber": "String"}},
+                 {"id": "address", "minzoom": 15, "maxzoom": 15, "fields": {
+                     "number": "String", "street": "String", "city": "String", "state": "String",
+                     "zip": "String", "local": "Boolean"}},
+             ]},
         )
     with path.open("rb") as file:
         version = hashlib.file_digest(file, "sha256").hexdigest()[:16]
     archive = path.with_name(f"{version}.pmtiles")
     path.replace(archive)
-    print(f"{total:,} labels, {writer.addressed_tiles:,} tiles, {archive.stat().st_size:,} bytes")
+    print(f"{total:,} labels, {details:,} points, {writer.addressed_tiles:,} tiles, {archive.stat().st_size:,} bytes")
     print(archive)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--geonames", type=Path, help="Local GeoNames US.zip")
+    parser.add_argument("--supplement", type=Path, action="append", default=[],
+                        help="Public address point CSV (repeatable)")
     parser.add_argument("--release", default="2026-12-16.0")
     parser.add_argument("--bbox", nargs=4, type=float, metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     args = parser.parse_args()
@@ -153,6 +168,13 @@ def main():
     scope = hashlib.sha256(json.dumps(bounds).encode()).hexdigest()[:16]
     work = args.output / f"inputs-{args.release}-{scope}"
     work.mkdir(parents=True, exist_ok=True)
+    gazetteer = args.geonames or work / "US.zip"
+    if not args.geonames and not gazetteer.exists():
+        tmp = gazetteer.with_suffix(".partial")
+        with urlopen("https://download.geonames.org/export/zip/US.zip", timeout=120) as res:
+            with tmp.open("wb") as file:
+                shutil.copyfileobj(res, file)
+        tmp.replace(gazetteer)
     with duckdb.connect(config={"threads": 4, "memory_limit": "4GB"}) as db:
         db.execute("INSTALL spatial; LOAD spatial; INSTALL httpfs; LOAD httpfs")
         db.execute("SET http_timeout = 120; SET preserve_insertion_order = false")
@@ -165,6 +187,7 @@ def main():
         """)
         for theme in ("addresses/address", "buildings/building"):
             stage(db, args.release, theme, bounds, work)
+        addresses.prepare(db, gazetteer, args.supplement, bounds)
         build(db, args.output, args.release)
 
 

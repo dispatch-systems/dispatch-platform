@@ -1,0 +1,188 @@
+import { VectorTile, classifyRings, type VectorTileLayer } from '@mapbox/vector-tile';
+import { PbfReader } from 'pbf';
+
+type Point = { x: number; y: number };
+type Outline = Point[][];
+type PointFeature = Point & { properties: Record<string, string | number | boolean> };
+export type Tile = { x: number; y: number; data: ArrayBuffer };
+
+// Everything is measured in the original 4096-unit street tile. Do not use
+// the screen's symbol positions, which vary with label collision and zoom.
+const extent = 4096;
+
+function inside(p: Point, rings: Outline) {
+  let result = false;
+  for (const ring of rings) {
+    let a = ring[ring.length - 1]!;
+    for (const b of ring) {
+      if (a.y > p.y !== b.y > p.y && p.x < a.x + ((p.y - a.y) * (b.x - a.x)) / (b.y - a.y))
+        result = !result;
+      a = b;
+    }
+  }
+  return result;
+}
+
+function nearWall(p: Point, rings: Outline, radius: number) {
+  for (const ring of rings) {
+    for (let i = 1; i < ring.length; i++) {
+      const a = ring[i - 1]!,
+        b = ring[i]!;
+      const dx = b.x - a.x,
+        dy = b.y - a.y;
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+      );
+      if ((p.x - a.x - t * dx) ** 2 + (p.y - a.y - t * dy) ** 2 <= radius ** 2) return true;
+    }
+  }
+  return false;
+}
+
+function layer(data: ArrayBuffer, name: string) {
+  return new VectorTile(new PbfReader(new Uint8Array(data))).layers[name];
+}
+
+function* points(source: VectorTileLayer | undefined, offsetX = 0, offsetY = 0, scale = 1) {
+  if (!source) return;
+  for (let i = 0; i < source.length; i++) {
+    const feature = source.feature(i);
+    if (feature.type !== 1) continue;
+    for (const part of feature.loadGeometry()) {
+      for (const p of part) {
+        yield {
+          x: ((offsetX + p.x / source.extent) * extent) / scale,
+          y: ((offsetY + p.y / source.extent) * extent) / scale,
+          properties: feature.properties,
+        };
+      }
+    }
+  }
+}
+
+export function streetTile(lng: number, lat: number) {
+  const x = ((lng + 180) / 360) * 16384;
+  const y = (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * 8192;
+  return {
+    x: Math.floor(x),
+    y: Math.floor(y),
+    point: { x: (x - Math.floor(x)) * extent, y: (y - Math.floor(y)) * extent },
+  };
+}
+
+function bounds(shape: Outline) {
+  let left = Infinity,
+    top = Infinity,
+    right = -Infinity,
+    bottom = -Infinity;
+  for (const p of shape[0]!) {
+    left = Math.min(left, p.x);
+    top = Math.min(top, p.y);
+    right = Math.max(right, p.x);
+    bottom = Math.max(bottom, p.y);
+  }
+  return { left, top, right, bottom };
+}
+
+type Building = { shape: Outline; box: ReturnType<typeof bounds> };
+function inBounds(box: Building['box'], p: Point, margin = 0) {
+  return (
+    p.x >= box.left - margin &&
+    p.x <= box.right + margin &&
+    p.y >= box.top - margin &&
+    p.y <= box.bottom + margin
+  );
+}
+
+function contains({ box, shape }: Building, p: Point) {
+  return inBounds(box, p) && inside(p, shape);
+}
+
+export function buildings(tile: Tile) {
+  const source = layer(tile.data, 'building');
+  const outlines: Building[] = [];
+  if (source) {
+    for (let i = 0; i < source.length; i++) {
+      for (const shape of classifyRings(source.feature(i).loadGeometry())) {
+        if (source.extent !== extent)
+          for (const ring of shape)
+            for (const p of ring) {
+              p.x *= extent / source.extent;
+              p.y *= extent / source.extent;
+            }
+        outlines.push({ shape, box: bounds(shape) });
+      }
+    }
+  }
+  const base = Array.from(points(layer(tile.data, 'housenumber')));
+  const margin =
+    (extent * 16384 * Math.cosh(Math.PI * (1 - (tile.y + 0.5) / 8192))) / 40075016.68558;
+  return (p: Point) => {
+    const hits = outlines.filter((b) => contains(b, p));
+    if (hits.length !== 1) return;
+    const building = hits[0]!;
+    const { left, top, right, bottom } = building.box;
+    // Never decide from a clipped outline or an incomplete ring of nearby points.
+    if (left <= margin || top <= margin || right >= extent - margin || bottom >= extent - margin)
+      return;
+    const unshared = (q: Point) => !outlines.some((b) => b !== building && contains(b, q));
+    function tiles(scale: number) {
+      const result: Point[] = [];
+      for (
+        let x = Math.floor(((left - margin) * scale) / extent);
+        x <= Math.floor(((right + margin) * scale) / extent);
+        x++
+      )
+        for (
+          let y = Math.floor(((top - margin) * scale) / extent);
+          y <= Math.floor(((bottom + margin) * scale) / extent);
+          y++
+        )
+          result.push({ x: tile.x * scale + x, y: tile.y * scale + y });
+      return result;
+    }
+    function* details(rows: Tile[], scale: number, name: string) {
+      for (const row of rows)
+        yield* points(layer(row.data, name), row.x - tile.x * scale, row.y - tile.y * scale, scale);
+    }
+    return {
+      addresses: tiles(2),
+      numbers: tiles(4),
+      resolve(addresses: Tile[], numbers: Tile[]) {
+        const candidates: PointFeature[] = [];
+        for (const q of details(addresses, 2, 'address')) {
+          if (!inBounds(building.box, q, margin)) continue;
+          if (nearWall(q, building.shape, margin)) return;
+          if (!contains(building, q)) continue;
+          if (!unshared(q)) return;
+          candidates.push(q);
+        }
+        if (!candidates.length) return;
+        const labels = [...base, ...details(numbers, 4, 'housenumber')].filter((q) =>
+          contains(building, q),
+        );
+        if (!labels.length || labels.some((q) => !unshared(q))) return;
+        const { number, street, city, state, zip } = candidates[0]!.properties;
+        if (!number || !street || !city || !state || !zip) return;
+        // A second provider can corroborate an address. Multiple units, any
+        // incomplete point, or contradictory records make this roof ambiguous.
+        if (
+          new Set(candidates.map((q) => q.properties.local)).size !== candidates.length ||
+          candidates.some(
+            ({ properties: r }) =>
+              r.number !== number ||
+              r.street !== street ||
+              r.city !== city ||
+              r.state !== state ||
+              r.zip !== zip,
+          )
+        )
+          return;
+        const key = (n: unknown) => String(n).toUpperCase().replaceAll(' ', '');
+        if (labels.some((q) => key(q.properties.housenumber) !== key(number))) return;
+        return { street: number + ' ' + street, locality: city + ', ' + state + ' ' + zip };
+      },
+    };
+  };
+}

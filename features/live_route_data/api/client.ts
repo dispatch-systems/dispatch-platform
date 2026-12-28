@@ -1,3 +1,4 @@
+import { picture } from '../../../core/shell/frontend/runtime/transfer.js';
 import { api } from '../../../core/shell/frontend/runtime/api.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import type { LiveRouteDetail, LiveRoutes, LiveStopDetails } from './index.js';
@@ -25,4 +26,11 @@ export function fetchStopDetails(
 ): Promise<LiveStopDetails> {
   const path = fleet + '/' + encodeURIComponent(routeId) + '/stops/' + encodeURIComponent(stopId);
   return api<LiveStopDetails>(path, undefined, signal);
+}
+
+// The binary response uses the same active DSP view and session as the roster.
+export async function fetchAddressTile(version: string, x: number, y: number, signal: AbortSignal) {
+  const file = await picture(fleet + '/addresses/' + version + '/' + x + '/' + y, signal);
+  if (!file.size) return new ArrayBuffer(0);
+  return new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }

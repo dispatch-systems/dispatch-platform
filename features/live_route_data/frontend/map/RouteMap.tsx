@@ -32,6 +32,7 @@ import {
   type StopLocationGroup,
   type StopState,
 } from '../model.js';
+import { AddressCard } from './AddressCard.js';
 import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
 import {
   ACTIVE_MARKERS_SOURCE,
@@ -831,6 +832,14 @@ export const RouteMap = memo(function RouteMap({
   return (
     <section className="lr-map" aria-label="Route map">
       <div className="lr-map-target" ref={target} tabIndex={0} aria-label="Map" />
+      {houseNumbersVersion && (
+        <AddressCard
+          key={houseNumbersVersion + String(fixture)}
+          map={map}
+          source={sourceRef}
+          version={houseNumbersVersion}
+        />
+      )}
       <MapTooltips
         hover={hover}
         stop={stop}
@@ -887,6 +896,10 @@ export const RouteMap = memo(function RouteMap({
           <>
             <a href="https://docs.overturemaps.org/attribution/" rel="noreferrer" target="_blank">
               © Overture Maps
+            </a>{' '}
+            ·{' '}
+            <a href="https://www.geonames.org/" rel="noreferrer" target="_blank">
+              GeoNames
             </a>{' '}
             ·{' '}
           </>

@@ -166,23 +166,39 @@ export function interFontUrl() {
   return link?.href || new URL('/fonts/inter.woff2', location.href).href;
 }
 
+// The display renderer subdivides overzoomed tiles. Read the original footprint
+// for a selection so a multi-address building cannot look like a single house.
+export async function buildingTile(template: string, x: number, y: number, signal: AbortSignal) {
+  if (template === 'demo://{z}/{x}/{y}.pbf') return loadDemoTile(14, x, y);
+  const url = template.replace('{z}', '14').replace('{x}', String(x)).replace('{y}', String(y));
+  const response = await fetch(url, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+    signal,
+  });
+  if (!response.ok) throw new Error('Map unavailable');
+  return response.arrayBuffer();
+}
+
+export async function numberTile(path: string, signal: AbortSignal) {
+  const response = await fetch('/map-tiles/house-numbers/' + path, {
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+    redirect: 'error',
+    signal,
+  });
+  if (!response.ok || response.headers.get('content-type') !== 'application/vnd.mapbox-vector-tile')
+    throw new Error('Numbers unavailable');
+  return response.arrayBuffer();
+}
+
 // A separate source lets MapLibre schedule and cancel visible tiles without delaying streets.
 // Keep session cookies out of the public cache and treat an unavailable overlay as an empty tile.
 addProtocol('house-numbers', async ({ url }, controller) => {
   const path = url.slice('house-numbers://'.length);
   try {
-    const response = await fetch('/map-tiles/house-numbers/' + path, {
-      credentials: 'omit',
-      referrerPolicy: 'no-referrer',
-      redirect: 'error',
-      signal: controller.signal,
-    });
-    if (
-      response.ok &&
-      response.headers.get('content-type') === 'application/vnd.mapbox-vector-tile'
-    ) {
-      return { data: await response.arrayBuffer() };
-    }
+    return { data: await numberTile(path, controller.signal) };
   } catch {
     controller.signal.throwIfAborted();
   }

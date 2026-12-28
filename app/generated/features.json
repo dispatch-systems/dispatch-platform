@@ -1060,6 +1060,7 @@
       "routes": [
         "GET /map-tiles/house-numbers/{version}/{z}/{x}/{tile}",
         "GET /api/dsp/live-routes",
+        "GET /api/dsp/live-routes/addresses/{version}/{x}/{y}",
         "GET /api/dsp/live-routes/{id}",
         "GET /api/dsp/live-routes/{id}/stops/{stop}"
       ],

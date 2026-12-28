@@ -66,6 +66,14 @@ test('the live map and a selected route require the separate part and permission
     assert.equal(refused.status, 404, url);
     assert.equal(refused.headers.get('cache-control'), 'no-store');
   }
+  const lookup = path + '/addresses/' + houseNumbersVersion + '/5790/11963';
+  const address = await owner.get(lookup);
+  assert.equal(address.status, 200);
+  assert.equal(address.headers.get('cache-control'), 'no-store');
+  assert.equal(address.headers.get('content-type'), 'application/octet-stream');
+  assert.ok(Number(address.headers.get('content-length')) > 0);
+  assert.equal((await owner.get(lookup.replace(houseNumbersVersion!, 'old'))).status, 404);
+  assert.equal((await owner.get(lookup.replace('/5790/', '/32768/'))).status, 404);
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
   assert.equal(response.status, 200, response.body);
@@ -78,8 +86,8 @@ test('the live map and a selected route require the separate part and permission
   );
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);
   await member.select(dsp.id);
-  for (const url of [path, opened]) assert.equal((await member.get(url)).status, 403);
+  for (const url of [path, opened, lookup]) assert.equal((await member.get(url)).status, 403);
   const off = await set('live_route_data.map', false);
   assert.ok(off.permissions.includes('live_route_data.manage'));
-  for (const url of [path, opened]) assert.equal((await owner.get(url)).status, 403);
+  for (const url of [path, opened, lookup]) assert.equal((await owner.get(url)).status, 403);
 });
