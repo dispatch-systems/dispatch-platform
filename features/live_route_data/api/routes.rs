@@ -74,6 +74,7 @@ fn assignment(input: &Input) -> Result<Option<i64>> {
 }
 
 async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    let _permit = overlay::admit().await?;
     let (member, input) = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;
@@ -99,17 +100,21 @@ async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply
 }
 
 async fn current_overlay(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let dsp = state
+    let _permit = overlay::admit().await?;
+    let member = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;
             validate::fields(&input.query, &[])?;
-            Ok(member.dsp.id)
+            Ok(member)
         })
         .await?;
-    Reply::of(&overlay::current(&state.config, &dsp).await?)
+    let current = overlay::current(&state.config, &member.dsp.id).await?;
+    state.read(move |db| access.revalidate(db, &member)).await?;
+    Reply::of(&current)
 }
 
 async fn overlay_tile(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    let _permit = overlay::admit().await?;
     let (member, input) = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;

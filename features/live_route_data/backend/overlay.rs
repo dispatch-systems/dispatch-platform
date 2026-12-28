@@ -12,11 +12,27 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use tokio::{fs::File, io::AsyncReadExt, sync::Semaphore, time::timeout};
+use tokio::{
+    fs::File,
+    io::AsyncReadExt,
+    sync::{Semaphore, SemaphorePermit},
+    time::timeout,
+};
 
 pub(crate) const ADDRESSES: &str = "live_route_data.address_data";
 static READS: Semaphore = Semaphore::const_new(16);
-static SLOTS: Semaphore = Semaphore::const_new(96);
+static WAITING: Semaphore = Semaphore::const_new(128);
+
+// Admit the complete read, including both authorization checks. A burst of
+// private tiles must not fill the shared database queue for the rest of Dispatch.
+// Waiters hold no database slot or file, and a cancelled request loses its turn.
+pub(crate) async fn admit() -> Result<SemaphorePermit<'static>> {
+    let _slot = WAITING.try_acquire().map_err(|_| unavailable())?;
+    timeout(Duration::from_millis(500), READS.acquire())
+        .await
+        .map_err(|_| unavailable())?
+        .map_err(|_| unavailable())
+}
 
 fn unavailable() -> Error {
     Error::new("live_routes_unavailable", 503)
@@ -69,7 +85,10 @@ pub(crate) async fn current(config: &Config, dsp: &str) -> Result<Option<MapOver
         || *right >= 16384
         || *bottom >= 16384
         || catalog.version.len() != 32
-        || !catalog.version.bytes().all(|b| b.is_ascii_hexdigit())
+        || !catalog
+            .version
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         || catalog.edition.is_empty()
         || catalog.edition.len() > 48
         || !catalog
@@ -105,11 +124,6 @@ pub(crate) async fn tile(
     };
     let col = coordinate(x, z)?;
     let row = coordinate(y, z)?;
-    let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
-    let _read = timeout(Duration::from_millis(50), READS.acquire())
-        .await
-        .map_err(|_| unavailable())?
-        .map_err(|_| unavailable())?;
     let catalog = current(config, dsp).await?.ok_or_else(missing)?;
     if version != catalog.version {
         return Err(missing());

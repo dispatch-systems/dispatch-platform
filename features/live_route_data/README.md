@@ -225,8 +225,9 @@ The optional **Address data** part of Live Routes adds right-click and long-pres
 copy an address for a user with View Maps. The Maps switch alone draws the numbers.
 Turning Address data off removes the gesture and blocks direct reads of both address layers. The map loads the
 original zoom-14 outline, then just the intersecting number and address tiles. Address points
-are at zoom 15 in the same archive. Only the authenticated Live Routes map endpoint
-(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`, no-store) reads that layer.
+are at zoom 15 in the same archive. Both the authenticated standalone endpoint
+(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`) and the paired endpoint below
+read that layer with no-store.
 A number from either map source suffices if every label in the building agrees. A point
 within one metre of a wall blocks copying unless it is strictly inside a complete, simple
 outline, more than three metres from another building, with a matching number more than

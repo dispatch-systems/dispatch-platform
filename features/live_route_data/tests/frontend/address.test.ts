@@ -126,15 +126,24 @@ test('the private tile supplies both layers at zoom 15 without overriding a publ
   const data = new Uint8Array(point.data.byteLength + label.data.byteLength);
   data.set(new Uint8Array(point.data));
   data.set(new Uint8Array(label.data), point.data.byteLength);
-  const extra = [{ ...point, data: data.buffer }];
-  assert.deepEqual(hit.resolve([], [], extra), {
-    street: '12 Example St',
-    locality: 'Test, OR 97000',
-  });
-  assert.equal(hit.resolve([], [labels('14')], extra), undefined);
-  assert.equal(
-    hit.resolve([addresses(at({ ...address, street: 'Other St' }))], [], extra),
-    undefined,
+  const paired = { ...addresses(), extra: data.buffer };
+  const expected = { street: '12 Example St', locality: 'Test, OR 97000' };
+  assert.deepEqual(hit.resolve([paired], []), expected);
+  assert.equal(hit.resolve([paired], [labels('14')]), undefined);
+  for (const base of [
+    addresses(at({ ...address, street: 'Other St' })),
+    addresses(at({ local: false })),
+  ]) {
+    assert.equal(hit.resolve([{ ...base, extra: data.buffer }], []), undefined);
+  }
+  // The neighboring tile returned only the public fallback during a refresh.
+  // Either order must exclude the incomplete generation and its label.
+  const other = { ...addresses(), x: 1 };
+  assert.deepEqual(hit.resolve([paired, { ...other, extra: new ArrayBuffer(0) }], []), expected);
+  assert.equal(hit.resolve([paired, other], []), undefined);
+  assert.equal(hit.resolve([other, paired], []), undefined);
+  assert.deepEqual(
+    hit.resolve([{ ...addresses(at(address)), extra: data.buffer }, other], [labels('12')]),
+    expected,
   );
-  assert.equal(hit.resolve([addresses(at({ local: false }))], [], extra), undefined);
 });

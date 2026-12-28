@@ -38,9 +38,5 @@ export async function lookup(
     ),
   ]);
   signal.throwIfAborted();
-  return roof.resolve(
-    addresses,
-    numbers,
-    addresses.flatMap(({ x, y, extra }) => (extra?.byteLength ? [{ x, y, data: extra }] : [])),
-  );
+  return roof.resolve(addresses, numbers);
 }

@@ -97,6 +97,11 @@ test('the live map and a selected route require the separate part and permission
   const layer = path + '/map-data/' + overlay.version;
   const privateLabel = layer + '/14/2895/5981';
   const privateDetail = layer + '/15/5790/11963';
+  writeFileSync(
+    join(directory, 'current.json'),
+    JSON.stringify({ ...overlay, version: overlay.version.toUpperCase() }),
+  );
+  assert.equal((await owner.get(current)).status, 503);
   activate(overlay.base);
   assert.deepEqual((await owner.get(current)).value, overlay);
   const label = await f.raw(privateLabel, undefined, owner.headers);
