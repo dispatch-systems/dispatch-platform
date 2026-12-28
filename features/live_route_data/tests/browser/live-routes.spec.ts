@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 import type { VectorSourceSpecification } from 'maplibre-gl';
 import {
@@ -24,15 +27,49 @@ function tileAt([lon, lat]: [number, number], zoom: number) {
   return `${zoom}/${x}/${y}.pbf`;
 }
 
-async function openMap(page: Page, dispatch: Dispatch) {
+async function openMap(page: Page, dispatch: Dispatch, addresses: boolean | 'private' = false) {
   const owner = await dispatch.client();
   const north = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
-  for (const feature of ['live_route_data', 'live_route_data.map']) {
+  const parts = ['live_route_data', 'live_route_data.map', 'live_route_data.address_data'];
+  for (const feature of parts) {
     const reply = await owner.post('/api/platform/dsps/' + north.id + '/features', {
       feature,
-      enabled: true,
+      enabled: feature !== 'live_route_data.address_data' || !!addresses,
     });
     expect(reply.status, reply.body).toBe(200);
+  }
+  if (addresses === 'private') {
+    // Put the bundled demo address in the private layer only. Exercise the real
+    // session, edition, file reader and gzip decoder at both zoom levels.
+    await owner.select(north.id);
+    const path = '/api/dsp/live-routes';
+    const { houseNumbersVersion: base } = await owner.read(path);
+    const version = 'c'.repeat(32);
+    const folder = join(
+      dispatch.root,
+      'data/preview/route-maps',
+      createHash('sha256').update(north.id).digest('hex'),
+    );
+    mkdirSync(join(folder, version), { recursive: true });
+    writeFileSync(
+      join(folder, 'current.json'),
+      JSON.stringify({ base, edition: 'demo', version, bounds: [2895, 5981, 2895, 5981] }),
+    );
+    for (const y of [11962, 11963]) {
+      const response = await dispatch.raw(
+        path + '/addresses/' + base + '/5790/' + y,
+        undefined,
+        owner.headers,
+      );
+      expect(response.ok).toBe(true);
+      writeFileSync(
+        join(folder, version, '15-5790-' + y + '.gz'),
+        Buffer.from(await response.arrayBuffer()),
+      );
+    }
+    await page.route('**/api/dsp/live-routes/addresses/**', (route) =>
+      route.fulfill({ contentType: 'application/octet-stream', body: Buffer.alloc(0) }),
+    );
   }
   await login(page);
   await openDsp(page, 'Northline Logistics');
@@ -44,12 +81,64 @@ async function openMap(page: Page, dispatch: Dispatch) {
 test.describe('copying a map address', () => {
   test.use({ hasTouch: true });
 
+  test('Maps without Address data loads labels and makes no address request', async ({
+    page,
+    dispatch,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      if (/live-routes\/(addresses\/|map-data\/[^/]+\/15\/)/.test(request.url()))
+        requests.push(request.url());
+    });
+    const map = await openMap(page, dispatch);
+    await page.getByRole('searchbox', { name: 'Search drivers' }).fill('CX174');
+    await map.getByRole('button', { name: 'Fit map' }).click();
+    const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
+    for (let i = 0; i < 2; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+    expect((await tile).ok()).toBeTruthy();
+    const box = (await map.locator('canvas').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2 + 97, box.y + box.height / 2 - 93, {
+      button: 'right',
+    });
+    await expect(map.getByRole('group', { name: 'Map address' })).toHaveCount(0);
+    expect(requests).toEqual([]);
+  });
+
+  test('a private addition supplies a missing address and no details load while browsing', async ({
+    page,
+    dispatch,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const details: string[] = [];
+    page.on('request', (request) => {
+      if (/map-data\/[^/]+\/15\//.test(request.url())) details.push(request.url());
+    });
+    const labels = page.waitForResponse('**/map-data/*/14/2895/5981');
+    const map = await openMap(page, dispatch, 'private');
+    await page.getByRole('searchbox', { name: 'Search drivers' }).fill('CX174');
+    await map.getByRole('button', { name: 'Fit map' }).click();
+    const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
+    for (let i = 0; i < 2; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+    await tile;
+    expect((await labels).ok()).toBe(true);
+    expect(details).toEqual([]);
+    const box = (await map.locator('canvas').boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2 + 97, box.y + box.height / 2 - 93, {
+      button: 'right',
+    });
+    const card = map.getByRole('group', { name: 'Map address' });
+    await expect(card).toContainText('2102 N LARK PL');
+    await expect(card.getByRole('button', { name: 'Copy address', exact: true })).toBeVisible();
+    expect(details.length).toBeGreaterThan(0);
+  });
+
   test('only a deliberate selection offers the address of the selected house', async ({
     page,
     dispatch,
   }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    const map = await openMap(page, dispatch);
+    const map = await openMap(page, dispatch, true);
     const search = page.getByRole('searchbox', { name: 'Search drivers' });
     await search.fill('CX174');
     await map.getByRole('button', { name: 'Fit map' }).click();

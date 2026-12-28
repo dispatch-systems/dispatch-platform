@@ -6,9 +6,11 @@ import type {
   StyleSpecification,
   VectorSourceSpecification,
 } from 'maplibre-gl';
-import { interFontUrl } from './tiles.js';
+import type { MapOverlay } from '../../api/index.js';
+import { interFontUrl, matchesEdition, overlaySource } from './tiles.js';
 
 const SOURCE = 'streets';
+export const OVERLAY_NUMBERS = 'dispatch-numbers';
 export const HOUSE_NUMBERS = 'house-numbers';
 export const MARKERS_SOURCE = 'markers';
 export const ACTIVE_MARKERS_SOURCE = 'markers-active';
@@ -396,7 +398,7 @@ export function emptyStyle(
 
 function numberLabels(source: string, dark: boolean): LayerSpecification {
   return {
-    id: source === SOURCE ? 'housenumber' : HOUSE_NUMBERS,
+    id: source === SOURCE ? 'housenumber' : source,
     type: 'symbol',
     source,
     'source-layer': 'housenumber',
@@ -423,7 +425,10 @@ export function streetStyle(
   active: MarkerCollection = EMPTY_GEOJSON,
   delivery: DeliveryCollection = EMPTY_DELIVERY,
   houseNumbersVersion: string | null = null,
+  addition: MapOverlay | null = null,
 ): StyleSpecification {
+  const supplement =
+    addition && matchesEdition(addition, source.tiles?.[0] ?? '') ? addition : null;
   const bg = dark ? '#1e2b3c' : '#eef2f6';
   const land = dark ? '#1b2535' : '#eceff3';
   const park = dark ? '#17392f' : '#d8eadc';
@@ -647,6 +652,7 @@ export function streetStyle(
       },
     },
     // Existing basemap numbers win label collisions. Streets and route markers stay on top.
+    ...(supplement ? [numberLabels(OVERLAY_NUMBERS, dark)] : []),
     ...(houseNumbersVersion ? [numberLabels(HOUSE_NUMBERS, dark)] : []),
     numberLabels(SOURCE, dark),
     {
@@ -753,6 +759,7 @@ export function streetStyle(
     'font-faces': { Inter: interFontUrl() },
     sources: {
       [SOURCE]: source,
+      ...(supplement && { [OVERLAY_NUMBERS]: overlaySource(supplement) }),
       ...(houseNumbersVersion && {
         [HOUSE_NUMBERS]: {
           type: 'vector' as const,

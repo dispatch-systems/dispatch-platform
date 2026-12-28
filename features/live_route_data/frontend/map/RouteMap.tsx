@@ -17,6 +17,7 @@ import {
   type VectorSourceSpecification,
 } from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
+import { useMapOverlay } from '../../api/map-data.js';
 import type { HoverStore } from '../hover.js';
 import {
   formatDistance,
@@ -40,6 +41,7 @@ import {
   EMPTY_DELIVERY,
   EMPTY_GEOJSON,
   HOUSE_NUMBERS,
+  OVERLAY_NUMBERS,
   MARKER_HIT_LAYERS,
   MARKERS_SOURCE,
   emptyStyle,
@@ -70,6 +72,7 @@ type FleetCamera = CameraTarget & {
 type Props = {
   fixture: boolean;
   houseNumbersVersion: string | null;
+  addressData: boolean;
   loading: boolean;
   drivers: LiveDriver[];
   driver?: LiveDriver;
@@ -330,6 +333,7 @@ const MapTooltips = memo(function MapTooltips({
 export const RouteMap = memo(function RouteMap({
   fixture,
   houseNumbersVersion,
+  addressData,
   loading,
   drivers,
   driver,
@@ -346,8 +350,9 @@ export const RouteMap = memo(function RouteMap({
   const target = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const sourceRef = useRef<VectorSourceSpecification | null>(null);
-  const versionRef = useRef(houseNumbersVersion);
-  versionRef.current = houseNumbersVersion;
+  const addition = useMapOverlay(houseNumbersVersion);
+  const versionRef = useRef({ houseNumbersVersion, addition });
+  versionRef.current = { houseNumbersVersion, addition };
   const [overlay] = useState(() => {
     const el = document.createElement('div');
     el.className = 'lr-overlay';
@@ -455,6 +460,7 @@ export const RouteMap = memo(function RouteMap({
   const chooseStopRef = useRef(chooseStop);
   chooseStopRef.current = chooseStop;
 
+  const syncStyle = useRef<() => void>(() => {});
   const syncTipsRef = useRef<() => void>(() => {});
   const syncActiveRef = useRef<() => void>(() => {});
 
@@ -666,7 +672,7 @@ export const RouteMap = memo(function RouteMap({
       syncActive();
     });
 
-    const observer = new MutationObserver(() => {
+    syncStyle.current = () => {
       const activeData = buildActiveGeoJson(
         byIdRef.current,
         stopIdRef.current,
@@ -680,7 +686,8 @@ export const RouteMap = memo(function RouteMap({
             markersRef.current,
             activeData,
             deliveryRef.current,
-            versionRef.current,
+            versionRef.current.houseNumbersVersion,
+            versionRef.current.addition,
           ),
           {
             diff: true,
@@ -691,7 +698,8 @@ export const RouteMap = memo(function RouteMap({
           emptyStyle(darkTheme(), markersRef.current, activeData, deliveryRef.current),
         );
       }
-    });
+    };
+    const observer = new MutationObserver(syncStyle.current);
     observer.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme'],
@@ -700,6 +708,7 @@ export const RouteMap = memo(function RouteMap({
     return () => {
       unsubscribeHover();
       observer.disconnect();
+      syncStyle.current = () => {};
       canvasContainer.removeEventListener('pointerleave', clearMapHover);
       overlay.remove();
       scene.remove();
@@ -718,7 +727,12 @@ export const RouteMap = memo(function RouteMap({
     if (!scene) return;
     const controller = new AbortController();
     const onError = (event: { error?: unknown; sourceId?: string }) => {
-      if (!controller.signal.aborted && event.error && event.sourceId !== HOUSE_NUMBERS)
+      if (
+        !controller.signal.aborted &&
+        event.error &&
+        event.sourceId !== HOUSE_NUMBERS &&
+        event.sourceId !== OVERLAY_NUMBERS
+      )
         setFailed(true);
     };
     scene.on('error', onError);
@@ -726,21 +740,7 @@ export const RouteMap = memo(function RouteMap({
       .then((source) => {
         if (controller.signal.aborted) return;
         sourceRef.current = source;
-        const activeData = buildActiveGeoJson(
-          byIdRef.current,
-          stopIdRef.current,
-          hoverRef.current.get(),
-        );
-        scene.setStyle(
-          streetStyle(
-            darkTheme(),
-            source,
-            markersRef.current,
-            activeData,
-            deliveryRef.current,
-            houseNumbersVersion,
-          ),
-        );
+        syncStyle.current();
       })
       .catch(() => {
         if (!controller.signal.aborted) setFailed(true);
@@ -749,7 +749,13 @@ export const RouteMap = memo(function RouteMap({
       controller.abort();
       scene.off('error', onError);
     };
-  }, [fixture, retry, houseNumbersVersion]);
+  }, [fixture, retry]);
+
+  // The private catalog can finish before the basemap. A refresh never restarts
+  // the street request or resets the driver's zoom and position.
+  useEffect(() => {
+    if (sourceRef.current) syncStyle.current();
+  }, [houseNumbersVersion, addition]);
 
   // Push GeoJSON markers to GPU only when drivers/stops change (never on hover).
   useLayoutEffect(() => {
@@ -832,9 +838,10 @@ export const RouteMap = memo(function RouteMap({
   return (
     <section className="lr-map" aria-label="Route map">
       <div className="lr-map-target" ref={target} tabIndex={0} aria-label="Map" />
-      {houseNumbersVersion && (
+      {addressData && houseNumbersVersion && (
         <AddressCard
-          key={houseNumbersVersion + String(fixture)}
+          key={houseNumbersVersion + String(fixture) + addition?.version}
+          addition={addition}
           map={map}
           source={sourceRef}
           version={houseNumbersVersion}
@@ -867,6 +874,7 @@ export const RouteMap = memo(function RouteMap({
         <button
           className="lr-retry"
           onClick={() => {
+            sourceRef.current = null;
             setFailed(false);
             setRetry((n) => n + 1);
           }}

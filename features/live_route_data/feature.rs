@@ -11,11 +11,14 @@ pub const FEATURE: Feature = Feature {
     switch: optional("live_route_data", "Live Routes", &["routes"]),
     depends_on: &["routes", "cortex"],
     permissions: &[perm("live_route_data.manage", "Manage Live Routes", 140)],
-    subfeatures: &[sub(backend::map::SWITCH, "Maps").permissions(&[perm(
-        "live_route_data.view",
-        "View Maps",
-        141,
-    )])],
+    subfeatures: &[
+        sub(backend::map::SWITCH, "Maps").permissions(&[perm(
+            "live_route_data.view",
+            "View Maps",
+            141,
+        )]),
+        sub(backend::overlay::ADDRESSES, "Address data"),
+    ],
     routes: api::routes::routes,
     env: &[&["HOUSE_NUMBERS_VERSION"]],
     page_sources: &[page_source(
@@ -42,6 +45,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
     dispatch_core::typescript!(
         cfg,
         LiveRoutes,
+        MapOverlay,
         LiveUpdates,
         LivePosition,
         LiveDriver,

@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture, until } from '../../../../core/shell/tests/support/support.js';
@@ -28,6 +32,7 @@ test('the live map and a selected route require the separate part and permission
   };
   await set('live_route_data', true);
   await set('live_route_data.map', true);
+  await set('live_route_data.address_data', false);
   await until(async () => (await owner.read(path)).updatedAt !== null);
   const roster = await owner.get(path);
   assert.equal(roster.headers.get('cache-control'), 'no-store');
@@ -67,6 +72,60 @@ test('the live map and a selected route require the separate part and permission
     assert.equal(refused.headers.get('cache-control'), 'no-store');
   }
   const lookup = path + '/addresses/' + houseNumbersVersion + '/5790/11963';
+  // The map grant covers public numbers and this DSP's private labels. It
+  // cannot unlock either source of full addresses on its own.
+  const current = path + '/map-data/current';
+  assert.equal((await owner.get(current)).value, null);
+  const overlay = {
+    base: houseNumbersVersion,
+    edition: 'demo',
+    version: 'd'.repeat(32),
+    bounds: [2895, 5981, 2895, 5981],
+  };
+  const directory = join(
+    f.root,
+    'data/preview/route-maps',
+    createHash('sha256').update(dsp.id).digest('hex'),
+  );
+  mkdirSync(join(directory, overlay.version), { recursive: true });
+  const activate = (base: string | null) =>
+    writeFileSync(join(directory, 'current.json'), JSON.stringify({ ...overlay, base }));
+  const labelFile = gzipSync('private number');
+  const detailFile = gzipSync('private address');
+  writeFileSync(join(directory, overlay.version, '14-2895-5981.gz'), labelFile);
+  writeFileSync(join(directory, overlay.version, '15-5790-11963.gz'), detailFile);
+  const layer = path + '/map-data/' + overlay.version;
+  const privateLabel = layer + '/14/2895/5981';
+  const privateDetail = layer + '/15/5790/11963';
+  activate(overlay.base);
+  assert.deepEqual((await owner.get(current)).value, overlay);
+  const label = await f.raw(privateLabel, undefined, owner.headers);
+  assert.equal(label.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await label.arrayBuffer()), labelFile);
+  for (const blocked of [lookup, privateDetail, layer + '/015/5790/11963', layer + '/14/065/2'])
+    assert.equal((await f.raw(blocked, undefined, owner.headers)).status, 404, blocked);
+  await set('live_route_data.address_data', true);
+  const extra = await f.raw(privateDetail, undefined, owner.headers);
+  assert.equal(extra.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await extra.arrayBuffer()), detailFile);
+  assert.equal((await owner.get(layer + '/17/0/0')).status, 404);
+  assert.equal((await owner.get(layer + '/16/0/0')).status, 404);
+  assert.equal((await owner.get(layer + '/14/065/2')).status, 404);
+  const absent = await f.raw(layer + '/15/5791/11962', undefined, owner.headers);
+  assert.equal(absent.status, 200);
+  assert.equal((await absent.arrayBuffer()).byteLength, 0);
+  for (const url of [current, privateLabel, privateDetail]) {
+    const unsigned = await f.raw(url);
+    assert.ok([401, 403].includes(unsigned.status), url);
+  }
+  assert.equal(
+    (await owner.get(privateDetail.replace(overlay.version, 'e'.repeat(32)))).status,
+    404,
+  );
+  activate('b'.repeat(16));
+  assert.equal((await owner.get(current)).value, null);
+  assert.equal((await owner.get(privateDetail)).status, 404);
+  activate(overlay.base);
   const address = await f.raw(lookup, undefined, owner.headers);
   assert.equal(address.status, 200);
   assert.equal(address.headers.get('cache-control'), 'no-store');
@@ -102,10 +161,10 @@ test('the live map and a selected route require the separate part and permission
   );
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);
   await member.select(dsp.id);
-  for (const url of [path, opened, changed, feed, lookup])
+  for (const url of [path, opened, changed, feed, lookup, current, privateLabel, privateDetail])
     assert.equal((await member.get(url)).status, 403);
   const off = await set('live_route_data.map', false);
   assert.ok(off.permissions.includes('live_route_data.manage'));
-  for (const url of [path, opened, changed, feed, lookup])
+  for (const url of [path, opened, changed, feed, lookup, current, privateLabel, privateDetail])
     assert.equal((await owner.get(url)).status, 403);
 });

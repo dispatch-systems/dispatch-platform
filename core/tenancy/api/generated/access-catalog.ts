@@ -29,7 +29,8 @@ export const subfeatures = [
   "dvic.day",
   "dvic.week",
   "communications.gifs",
-  "live_route_data.map"
+  "live_route_data.map",
+  "live_route_data.address_data"
 ] as const;
 export const connections = [
   "paycom",
@@ -63,6 +64,7 @@ export const features = [
   "dvic.week",
   "communications.gifs",
   "live_route_data.map",
+  "live_route_data.address_data",
   "paycom",
   "cortex"
 ] as const;
@@ -363,6 +365,15 @@ export const featureCatalog = [
     "permissions": [
       "live_route_data.view"
     ],
+    "requires": [],
+    "kind": "sub",
+    "page": "live_route_data",
+    "tab": false
+  },
+  {
+    "id": "live_route_data.address_data",
+    "label": "Address data",
+    "permissions": [],
     "requires": [],
     "kind": "sub",
     "page": "live_route_data",

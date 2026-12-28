@@ -4,6 +4,8 @@ import {
   type RequestParameters,
   type VectorSourceSpecification,
 } from 'maplibre-gl';
+import { overlayTile } from '../../api/map-data.js';
+import type { MapOverlay } from '../../api/index.js';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { mergeDemoChildren } from './demo-tiles.js';
 
@@ -201,6 +203,48 @@ addProtocol('house-numbers', async ({ url }, controller) => {
     return { data: await numberTile(path, controller.signal) };
   } catch {
     controller.signal.throwIfAborted();
+  }
+  return { data: new ArrayBuffer(0) };
+});
+
+export function matchesEdition(privateMap: MapOverlay, template: string) {
+  return privateMap.edition === 'demo'
+    ? template.startsWith('demo://')
+    : template.startsWith('https://tiles.openfreemap.org/planet/' + privateMap.edition + '/');
+}
+
+export function overlaySource(privateMap: MapOverlay): VectorSourceSpecification {
+  const [left, top, right, bottom] = privateMap.bounds;
+  return {
+    type: 'vector',
+    tiles: [`dispatch-numbers://${privateMap.version}/{z}/{x}/{y}`],
+    minzoom: 14,
+    maxzoom: 14,
+    bounds: [
+      tileLon(left!, 14),
+      tileLat(bottom! + 1, 14),
+      tileLon(right! + 1, 14),
+      tileLat(top!, 14),
+    ],
+  };
+}
+
+addProtocol('dispatch-numbers', async ({ url }, controller) => {
+  const parts = /^dispatch-numbers:\/\/([a-f0-9]{32})\/14\/(\d+)\/(\d+)$/.exec(url);
+  if (parts) {
+    try {
+      return {
+        data: await overlayTile(
+          parts[1]!,
+          14,
+          Number(parts[2]),
+          Number(parts[3]),
+          controller.signal,
+        ),
+      };
+    } catch {
+      controller.signal.throwIfAborted();
+    }
   }
   return { data: new ArrayBuffer(0) };
 });

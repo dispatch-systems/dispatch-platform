@@ -1,3 +1,4 @@
+export type { MapOverlay } from './generated/MapOverlay.js';
 export type { LiveRoutes } from './generated/LiveRoutes.js';
 export type { LiveUpdates } from './generated/LiveUpdates.js';
 export type { LivePosition } from './generated/LivePosition.js';

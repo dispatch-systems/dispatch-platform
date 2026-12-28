@@ -118,3 +118,23 @@ test('a missing number, disagreement, unit, boundary point or additional address
     assert.equal(hit.resolve([data], [labels('12')]), undefined);
   }
 });
+
+test('the private tile supplies both layers at zoom 15 without overriding a public conflict', () => {
+  const hit = select({ x: 135, y: 135 })!;
+  const point = addresses(at({ ...address, local: 'dispatch' }));
+  const label = tile('housenumber', [at({ housenumber: '12' })]);
+  const data = new Uint8Array(point.data.byteLength + label.data.byteLength);
+  data.set(new Uint8Array(point.data));
+  data.set(new Uint8Array(label.data), point.data.byteLength);
+  const extra = [{ ...point, data: data.buffer }];
+  assert.deepEqual(hit.resolve([], [], extra), {
+    street: '12 Example St',
+    locality: 'Test, OR 97000',
+  });
+  assert.equal(hit.resolve([], [labels('14')], extra), undefined);
+  assert.equal(
+    hit.resolve([addresses(at({ ...address, street: 'Other St' }))], [], extra),
+    undefined,
+  );
+  assert.equal(hit.resolve([addresses(at({ local: false }))], [], extra), undefined);
+});

@@ -255,6 +255,16 @@
       "requires": [],
       "default": false,
       "mandatory": false
+    },
+    {
+      "id": "live_route_data.address_data",
+      "label": "Address data",
+      "page": "live_route_data",
+      "tab": false,
+      "permissions": [],
+      "requires": [],
+      "default": false,
+      "mandatory": false
     }
   ],
   "catalog": [
@@ -287,6 +297,7 @@
     "dvic.week",
     "communications.gifs",
     "live_route_data.map",
+    "live_route_data.address_data",
     "paycom",
     "cortex"
   ]

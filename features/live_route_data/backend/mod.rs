@@ -2,5 +2,6 @@
 //! declared dependant uses.
 pub(crate) mod map;
 pub(crate) mod numbers;
+pub(crate) mod overlay;
 pub(crate) mod reader;
 pub(crate) mod settings;
