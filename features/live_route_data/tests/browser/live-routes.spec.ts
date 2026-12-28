@@ -147,9 +147,9 @@ test.describe('copying a map address', () => {
     page,
     dispatch,
   }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     const map = await openMap(page, dispatch, true);
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('searchbox', { name: 'Search drivers' }).fill('CX174');
     await map.getByRole('button', { name: 'Fit map' }).click();
     const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
