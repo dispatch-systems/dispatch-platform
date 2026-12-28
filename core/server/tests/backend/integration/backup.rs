@@ -1,11 +1,12 @@
-//! Which backups `restore` takes, by whether each DSP's database is marked as holding its people.
+//! What a backup leaves out, and which ones `restore` takes, by whether each DSP's database is
+//! marked as holding its people.
 use dispatch_core::{
-    db::Store,
+    db::{HOUSE_NUMBERS, Store, private_dir, write_private},
     server::operations::{backup, restore},
     testing::{bootstrapped, install},
 };
 use serde_json::Value;
-use std::fs;
+use std::{fs, path::Path};
 
 /// Leaves the DSP's database as one before v0.0.29 was, unmarked as holding its people.
 fn unmark(db: &Store, dsp: &str) {
@@ -79,5 +80,29 @@ fn a_backup_holding_a_dsp_whose_setup_failed_is_restored() {
     for id in [&dsp, &failed] {
         let database = restored.join("dsps").join(id).join("data/dispatch.sqlite");
         assert!(database.is_file());
+    }
+}
+
+#[test]
+fn a_backup_leaves_out_the_maps_public_house_numbers_and_keeps_its_private_additions() {
+    install(&[], &[]);
+    let (_root, db, _dsp) = bootstrapped();
+    let numbers = db.config.environment_root().join(HOUSE_NUMBERS);
+    let additions = db.config.environment_root().join("route-maps/shared");
+    for folder in [&numbers, &additions] {
+        private_dir(folder).unwrap();
+        write_private(&folder.join("map"), b"map").unwrap();
+    }
+    let external = tempfile::tempdir().unwrap();
+    let (kept, restored) = (external.path().join("kept"), external.path().join("copy"));
+    backup(&db.config, &kept).unwrap();
+    restore(&kept, &restored).unwrap();
+    for copy in [&kept, &restored] {
+        let holds = |folder: &Path| {
+            copy.join(folder.strip_prefix(&db.config.root).unwrap())
+                .exists()
+        };
+        assert!(!holds(&numbers));
+        assert!(holds(&additions.join("map")));
     }
 }

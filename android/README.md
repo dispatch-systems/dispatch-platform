@@ -99,22 +99,23 @@ CI builds and signs both apps (`.github/workflows/checks.yml`, with `tooling/ci/
   too, and when the next app version or the key changes; otherwise the signed APK of the same
   inputs comes from the Actions cache, while it still holds it, so a change elsewhere rarely waits
   on Gradle. `build` packs it in the runtime package, which Dev installs as it does each commit
-  of `main`.
-- **A release:** the release command dispatches the checks for its commit on its branch
-  `release-checks/v<version>`, with `relay-version`, the app version it releases. Given one,
+  of `main`, beside the Production APK GitHub's latest release carries, byte for byte, checked
+  against its entry and GitHub's digest of it (`relay.py carry`); none before any release
+  carried one.
+- **A release without app changes:** ships `main`'s build of its commit, which Production
+  installs.
+- **A release with a new app:** the release command dispatches the checks for its commit on its
+  branch `release-checks/v<version>`, with `relay-version`, the app version it releases.
   `relay-production` builds Production's app at that commit, named that version and signed with
-  the Production key, and `build` packs it beside Dev's. Empty, as for a release without app
-  changes, `build` packs the Production APK GitHub's latest release carries, byte for byte,
-  checked against its entry and GitHub's digest of it (`relay.py carry`); none before any release
-  carried one. The release stamps that run's package, which Production installs.
+  the Production key, `build` packs it beside Dev's, and the release ships that run's package.
 - **A PR:** only the debug builds (`android`), unsigned, and no app packed.
 
 `dispatchdev build` packs the builds of the folder `DISPATCH_RELAY_APPS` names, each entry
 (`dev.json`, `production.json`) beside its APK, checking each APK against its entry, in the
 runtime's `dashboard/relay/` with `relay.json`, the entries together. Without the variable, no app
 is packed, as for `npm run dev`. Each server hands out its own build, the Dev build on Dev, at
-every DSP's address ([Communications](../features/communications/README.md#dispatch-phones)):
-Production's only from a release's package, which alone carries it.
+every DSP's address ([Communications](../features/communications/README.md#dispatch-phones)),
+never the other's.
 
 ```json
 {
@@ -140,7 +141,7 @@ Production's only from a release's package, which alone carries it.
 - `version` and `versionCode` as [above](#versions); `commit`: the commit it was built from.
 - `asset`: its APK's file name, `dsp-dispatch-relay-<version>.apk`; `sha256`: its SHA-256 in
   lowercase hex; `size`: its size in bytes, at most 200 MiB.
-- `production` only in a release's package, once an app was released.
+- `production` only once an app was released: the last released one, or a release's new one.
 
 The format's fixture is `tooling/cli/src/build/relay/relay.json`.
 
@@ -161,22 +162,26 @@ app into each release:
   below the last released version. Just before publishing, it's checked again against the last
   released app, which a release published meanwhile may have changed: a new version must still
   be above it, and a carried app still exactly it.
-- **Its checks:** every release runs
+- **Its build:** with `relay-version` empty, `main`'s own build of the commit, while it carries
+  exactly the last released app, is the very build Dev runs, and `main`'s run began within the
+  day, so its dependencies' audit still stands. Otherwise the release runs
   `gh workflow run checks.yml --ref release-checks/v<version> -f relay-version=<X.Y.Z or empty>`
-  and stamps that run's package, never `main`'s push run's, which carries no Production app. Once
-  `main`'s push run of the commit passed, it adds `-f tested-run=<that run's id>`: the release's
-  run skips the suites that tested the commit's source there, and still builds the apps, packs,
-  checks and smoke-tests the package. The package's `production` entry must be that version,
-  built at the release's commit, or when carrying, exactly the last release's entry, with its APK
-  as the entry names it.
-- **Dev:** the release needs Dev serving its commit, by the commit Dev's health reports, not the
-  package's digest: Dev runs `main`'s build of the commit, which Production's app makes unlike
-  the release's, and its own Dev app may be built again in the release's run.
+  and ships that run's package. Once `main`'s push run of the commit passed, it adds
+  `-f tested-run=<that run's id>`: the release's run skips the suites that tested the commit's
+  source there, and still builds the apps, packs, checks and smoke-tests the package. The
+  package's `production` entry must be the new version, built at the release's commit, or when
+  carrying, exactly the last release's entry, with its APK as the entry names it.
+- **When it publishes:** the release prepares, smoke-tests and drafts `main`'s build while
+  `main`'s browser suite still tests it, and publishes only once that whole run passed and still
+  holds the very build it prepared. A run that fails stops it: rerun its failed jobs, then the
+  release.
+- **Dev:** the release needs Dev serving its commit before it prepares, by the commit Dev's
+  health reports.
 - **The record:** once an app exists, each published release attaches its package's
-  `dashboard/relay/relay.json` and Production's APK, its `asset`, which the next release's run
-  (`relay.py carry`) and `main`'s Dev builds (`relay.py version`) read. Both are checked against
-  the runtime's manifest, outside `SHA256SUMS`, which keeps to the runtime Production's updater
-  installs.
+  `dashboard/relay/relay.json` and Production's APK, its `asset`, which the next builds of
+  `main` and of releases read (`relay.py carry`, and `relay.py version` for Dev's name). Both
+  are checked against the runtime's manifest, outside `SHA256SUMS`, which keeps to the runtime
+  Production's updater installs.
 - **Release notes:** generated notes start with the app's version when the release carries a new
   one.
 

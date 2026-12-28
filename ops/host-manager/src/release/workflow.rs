@@ -1,10 +1,35 @@
 use super::{Release, all_releases, latest_version, say};
-use crate::{REPOSITORY, Result, artifact, io, releases, require};
+use crate::{
+    REPOSITORY, Result, artifact, io,
+    releases::{self, Provenance},
+    require,
+};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
 
-/// How long a release waits for main's run of its commit to end.
-const MAIN_RUN_ENDS: u64 = 1800;
+/// How long a release waits for a run of its commit's checks to end.
+const RUN_ENDS: u64 = 1800;
+/// How long GitHub takes to list a run it was just asked for, at most.
+const RUN_APPEARS: u64 = 300;
+/// How long main's run of a commit stands for its dependencies' audit: advisories come out by
+/// the day, not by the commit. A release past it runs its own checks, which audit again.
+const AUDIT_LASTS: f64 = 24.0 * 60.0 * 60.0;
+
+/// The name the checks publish the build of `commit` under.
+fn build_name(commit: &str) -> String {
+    format!("dispatch-main-{commit}")
+}
+/// Refuses `run` once it ended without passing.
+fn unfailed(run: &Value) -> Result<()> {
+    require(
+        run["status"] != "completed" || releases::passed(run),
+        &format!(
+            "Checks ended with {}: {}. Fix the cause and rerun.",
+            io::text(run, "conclusion"),
+            io::text(run, "html_url")
+        ),
+    )
+}
 
 impl Release<'_> {
     pub(super) fn git(&self, args: &[&str], cwd: Option<&Path>, timeout: u64) -> Result<String> {
@@ -113,76 +138,150 @@ impl Release<'_> {
     /// going is awaited: Dev serves a commit once that run published its build, before its
     /// browser suite ends, and a release that follows at once would run every suite again.
     fn tested(&self, commit: &str) -> Result<Option<Value>> {
-        let deadline = self.system.monotonic() + Duration::from_secs(MAIN_RUN_ENDS);
+        Ok(self
+            .ended(|| self.mains_run(commit))?
+            .filter(releases::passed))
+    }
+    /// The run `newest` answers, asked again while it's still going, for `RUN_ENDS` at most.
+    fn ended(&self, newest: impl Fn() -> Result<Option<Value>>) -> Result<Option<Value>> {
+        let deadline = self.system.monotonic() + Duration::from_secs(RUN_ENDS);
         let mut announced = false;
         loop {
-            let runs = io::github(
-                self.system,
-                &format!(
-                    "actions/workflows/checks.yml/runs?event=push&head_sha={commit}&per_page=100"
-                ),
-            )?;
-            let run =
-                releases::latest_run(&runs["workflow_runs"], commit, "push", Some("main"), false);
-            match run {
+            let run = newest()?;
+            match &run {
                 Some(going)
                     if going["status"] != "completed" && self.system.monotonic() < deadline =>
                 {
                     if !announced {
                         say(format!(
-                            "Waiting for main's checks on the commit to end: {}",
+                            "Waiting for the commit's checks to end: {}",
                             io::text(going, "html_url")
                         ));
                         announced = true;
                     }
                     self.system.sleep(Duration::from_secs(10));
                 }
-                _ => return Ok(run.filter(|run| releases::passed(run)).cloned()),
+                _ => return Ok(run),
             }
         }
     }
-    /// The release's own run of the checks on exactly `commit`, dispatched on its temporary
-    /// branch, if its newest passed the full suite, or the package's checks on main's passed
-    /// suites. Main's push run alone never counts: only a release's run builds Production's app.
-    pub(super) fn fully_validated(&self, commit: &str) -> Result<Option<Value>> {
-        if let Some(run) = self.dispatched_run(commit)?
-            && releases::passed(&run)
-            && self.full_run(&run, commit)?
-        {
-            return Ok(Some(run));
-        }
-        Ok(None)
+    /// Main's newest push run of the checks on exactly `commit`.
+    fn mains_run(&self, commit: &str) -> Result<Option<Value>> {
+        self.newest_run(commit, "push", "main")
     }
     /// The newest run of the checks dispatched on the release's temporary branch at exactly
     /// `commit`.
     fn dispatched_run(&self, commit: &str) -> Result<Option<Value>> {
+        self.newest_run(commit, "workflow_dispatch", &self.checks_branch)
+    }
+    fn newest_run(&self, commit: &str, event: &str, branch: &str) -> Result<Option<Value>> {
         let runs = io::github(
             self.system,
             &format!(
-                "actions/workflows/checks.yml/runs?event=workflow_dispatch&head_sha={commit}&per_page=100"
+                "actions/workflows/checks.yml/runs?event={event}&head_sha={commit}&per_page=100"
             ),
         )?;
-        Ok(releases::latest_run(
-            &runs["workflow_runs"],
-            commit,
-            "workflow_dispatch",
-            Some(&self.checks_branch),
-            false,
+        Ok(
+            releases::latest_run(&runs["workflow_runs"], commit, event, Some(branch), false)
+                .cloned(),
         )
-        .cloned())
+    }
+    /// Main's push run of `commit` and the build it published, which its browser suite may still
+    /// be testing: `checked_source` awaits the run before the release publishes. None without
+    /// one, or once its audit is too old.
+    pub(super) fn mains_build(&self, commit: &str) -> Result<Option<(Value, Value)>> {
+        let Some(run) = self.mains_run(commit)? else {
+            return Ok(None);
+        };
+        if !self.audit_stands(&run)? {
+            return Ok(None);
+        }
+        let build = releases::published_build(self.system, &run, &build_name(commit))?;
+        Ok(build.map(|build| (run, build)))
+    }
+    /// Whether main's `run` began recently enough for its audit to stand. Running its failed jobs
+    /// again leaves when it began, as it leaves an audit that passed.
+    fn audit_stands(&self, run: &Value) -> Result<bool> {
+        let began: jiff::Timestamp = io::text(run, "created_at").parse()?;
+        Ok(self.system.now() - began.as_second() as f64 <= AUDIT_LASTS)
+    }
+    /// Whether what's prepared is main's build of its commit, and that run's audit no longer
+    /// stands.
+    pub(super) fn outdated(&self) -> Result<bool> {
+        // Nothing prepared, or a preparation that changed, which preparing it again refuses.
+        let Ok(prepared) = self.prepared(None) else {
+            return Ok(false);
+        };
+        match self.mains_run(&prepared.commit)? {
+            Some(run) if run["id"] == prepared.workflow_run => Ok(!self.audit_stands(&run)?),
+            _ => Ok(false),
+        }
+    }
+    /// The build of `commit` that `run`, which passed, published.
+    pub(super) fn published(&self, run: &Value, commit: &str) -> Result<Value> {
+        releases::build(self.system, run, &build_name(commit))?
+            .ok_or_else(|| "Verified main artifact unavailable".into())
+    }
+    /// The run of the checks the prepared build came from, main's push run of its commit or the
+    /// release's own, unless a newer one of its kind replaced it. Refused once it failed.
+    pub(super) fn source_run(&self, prepared: &Provenance) -> Result<Value> {
+        let prepares = |run: &Value| run["id"] == prepared.workflow_run;
+        let run = match self.mains_run(&prepared.commit)?.filter(prepares) {
+            Some(run) => run,
+            None => self
+                .dispatched_run(&prepared.commit)?
+                .filter(prepares)
+                .ok_or("The prepared build's run of the checks is no longer the commit's newest")?,
+        };
+        unfailed(&run)?;
+        Ok(run)
+    }
+    /// The run of the checks the prepared build came from, once the whole of it passed on that
+    /// very build, the commit still on main. One still going is awaited: a release of main's
+    /// build prepares while its browser suite ends.
+    pub(super) fn checked_source(&self, prepared: &Provenance) -> Result<Value> {
+        self.on_main(&prepared.commit)?;
+        let run = self
+            .ended(|| self.source_run(prepared).map(Some))?
+            .filter(releases::passed)
+            .ok_or("Checks have not passed for the selected commit")?;
+        require(
+            run["event"] != "push" || self.audit_stands(&run)?,
+            "Main's checks audited the commit over a day ago; publish it with no version named, \
+             which prepares it again from checks of its own",
+        )?;
+        require(
+            self.full_run(&run, &prepared.commit)?,
+            "The build's checks skipped suites main's checks did not pass for the commit",
+        )?;
+        let build = self.published(&run, &prepared.commit)?;
+        require(
+            build["id"] == prepared.artifact_id && build["digest"] == prepared.artifact_digest,
+            "The checks published another build of the commit since the release prepared its own",
+        )?;
+        Ok(run)
+    }
+    pub(super) fn on_main(&self, commit: &str) -> Result<()> {
+        require(artifact::hex(commit, 40), "Full source commit required")?;
+        let comparison = io::github(self.system, &format!("compare/{commit}...main"))?;
+        require(
+            matches!(comparison["status"].as_str(), Some("ahead" | "identical")),
+            "Source must be merged into main",
+        )
     }
     /// Requires the full suite on exactly `commit`, in the release's own run: dispatched on a
     /// temporary branch at the commit with `relay`, the app version it builds (empty to carry
-    /// the last released app), and awaited. Once main's push run of the commit passed, the
-    /// release's run names it and builds, packs and checks the package alone. A rerun awaits the
-    /// run already dispatched.
-    pub(super) fn full_suite(&self, commit: &str, relay: &str) -> Result<()> {
-        let url = self.dispatch_full(commit, relay)?;
-        say(format!("Checks passed: {url}"));
+    /// the last released app), and awaited, answering the run. Once main's push run of the commit
+    /// passed, the release's run names it and builds, packs and checks the package alone. A rerun
+    /// awaits the run already dispatched.
+    pub(super) fn full_suite(&self, commit: &str, relay: &str) -> Result<Value> {
+        let run = self.dispatch_full(commit, relay)?;
+        say(format!("Checks passed: {}", io::text(&run, "html_url")));
         // The temporary branch only ever serves a dispatched run.
-        self.remove_checks_branch()
+        self.remove_checks_branch()?;
+        Ok(run)
     }
-    fn dispatch_full(&self, commit: &str, relay: &str) -> Result<String> {
+    fn dispatch_full(&self, commit: &str, relay: &str) -> Result<Value> {
         if self.dispatched_run(commit)?.is_none() {
             let tested = self.tested(commit)?;
             let relay = format!("relay-version={relay}");
@@ -214,13 +313,28 @@ impl Release<'_> {
             self.checks_branch_at(commit)?;
             self.command(&command, None, 120)?;
         }
+        let deadline = self.system.monotonic() + Duration::from_secs(RUN_APPEARS);
+        while self.dispatched_run(commit)?.is_none() {
+            require(
+                self.system.monotonic() < deadline,
+                "GitHub hasn't started the release's checks; rerun to await them",
+            )?;
+            self.system.sleep(Duration::from_secs(10));
+        }
+        let run = self
+            .ended(|| self.dispatched_run(commit))?
+            .ok_or("The release's checks are gone")?;
         // A failure stays for inspection; rerunning its failed jobs lets this resume.
-        let run = self.checks(commit, "workflow_dispatch", Some(&self.checks_branch), true)?;
+        unfailed(&run)?;
+        require(
+            releases::passed(&run),
+            "Checks have not passed for the selected commit",
+        )?;
         require(
             self.full_run(&run, commit)?,
             "The dispatched checks skipped suites main's checks did not pass for the commit",
         )?;
-        Ok(io::text(&run, "html_url"))
+        Ok(run)
     }
     fn checks_ref(&self) -> Result<Option<String>> {
         let name = format!("refs/heads/{}", self.checks_branch);
@@ -284,9 +398,10 @@ impl Release<'_> {
         Ok(())
     }
     /// Sets aside a release that was never published, so another can take its place. Its
-    /// GitHub draft is deleted: a draft has no tag, and Production never sees one. Its notes,
-    /// prepared directory and journal move to `superseded/` rather than being deleted.
-    pub(super) fn supersede(&self) -> Result<()> {
+    /// GitHub draft is deleted: a draft has no tag, and Production never sees one. Its prepared
+    /// directory and journal, and its `notes` when asked, move to `superseded/` rather than
+    /// being deleted.
+    pub(super) fn supersede(&self, notes: bool) -> Result<()> {
         if let Some(release) = self.listed_release()? {
             require(
                 release["draft"] == true,
@@ -310,7 +425,11 @@ impl Release<'_> {
         io::private_directory(&target)?;
         // Only the directory and journal mark a release unpublished, so they move last: a
         // run interrupted here leaves this release for the next one to set aside.
-        for path in [self.notes.clone(), self.output.clone(), self.journal_path()] {
+        let notes = notes.then(|| self.notes.clone());
+        for path in notes
+            .into_iter()
+            .chain([self.output.clone(), self.journal_path()])
+        {
             if path.try_exists()? {
                 fs::rename(&path, target.join(path.file_name().ok_or("Invalid path")?))?;
             }

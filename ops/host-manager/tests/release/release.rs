@@ -48,58 +48,58 @@ fn legacy_cli_defaults_and_explicit_stages_are_validated_before_effects() {
 
 #[test]
 fn failed_or_pending_newer_checks_never_fall_back_to_older_success() {
-    let f = Fixture::new();
+    let f = Fixture::with_a_new_app();
+    let prepared = f.prepare();
     let release = f.release();
-    // Main's push run passed, but only the release's own run counts.
-    assert!(release.checked_source(&f.system.commit).is_err());
-    let mut own = f.system.runs.borrow()[0].clone();
-    own["id"] = json!(6);
-    own["event"] = json!("workflow_dispatch");
-    own["head_branch"] = json!("release-checks/v1.0.0");
-    f.system
-        .runs
-        .borrow_mut()
-        .as_array_mut()
-        .unwrap()
-        .push(own.clone());
-    assert_eq!(release.checked_source(&f.system.commit).unwrap()["id"], 6);
-    // One that skipped the core suite counts only while main's push run of the commit passed it.
-    f.system.partial.borrow_mut().insert(6);
-    assert_eq!(release.checked_source(&f.system.commit).unwrap()["id"], 6);
+    let checked = || {
+        release
+            .checked_source(&prepared)
+            .map(|run| run["id"].clone())
+    };
+    assert_eq!(checked().unwrap(), 6);
+    // Its run skipped the core suite: it counts only while main's push run of the commit, which
+    // it named, passed it.
     f.system.runs.borrow_mut()[0]["conclusion"] = json!("failure");
-    assert!(release.checked_source(&f.system.commit).is_err());
-    f.system.runs.borrow_mut()[0]["conclusion"] = json!("success");
+    assert!(checked().is_err());
     f.system.partial.borrow_mut().clear();
-    for (status, conclusion) in [
-        ("completed", json!("failure")),
-        ("in_progress", Value::Null),
-    ] {
-        let mut newest = own.clone();
+    assert_eq!(checked().unwrap(), 6);
+    let newer = |status: &str, conclusion: Value| {
+        let mut runs = f.system.runs.borrow_mut();
+        let mut newest = runs[1].clone();
         newest["id"] = json!(7);
         newest["status"] = json!(status);
         newest["conclusion"] = conclusion;
-        f.system
-            .runs
-            .borrow_mut()
-            .as_array_mut()
-            .unwrap()
-            .push(newest);
-        assert!(release.checked_source(&f.system.commit).is_err());
-        f.system.runs.borrow_mut().as_array_mut().unwrap().pop();
+        runs.as_array_mut().unwrap().truncate(2);
+        runs.as_array_mut().unwrap().push(newest);
+    };
+    for (status, conclusion) in [
+        ("completed", json!("failure")),
+        ("completed", json!("success")),
+        ("in_progress", Value::Null),
+    ] {
+        newer(status, conclusion);
+        assert!(checked().is_err(), "{status}");
     }
-    let mut skipped = own;
-    skipped["id"] = json!(7);
-    skipped["conclusion"] = json!("skipped");
-    f.system
-        .runs
-        .borrow_mut()
-        .as_array_mut()
-        .unwrap()
-        .push(skipped);
-    assert_eq!(release.checked_source(&f.system.commit).unwrap()["id"], 6);
+    newer("completed", json!("skipped"));
+    assert_eq!(checked().unwrap(), 6);
     f.system.comparison.replace("diverged".into());
-    assert!(release.prepare(&f.system.commit).is_err());
-    assert!(!release.output.exists());
+    assert!(checked().is_err());
+    let f = Fixture::new();
+    f.system.comparison.replace("diverged".into());
+    assert!(f.release().prepare(&f.system.commit).is_err());
+    assert!(!f.release().output.exists());
+}
+
+#[test]
+fn only_the_very_build_the_checks_passed_is_published() {
+    // Main's whole run went again since the release prepared: what passed is another build.
+    let f = Fixture::new();
+    let prepared = f.draft();
+    f.build(None);
+    f.system.builds.borrow_mut().get_mut(&MAINS).unwrap().0["id"] = json!(32);
+    let error = f.release().publish(&prepared).unwrap_err().to_string();
+    assert!(error.contains("another build of the commit"), "{error}");
+    assert!(!f.system.has_call(&["PATCH"]));
 }
 
 #[test]
@@ -124,10 +124,10 @@ fn publish_goes_from_main_to_production_and_failed_checks_hold_a_draft() {
     let f = Fixture::new();
     f.draft();
     let release = f.release();
-    f.system.runs.borrow_mut()[1]["conclusion"] = json!("failure");
+    f.system.runs.borrow_mut()[0]["conclusion"] = json!("failure");
     assert!(release.execute(Stage::Publish, None).is_err());
     assert!(!f.system.has_call(&["PATCH"]));
-    f.system.runs.borrow_mut()[1]["conclusion"] = json!("success");
+    f.system.runs.borrow_mut()[0]["conclusion"] = json!("success");
     assert_eq!(
         release.execute(Stage::Publish, None).unwrap()["stage"],
         "complete"

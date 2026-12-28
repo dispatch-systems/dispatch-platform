@@ -2,9 +2,9 @@
 //! The last released app is the `production` entry of the `relay.json` GitHub's latest release
 //! attaches: the release Production installs and the checks carry from, whatever the highest
 //! version is. A release whose commit changed `android/`, Markdown aside, since then asks its
-//! checks for the app's next version, which they build and sign; any other has them carry the
-//! last released app unchanged. Once an app exists, each release attaches its package's
-//! `relay.json` and Production's APK, which the next release's checks and main's Dev builds read.
+//! own checks for the app's next version, which they build and sign; any other carries the last
+//! released app unchanged, as main's build does. Once an app exists, each release attaches its
+//! package's `relay.json` and Production's APK, which main's and the next release's checks read.
 use super::*;
 
 /// The file naming the builds a package carries, in its `dashboard/relay/`, and as a release
@@ -78,21 +78,25 @@ pub(super) fn stage(candidate: &Path, staging: &Path, app: Option<&Build>) -> Re
     Ok(())
 }
 
+/// Production's app the package `candidate` names, none when it carries none.
+pub(super) fn carried(candidate: &Path) -> Result<Option<Build>> {
+    let record = candidate.join(PACKED).join(FILE);
+    if !record.try_exists()? {
+        return Ok(None);
+    }
+    production(&fs::read(record)?)
+}
+
 /// Production's app the package `candidate` carries, refused unless it's what the release
-/// asked its checks for: the version `wanted`, built at `commit`, or with none wanted,
-/// exactly `last`, the last released one.
+/// needs: the version `wanted`, built at `commit`, or with none wanted, exactly `last`, the
+/// last released one.
 pub(super) fn packed_app(
     candidate: &Path,
     commit: &str,
     wanted: &str,
     last: Option<&Build>,
 ) -> Result<Option<Build>> {
-    let packed = candidate.join(PACKED);
-    let app = if packed.join(FILE).try_exists()? {
-        production(&fs::read(packed.join(FILE))?)?
-    } else {
-        None
-    };
+    let app = carried(candidate)?;
     if wanted.is_empty() {
         require(
             app.as_ref() == last,
@@ -106,7 +110,7 @@ pub(super) fn packed_app(
         )?;
     }
     if let Some(app) = &app {
-        let apk = packed.join(&app.asset);
+        let apk = candidate.join(PACKED).join(&app.asset);
         require(
             apk.is_file()
                 && apk.metadata()?.len() == app.size
@@ -164,8 +168,8 @@ impl Release<'_> {
         releases::download_asset(self.system, &release, FILE, &folder.path().join(FILE))?;
         production(&fs::read(folder.path().join(FILE))?)
     }
-    /// The `relay-version` this release's checks run with: Production's app version it
-    /// releases, or empty to carry `last`, the last released app. Decided once for its commit
+    /// The `relay-version` this release's build needs: Production's app version it releases, or
+    /// empty to carry `last`, the last released app. Decided once for its commit
     /// and kept in its journal, so a rerun asks for the same; refused at or below `last`.
     pub(super) fn relay_version(&self, commit: &str, last: Option<&Build>) -> Result<String> {
         let mut journal = self.journal()?;

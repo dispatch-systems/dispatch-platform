@@ -64,9 +64,10 @@ is the one that finds the package to carry the run's own commit and a complete i
 package. Outside a PR, where `build` attests the package, `publish` then publishes it, once every suite but the browser one passed, as
 `dispatch-main-<sha>` for 90 days: the Dev updater installs `main`'s, which carries Dev's app,
 without waiting for the browser suite, the last to end, so Dev can serve a commit whose browser
-tests then fail. A release takes its own run's only once that whole run passed. A release dispatches its own run on a temporary branch
-at its commit, which builds or carries Production's app beside Dev's, and stamps its version into
-that run's package ([Android apps](../../android/README.md#releases)). Once `main`'s push run of
+tests then fail. A release ships that same build, stamped with its version, once the whole run
+passed. One with a new Production app dispatches its own run on a temporary branch at its commit,
+which builds that app, and ships that run's package
+([Android apps](../../android/README.md#releases)). Once `main`'s push run of
 the commit passed, the release names it (`tested-run`), and its run skips checks, core-lint,
 core, core-integration, debug, api, collectors, collectors-host, scaffold-lint, scaffold and
 browser, the suites that tested the source there, and keeps build and

@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 /// The DSP folder an owner keeps files in that it can collect again, which backups leave out.
 pub const CACHE: &str = "cache";
+/// The environment folder the map's public house numbers are installed in, gigabytes anyone can
+/// build or download again, which backups leave out.
+pub const HOUSE_NUMBERS: &str = "house-numbers";
 /// How many of the DSPs' databases a store keeps open once nothing leases them: every one of a
 /// DSP's, so work that reads them all, as who everyone is, opens none twice.
 const OPEN_DATABASES: usize = 12;

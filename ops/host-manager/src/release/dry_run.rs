@@ -1,6 +1,6 @@
 //! A dry run rehearses what only a release runs, for the commit `publish` would release: its
-//! own checks, which build or carry Production's DSP Dispatch: Relay, the package they publish,
-//! the smoke check and a GitHub draft holding every asset, verified. Then it deletes the draft,
+//! own checks when Production's DSP Dispatch: Relay is new, the package it ships, the smoke
+//! check and a GitHub draft holding every asset, verified. Then it deletes the draft,
 //! its checks branch and its files, whatever happened. It never publishes, tags or touches
 //! Production, and keeps out of the release's own journal and folder, so the release that
 //! follows starts as if it never ran.
@@ -79,7 +79,7 @@ impl Release<'_> {
         let prepared = self.prepare(&commit)?;
         self.smoke(&prepared)?;
         let draft = self.ensure_draft(&prepared)?;
-        let checks = self.checked_source(&commit)?;
+        let checks = self.checked_source(&prepared)?;
         let assets: Vec<_> = draft["assets"]
             .as_array()
             .into_iter()
