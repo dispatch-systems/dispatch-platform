@@ -613,15 +613,16 @@ impl Native {
         check().await.map_err(Failure::Stopped)?;
         let mut asked_again = false;
         loop {
-            let key = match self.key.take() {
-                Some(key) => key,
-                None => self.page_key(scope, throttle, check).await?,
-            };
+            // A map click can cancel an opportunistic read. Borrow the key
+            // through the await so only a real rejection discards it.
+            if self.key.is_none() {
+                self.key = Some(self.page_key(scope, throttle, check).await?);
+            }
             let reading = Reading {
                 traffic: self.traffic.as_ref(),
                 http: &self.http,
                 origin: &self.origin,
-                key: &key,
+                key: self.key.as_ref().expect("page key"),
                 scope,
                 referer: format!("{}{}", self.origin, scope.list_path()),
                 historical: historical(scope),
@@ -640,11 +641,14 @@ impl Native {
             match read {
                 // The page is asked once more: Cortex stopped accepting its key, or sends the
                 // session to sign in, which the page then shows.
-                Err(Failure::Refused | Failure::SignedOut) if !asked_again => asked_again = true,
-                result => {
-                    if !matches!(result, Err(Failure::Refused | Failure::SignedOut)) {
-                        self.key = Some(key);
+                Err(reason @ (Failure::Refused | Failure::SignedOut)) => {
+                    self.key = None;
+                    if asked_again {
+                        return Err(reason);
                     }
+                    asked_again = true;
+                }
+                result => {
                     if result.is_ok() && throttle.refused.load(Ordering::Relaxed) == 0 {
                         throttle.gate.read_clean();
                     }

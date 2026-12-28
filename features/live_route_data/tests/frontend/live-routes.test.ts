@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { LiveDriver, LiveParcel, LiveStop } from '../../api/index.js';
+import { applyDetail } from '../../api/detail.js';
+import type { LiveDriver, LiveParcel, LiveRoutePatch, LiveStop } from '../../api/index.js';
 import {
   deliveryScans,
   distanceFeet,
@@ -312,4 +313,40 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
     ],
   };
   assert.equal(stopLocations(sameTextStop).groups.length, 2);
+});
+
+test('a detail patch replaces changed stops and estimates only on its own base', () => {
+  const stop: LiveStop = {
+    id: 'alpha',
+    number: 1,
+    plannedAt: null,
+    expectedAt: 3,
+    address: null,
+    position: null,
+    packages: [{ ...baseParcel, status: 'left' }],
+  };
+  const other = { ...stop, number: 2, id: 'beta' };
+  const delivered = { ...stop, packages: [{ ...baseParcel, status: 'delivered' }] };
+  const base = { id: 'route', cursor: 'one', updatedAt: 1, stops: [stop, other] };
+  const patch: LiveRoutePatch = {
+    id: base.id,
+    cursor: 'two',
+    base: 'one',
+    updatedAt: 2,
+    count: 2,
+    changes: [[0, delivered]],
+    estimates: [[1, null]],
+  };
+  assert.deepEqual(applyDetail(base, patch), {
+    ...base,
+    updatedAt: 2,
+    cursor: 'two',
+    stops: [delivered, { ...other, expectedAt: null }],
+  });
+  assert.equal(base.stops[0], stop);
+  assert.equal(other.expectedAt, 3);
+  assert.equal(applyDetail(base, { ...patch, base: 'expired' }), undefined);
+  assert.equal(applyDetail(base, { ...patch, estimates: [[0, 3]] }), undefined);
+  assert.equal(applyDetail(base, { ...patch, changes: [[0, other]] }), undefined);
+  assert.equal(applyDetail(base, { ...patch, count: 3 }), undefined);
 });

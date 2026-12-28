@@ -698,7 +698,7 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     assert_eq!(first.delta, Some(-1));
     assert_eq!((first.remaining, first.issues), (4, 6));
     assert!(routes.drivers[1].position.is_none());
-    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None);
     assert_eq!(open("itinerary-2").await.err().unwrap().status, 404);
     // Even matching IDs do not admit an explicitly foreign response.
     assert_eq!(
@@ -770,6 +770,7 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         second_body,
         batch,
         first_body,
+        response(503, None, ""),
     ])
     .await;
     store.config.fixture_url = Some(session.origin.clone());
@@ -827,7 +828,7 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert_eq!(routes.drivers.len(), 2);
     let first_id = routes.drivers[0].id.clone();
     let second_id = routes.drivers[1].id.clone();
-    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned());
+    let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None);
     let a1 = open(&first_id).await.unwrap();
     let b1 = open(&second_id).await.unwrap();
     assert!(
@@ -875,6 +876,16 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     );
     let a3 = open(&first_id).await.unwrap();
     assert!(!Arc::ptr_eq(&a1, &a3));
+    let patch = map::updates::patch(&dsp, &a1.cursor, &a3).unwrap();
+    assert!(patch.changes.is_empty() && patch.estimates.is_empty());
+    assert_eq!(patch.cursor, a3.cursor);
+    assert!(map::updates::patch(&dsp, &b1.cursor, &a3).is_none());
+    let (one, two) = tokio::join!(open(&second_id), open(&second_id));
+    assert_eq!(one.err().unwrap().status, 503);
+    assert_eq!(two.err().unwrap().status, 503);
+    let traffic: std::collections::HashMap<_, _> = held.map.traffic.take().into_iter().collect();
+    assert_eq!(traffic["itinerary_requests"], 2); // one fresh read, one shared failure
+    assert_eq!(traffic["native_failures"], 1);
     server.await.unwrap();
 }
 
@@ -987,15 +998,25 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         &held.map,
         &next_lists,
         revision,
+        request.clone(),
+        held.native.as_ref().map(|h| &h.native),
+    );
+    next_lists.finished_at += 1;
+    let refreshed_counts = map::Publication::prepare(
+        &reading,
+        &held.map,
+        &next_lists,
+        revision,
         request,
         held.native.as_ref().map(|h| &h.native),
     );
     READER.kept(&reading, read).await.unwrap();
     let routes = map::routes(&store, &state, &member, None).unwrap().0;
     let route_id = routes.drivers[0].id.clone();
-    let opened = map::detail(&state, access, member.clone(), route_id.clone())
+    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None)
         .await
         .unwrap();
+    let unhydrated = opened.cursor.clone();
     let stop = &opened.stops[0];
     assert_eq!(stop.packages[0].driver_aid.as_deref(), Some("606"));
     assert!(stop.packages[0].animal);
@@ -1008,6 +1029,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         member.clone(),
         route_id.clone(),
         stop.id.clone(),
+        None,
     )
     .await
     .unwrap();
@@ -1020,9 +1042,10 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
 
     // Second expand within the omission cooldown makes zero calls.
-    let opened = map::detail(&state, access, member.clone(), route_id.clone())
+    let opened = map::detail(&state, access, member.clone(), route_id.clone(), None)
         .await
         .unwrap();
+    assert_ne!(opened.cursor, unhydrated);
     assert!(opened.stops[0].packages[0].details_loaded);
     assert!(!opened.stops[0].packages[1].details_loaded);
     let cached = map::stop_details(
@@ -1031,6 +1054,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         member.clone(),
         route_id.clone(),
         stop.id.clone(),
+        None,
     )
     .await
     .unwrap();
@@ -1038,9 +1062,18 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
 
     // Next poll sees the package DELIVERED (no bagName in Cortex anymore): tote stays preserved!
     refreshed.publish(&dsp);
-    let after = map::detail(&state, access, member.clone(), route_id)
+    let after = map::detail(&state, access, member.clone(), route_id, None)
         .await
         .unwrap();
+    assert!(map::updates::patch(&dsp, &unhydrated, &after).is_none());
+    let patch = map::updates::patch(&dsp, &opened.cursor, &after).unwrap();
+    assert_eq!(patch.changes.len(), 1);
+    assert_eq!(patch.changes[0].1.packages[0].status, "delivered");
+    let counts: std::collections::HashMap<_, _> =
+        refreshed_counts.publish(&dsp).into_iter().collect();
+    assert_eq!(counts["detail_comparisons"], 1);
+    assert_eq!(counts["detail_skip_candidates"], 1);
+    assert_eq!(counts["detail_skip_misses"], 1);
     let parcel_after = &after.stops[0].packages[0];
     assert_eq!(parcel_after.status, "delivered");
     assert_eq!(parcel_after.tote.as_deref(), Some("Yellow 427"));

@@ -13,6 +13,8 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
         delivered: false,
     };
     let tasks = [task("DROP_OFF"), task("PICK_UP")];
+    let load = Enrichment::default();
+    load.remember(Some("document".into()), tasks.to_vec(), &cache);
     let requested = cache.missing_queries(&tasks);
     assert_eq!(requested.len(), 2);
     let returned = TaskDetail {
@@ -30,7 +32,12 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     assert_eq!(partial.parcels.len(), 1);
     assert_eq!(partial.parcels[0].id, "DROP_OFF");
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
-    let retry = cache.missing_queries(&tasks);
+    // A new poll has no stop index, but this load still knows its unfinished batch.
+    let (document, work) = load.remaining(&cache).unwrap();
+    assert_eq!(document, "document");
+    assert_eq!(work.len(), 1);
+    let retry = cache.missing_queries(&work);
+    assert_eq!(retry, cache.missing_queries(&tasks));
     assert_eq!(retry, requested[1..]);
     assert!(!cache.record_details(&retry, &[returned.clone(), returned], &tracking));
     assert!(cache.record_details(
