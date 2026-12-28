@@ -3,6 +3,33 @@ use dispatch_cortex::routes::Compressed;
 use serde_json::json;
 
 #[test]
+fn a_marked_package_remains_visible_with_its_delivery_and_not_the_station_return() {
+    let capture = ItineraryCapture {
+        id: "route".into(),
+        transporter_id: "driver".into(),
+        detail: Compressed::of_text(
+            &json!({"itineraryDetails":{"stationAddressId":"depot","stops":[
+                {"stopId":"door","sequenceNumber":1,"addressId":"home","tasks":[
+                    {"taskId":"a","taskType":"DROP_OFF","taskState":"REATTEMPTABLE"},
+                    {"taskId":"b","taskType":"DROP_OFF","taskState":"NOT_DELIVERED","taskStateContext":"OBJECT_MISSING"},
+                    {"taskId":"c","taskType":"DROP_OFF","scannableId":"box","taskState":"BACK_TO_ORIGIN","taskStateContext":"DAMAGED"},
+                    {"taskId":"d","taskType":"DROP_OFF","executionStatus":"ATTEMPTED","taskStateContext":"CUSTOMER_UNAVAILABLE"},
+                    {"taskId":"e","taskType":"DROP_OFF","taskState":"DELIVERED","taskStateContext":"OBJECT_MISSING"},
+                    {"taskId":"f","taskType":"DROP_OFF","taskState":"PICKED_UP"}
+                ]},
+                {"stopId":"station","sequenceNumber":2,"addressId":"depot","tasks":[
+                    {"taskId":"r","taskType":"RETURN","scannableId":"box","taskState":"BACK_TO_ORIGIN","executionStatus":"COMPLETE"}
+                ]}
+            ]}}).to_string()
+        ).unwrap(),
+    };
+    let stops = detail(capture, 1, &ShiftCache::default()).unwrap().detail.stops;
+    let marked: Vec<_> = stops.iter().flat_map(|s| &s.packages)
+        .filter(|p| p.status == "issue").map(|p| p.id.as_str()).collect();
+    assert_eq!(marked, ["a", "b", "c", "d"]);
+}
+
+#[test]
 fn only_the_opening_dispatch_is_removed_and_its_bags_reach_the_customer_stops() {
     let pickup = json!({"stopId":"origin","sequenceNumber":1, "tasks":[
         {"taskId":"p1","taskType":"PICK_UP","scannableId":"a","containerName":"3318_GRN"},
