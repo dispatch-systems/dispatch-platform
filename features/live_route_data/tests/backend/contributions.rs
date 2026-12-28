@@ -50,3 +50,72 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     data["itineraryDetails"]["stops"][0]["tasks"] = json!([task]);
     assert_eq!(write(&data), json!([]));
 }
+
+#[test]
+fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
+    let row = |kind: &str, line: &str, second: &str| {
+        let a = json!({"address1":line,"address2":second,"city":"Example","state":"CA","postalCode":"90000","name":"Private","instructions":"Gate 3200"});
+        let t = json!({"addressTypeInfo":format!("STREET_DELIVERY,{kind}")});
+        serde_json::to_value(address(-121.0, 38.0, &a, &t)).unwrap()
+    };
+    for (kind, line, secondary) in [
+        ("RESIDENTIAL", "123 Example Road Apt 42", ""),
+        ("APARTMENT", "123 Example Road", "Unit 99"),
+        (
+            "RESIDENTIAL,MULTI_FAMILY",
+            "123 Example Road",
+            "Apartment #34",
+        ),
+        ("BUSINESS", "123 Example Road", ""),
+        ("COMMERCIAL", "123 Example Road STE. 8A", ""),
+        ("COMMERCIAL", "123 Example Road", "Suite Z"),
+    ] {
+        assert_eq!(
+            row(kind, line, secondary),
+            json!([
+                -121.0,
+                38.0,
+                "123 Example Road",
+                "Example",
+                "CA",
+                "90000",
+                "building"
+            ])
+        );
+    }
+    for (line, secondary) in [
+        ("123 Example Road SPC #12a", ""),
+        ("123 Example Road", "Space 12A"),
+    ] {
+        assert_eq!(
+            row("RESIDENTIAL", line, secondary),
+            json!([
+                -121.0,
+                38.0,
+                "123 Example Road",
+                "Example",
+                "CA",
+                "90000",
+                "SPC 12A"
+            ])
+        );
+    }
+    for (kind, line, secondary) in [
+        ("RESIDENTIAL", "123 Example Road Apt 32", "SPC 7"),
+        ("RESIDENTIAL", "123 Example Road", "SPC #2 Gate 4444"),
+        ("RESIDENTIAL", "123 Example Road", "Lot 4"),
+        ("RESIDENTIAL", "123 Example Road", "SPC 4.2"),
+        ("RESIDENTIAL", "123 Example Road", "SPC 5551212"),
+        ("RESIDENTIAL", "123 Example Road", "SPC A"),
+        ("BUSINESS", "123 Example Road", "SPC 7"),
+        ("COMMERCIAL", "123 Example Road C/O John", ""),
+        ("COMMERCIAL", "123 Example Road", "Suite name"),
+        ("COMMERCIAL", "123 Example Road Gate 4477", ""),
+        ("COMMERCIAL", "123 Example Road 2", ""),
+        ("COMMERCIAL", "123 Example Road Private Name Lane", ""),
+        ("COMMERCIAL,RESIDENTIAL", "123 Example Road", ""),
+        ("UNKNOWN", "123 Example Road", ""),
+    ] {
+        assert_eq!(row(kind, line, secondary), Value::Null);
+    }
+}

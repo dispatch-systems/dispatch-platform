@@ -270,8 +270,12 @@ An offline operator can provision a private
 the environment root for an approved source. Nothing provisions it by default.
 When Live Routes already receives a route detail, a bounded background writer can
 save the latest completed delivery observations by local day and hashed itinerary.
-It uses only a task's own planned geocode and residential address fields. A veto
-has an empty address. No new provider read runs for this. A busy or unavailable
+It uses only the task's planned geocode and street address fields. For businesses
+and apartments it drops the secondary identifier and adds a building marker.
+An explicit mobile-home space can carry a normalized SPC identifier. Both need
+independent verification on the same building. Unsupported deliveries retain
+only the pin as a veto. Install the worker that reads the optional seventh field
+before enabling this writer. No new provider read runs for this. A busy or unavailable
 writer may miss a provisional observation. No viewer waits for it.
 The offline exporter reads closed local days, expires the spool and replaces
 provisional input when Routes has a final publication. Keep this directory outside
