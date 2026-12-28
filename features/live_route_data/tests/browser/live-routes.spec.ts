@@ -693,6 +693,8 @@ test('a driver click takes over the early read and frames deliveries without the
 }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const alex = driver('Alex Gray', -116.6);
+  const pickup = { latitude: 43.62, longitude: -116.1 };
+  let pickupFailed = false;
   const fleet: LiveRoutes = {
     fixture: false,
     houseNumbersVersion: null,
@@ -723,7 +725,7 @@ test('a driver click takes over the early read and frames deliveries without the
           address: 'Example St',
           plannedAt: null,
           expectedAt: null,
-          position: { latitude: 43.62, longitude: i === 137 ? -116.1 : -116.39 + i * 0.0001 },
+          position: i === 137 ? pickup : { latitude: 43.62, longitude: -116.39 + i * 0.0001 },
           packages: [
             {
               id: String(i),
@@ -737,7 +739,7 @@ test('a driver click takes over the early read and frames deliveries without the
               accessCodes: [],
               animal: false,
               detailsLoaded: true,
-              status: i === 137 ? 'left' : 'picked_up',
+              status: i !== 137 ? 'picked_up' : pickupFailed ? 'issue' : 'left',
               task: i === 137 ? 'PICK_UP' : 'DROP_OFF',
               reason: null,
               startAt: null,
@@ -754,12 +756,29 @@ test('a driver click takes over the early read and frames deliveries without the
     route.fulfill({
       json: {
         updatedAt: 1,
-        cursor: 'empty',
-        loaded: 0,
-        left: 0,
+        cursor: pickupFailed ? 'updated' : 'empty',
+        loaded: pickupFailed ? 1 : 0,
+        left: pickupFailed ? 137 : 0,
         completed: 0,
-        issues: 0,
-        routes: [],
+        issues: pickupFailed ? 1 : 0,
+        routes: pickupFailed
+          ? [
+              {
+                id: alex.id,
+                assignmentAt: alex.assignmentAt,
+                stops: [
+                  {
+                    id: '137',
+                    number: 138,
+                    address: 'Example St',
+                    position: pickup,
+                    state: 'issue',
+                    reason: 'PICKUP_FAILED',
+                  },
+                ],
+              },
+            ]
+          : [],
       } satisfies LiveOverview,
     }),
   );
@@ -789,6 +808,41 @@ test('a driver click takes over the early read and frames deliveries without the
   await expect.poll(span).toBeLessThan(width / 10);
   await stopCenter(list, map, 138);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^138 ·/ })).toBeInViewport();
+
+  // The same pickup is now an issue. Move it below the viewport, in the
+  // column to the right of the card. Selection should bring it back.
+  pickupFailed = true;
+  await map.getByRole('button', { name: 'All drivers' }).click();
+  await views.getByRole('button', { name: /Issues/ }).click();
+  const issues = page.getByRole('region', { name: 'Fleet issues' });
+  const issue = issues.getByRole('button', { name: /^138 / });
+  const pin = map.locator('.lr-tip-anchor', { hasText: /^138 ·/ });
+  await issue.hover();
+  await expect(pin).toBeInViewport();
+  const box = (await map.boundingBox())!;
+  const x = box.x + box.width * 0.8;
+  await page.mouse.move(x, box.y + box.height * 0.18);
+  await page.mouse.down();
+  await page.mouse.move(x, box.y + box.height * 0.9, { steps: 16 });
+  await page.mouse.up();
+  await issue.hover();
+  await expect(pin).toBeAttached();
+  await expect(pin).not.toBeInViewport();
+  await issue.click();
+  await map.getByRole('button', { name: 'Close', exact: true }).click();
+  await issue.hover();
+  await expect.soft(pin).toBeInViewport({ timeout: 1500 });
+
+  // Opening that exact stop should include both it and the delivery area.
+  await issue.click();
+  await map.getByRole('button', { name: 'Open route' }).click();
+  await expect(list.getByRole('button', { name: /^138 / })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  await expect(pin).toBeInViewport();
+  await stopCenter(list, map, 1);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
 });
 
 test('the route map keeps same-building stops aligned across resizes, zooms and a cancelled drag', async ({
