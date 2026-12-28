@@ -2,9 +2,11 @@
 
 The release coordinator keeps source, CI, attestation, smoke, draft and installed-runtime
 verification. A release with migrations additionally requires a fresh real Production backup
-that has restored, passed every database integrity check, and started with the exact prepared
-candidate on physical `dispatch-dev`. Production only captures/exports the backup and supplies
-operational readiness and install observations. No synthetic restore or startup test runs there.
+that has restored, passed every database integrity check, and started on physical
+`dispatch-dev` with the exact prepared candidate, then with the release Production runs, which a
+rollback would put back on the upgraded data. Production only captures, exports and hashes the
+backup and supplies operational readiness and install observations. No synthetic restore or
+startup test runs there.
 
 ## Before authorizing a release
 
@@ -26,16 +28,19 @@ fixtures and the sandbox setup of the checks (`.github/actions/setup-sandbox`).
 
 With the operational approvals in place, the existing `publish --backup` flow captures a
 backup once Production passes readiness. It resumes the service and updater before export.
+Production's service is stopped for as long as the copy takes, about 10 seconds a gigabyte.
 Standalone `backup` now requires that version's complete verified prepared candidate; it
 refuses before capture if none exists. It never falls back to Production's installed backend
-for a restore drill.
+for a restore drill. Before the capture, both refuse until the candidate's CI checks have
+passed, and until the release Production runs is downloaded from GitHub and is, by its digest,
+the runtime Production's health reports.
 
-The coordinator exports the captured backup and config into a private directory under
+The coordinator exports the captured backup and config once, into a private directory under
 `/data/dispatch-release-verification/` on Dev. Extracted input is limited to 8 GiB and 100,000
 members; transport allows that content plus bounded tar headers. Only unique safe regular files/directories are allowed. The backup manifest's file
 hashes and sizes must match, including the original 32-byte platform key; a missing key refuses
 rather than generating a substitute. The captured startup env must still match Production's current
-`config/platform.env` at every export. Other required external files are not mounted: missing
+`config/platform.env` at the export and again before publication. Other required external files are not mounted: missing
 configuration refuses startup rather than using Dev's live configuration.
 
 The verified candidate is unpacked locally. Its real `restore` command runs in Bubblewrap with
@@ -43,9 +48,14 @@ separate user, mount, PID, IPC, UTS and network namespaces, no host home/live mo
 runtime and input, and a cleared environment. Every restored SQLite database must pass its
 full integrity check and at least one database must exist. A second independently restored
 copy runs the same candidate's real `upgrade-check` under the captured Production/native
-configuration with only state and artifact paths redirected. This entrypoint starts no
-listener, job, reader, provider worker or mailer. Network isolation also denies egress if
-startup ever attempts it.
+configuration with only state and artifact paths redirected. The running release's own
+`upgrade-check` then starts on that upgraded copy, as it would after a rollback. This entrypoint
+starts no listener, job, reader, provider worker or mailer. Network isolation also denies egress
+if startup ever attempts it.
+
+Both startups must finish without stopping or failing a carry-over, each within the 40 seconds
+Production's updater gives a runtime to become healthy. Dev is not Production: a start close to
+that limit on Dev can still pass it there.
 
 The disposable working filesystem is a private disk-backed directory on Dev's `/data`
 filesystem, isolated from the live service's root disk. Preflight requires 24 GiB free:
@@ -60,15 +70,18 @@ leaves the sandbox. Startup errors are reported as counts, without private event
 
 ## Evidence, retry and custody
 
-Format-2 backup evidence binds executor, release version, exact commit/runtime/archive,
+Format-3 backup evidence binds executor, release version, exact commit/runtime/archive,
 original `backup.json` capture time, complete content inventory and configuration hashes,
-file/DB counts and completed cleanup. The startup receipt binds that evidence and its report.
-Old Production receipts cannot satisfy the Dev gate. Reuse exports and checks the inventory
-again; a changed backup, candidate or startup config invalidates the proof.
+file/DB counts, both startup reports with their times, and completed cleanup. It is written only
+once all of it passed. Older receipts cannot satisfy the Dev gate.
 
-After source/CI/app checks, startup and the last backup export, Production is checked again.
-Only local gates follow that final readiness observation: candidate bytes, matching startup
-proof, original capture age and the observed current startup-config digest. A new collection
+Before publication, Production hashes every file of its backup and its current startup config,
+at the lowest priority, and both must equal what Dev checked: the backup is not copied again. A
+changed backup, candidate or startup config invalidates the proof.
+
+After source/CI/app checks and those hashes, Production is checked again. Only local gates
+follow that final readiness observation: candidate bytes, the evidence's original capture age
+and the observed current startup-config digest. A new collection
 or changed startup configuration cannot hide behind a previously passing Dev proof. Six hours remains the limit; transfer or verification never refreshes the clock.
 Future or invalid timestamps refuse.
 

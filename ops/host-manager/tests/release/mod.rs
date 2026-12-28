@@ -33,6 +33,8 @@ const NOW: i64 = 1_794_326_400;
 /// GitHub's IDs of the builds main's run of the commit published, and the release's own.
 const MAINS: u64 = 30;
 const OWN: u64 = 31;
+/// Where Production puts the backup made for the release.
+const BACKED_UP: &str = "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0";
 
 // Only remote services, smoke execution and time are faked. Release directories,
 // manifests, tar/ZIP packages, Git history and journal durability use real I/O.
@@ -49,6 +51,8 @@ struct Fake {
     commit: String,
     /// The digest of that build stamped with the release's version, which Production reports.
     digest: RefCell<String>,
+    /// The digest of v0.9.0's runtime, which Production runs until the release installs.
+    running: RefCell<String>,
     failure: RefCell<Option<String>>,
     elapsed: Cell<Duration>,
     unhealthy: Cell<bool>,
@@ -76,8 +80,10 @@ struct Fake {
     snapshot: PathBuf,
     host: RefCell<String>,
     copy_control: RefCell<Value>,
-    /// What the release's backend reports of starting a copy of Production's backup.
+    /// What the release's backend reports of starting a copy of Production's backup, and what
+    /// the one Production runs, v0.9.0, reports of starting on it afterwards.
     rehearsal: RefCell<Value>,
+    rollback: RefCell<Value>,
     /// What Production reports of itself before a release publishes.
     production: RefCell<Value>,
     /// When, on the release's clock, the collections Production reports running finish.
@@ -94,6 +100,21 @@ struct Fake {
     handover: RefCell<Vec<String>>,
 }
 impl Fake {
+    /// What Production's health reports: v0.9.0, until the release it finds published installs.
+    fn production_health(&self) -> Value {
+        let published = self
+            .listed
+            .borrow()
+            .iter()
+            .any(|r| r["tag_name"] == "v1.0.0" && r["draft"] == false);
+        let (version, runtime) = if published && !self.unhealthy.get() {
+            ("1.0.0", &self.digest)
+        } else {
+            ("0.9.0", &self.running)
+        };
+        json!({"status":"ready","environment":"production","release":*runtime.borrow(),
+            "source":{"version":version}})
+    }
     fn fail(&self, point: &str) {
         self.failure.replace(Some(point.into()));
     }
@@ -355,7 +376,8 @@ impl System for Fake {
                     .find(|c| c[0] == "--ro-bind" && c[2] == "/input")
                     .unwrap()[1];
                 let mut control = self.copy_control.borrow().clone();
-                control["report"] = self.rehearsal.borrow().clone();
+                control["reports"] = json!({"/runtime":*self.rehearsal.borrow(),
+                    "/running":*self.rollback.borrow()});
                 control["restorable"] = json!(self.restorable.get());
                 fs::write(
                     Path::new(input).join("control.json"),
@@ -375,7 +397,20 @@ impl System for Fake {
             // Production, by its backend's own words.
             let script = args.last().unwrap();
             assert!(!script.contains("upgrade-check") && !script.contains(" restore "));
-            return Ok(if script.contains("exec tar -cf -") {
+            return Ok(if script.contains("os.walk") {
+                // The very script, against the files that stand for Production's.
+                let home = self.snapshot.with_file_name("production");
+                let config = home.join("dispatch-platform/public/config");
+                fs::create_dir_all(&config)?;
+                fs::copy(self.snapshot.join("config/platform.env"), config.join("platform.env"))?;
+                let local = script.replace(BACKED_UP, self.snapshot.to_str().unwrap());
+                return Native.command(
+                    &["env", &format!("HOME={}", home.display()), "sh", "-c", &local],
+                    cwd,
+                    timeout,
+                    output,
+                );
+            } else if script.contains("exec tar -cf -") {
                 self.maybe_fail("export")?;
                 let file = fs::File::create(output.ok_or("Export needs a private file")?)?;
                 let mut archive = tar::Builder::new(file);
@@ -409,7 +444,7 @@ impl System for Fake {
                 let mut manifest = io::read_json(&path)?;
                 manifest["createdAt"] = json!(jiff::Timestamp::from_second(self.now() as i64).unwrap().to_string());
                 fs::write(path, serde_json::to_vec(&manifest)?)?;
-                json!({"destination":"/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0","files":self.copy_control.borrow()["captureFiles"].as_u64().unwrap_or(12)}).to_string()
+                json!({"destination":BACKED_UP,"files":self.copy_control.borrow()["captureFiles"].as_u64().unwrap_or(12)}).to_string()
             } else if script.contains("production-update-failure.json") {
                 if self.copy_control.borrow()["expireOnReady"] == true
                     && self.calls.borrow().iter().filter(|c| c[0] == "ssh" && c.last().unwrap().contains("production-update-failure.json")).count() == 2 {
@@ -466,11 +501,7 @@ impl System for Fake {
             if self.health_error.get() {
                 return Err("network unavailable".into());
             }
-            (
-                200,
-                serde_json::to_vec(&json!({"status":"ready","environment":"production",
-                "release":if self.unhealthy.get() { "old".into() } else { self.digest.borrow().clone() }}))?,
-            )
+            (200, serde_json::to_vec(&self.production_health())?)
         } else if url == format!("{PRODUCTION}/") {
             (
                 200,
@@ -734,6 +765,7 @@ impl Fixture {
             builds: RefCell::new(BTreeMap::new()),
             commit: commit.clone(),
             digest: RefCell::new(String::new()),
+            running: RefCell::new(String::new()),
             failure: RefCell::new(None),
             elapsed: Cell::new(Duration::ZERO),
             unhealthy: Cell::new(false),
@@ -754,6 +786,7 @@ impl Fixture {
             host: RefCell::new("dispatch-dev".into()),
             copy_control: RefCell::new(json!({})),
             rehearsal: RefCell::new(rehearsed()),
+            rollback: RefCell::new(rehearsed()),
             production: RefCell::new(json!({"failure":null,"gh":true,"service":"active",
                 "timer":"active","health":"ready","free":50u64 << 30,"running":0})),
             collections_end: Cell::new(None),
@@ -777,27 +810,9 @@ impl Fixture {
     }
     /// Makes the build GitHub knows by `id`, main's or the release's own, as `build` does.
     fn publishes(&self, id: u64, production: Option<&Apk>) -> artifact::Manifest {
-        let candidate = tempfile::tempdir_in(self.temp.path()).unwrap();
-        let candidate = candidate.path();
         let commit = &self.system.commit;
-        for name in [
-            "dashboard/index.html",
-            "services/rust/dispatch-backend",
-            "tooling/build-info.json",
-        ] {
-            fs::create_dir_all(candidate.join(name).parent().unwrap()).unwrap();
-            fs::write(
-                candidate.join(name),
-                if name.ends_with(".json") {
-                    json!({"commit":commit}).to_string()
-                } else if name.ends_with("dispatch-backend") {
-                    include_str!("fixture-backend.py").into()
-                } else {
-                    "fixture".into()
-                },
-            )
-            .unwrap();
-        }
+        let candidate = self.runtime(commit);
+        let candidate = candidate.path();
         let packed = candidate.join("dashboard/relay");
         fs::create_dir_all(&packed).unwrap();
         let dev = Apk::new("dev", "0.0.1-dev.3", 3, commit);
@@ -837,6 +852,30 @@ impl Fixture {
             .insert(id, (record, download));
         built
     }
+    /// The files of a runtime built from `commit`.
+    fn runtime(&self, commit: &str) -> tempfile::TempDir {
+        let runtime = tempfile::tempdir_in(self.temp.path()).unwrap();
+        for name in [
+            "dashboard/index.html",
+            "services/rust/dispatch-backend",
+            "tooling/build-info.json",
+        ] {
+            let file = runtime.path().join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(
+                file,
+                if name.ends_with(".json") {
+                    json!({"commit":commit}).to_string()
+                } else if name.ends_with("dispatch-backend") {
+                    include_str!("fixture-backend.py").into()
+                } else {
+                    "fixture".into()
+                },
+            )
+            .unwrap();
+        }
+        runtime
+    }
     /// Main's run of the commit, which passed, is still going: its browser suite, after which
     /// it comes to `ending` while the release waits.
     fn mains_run_ends(&self, ending: &str) {
@@ -867,20 +906,33 @@ impl Fixture {
     /// GitHub's record of the published release `tag`, attaching `app` as Production's relay
     /// app once it's given.
     fn published(&self, tag: &str, app: Option<&Apk>) -> Value {
-        let mut assets = vec![];
+        let mut files = vec![];
         if let Some(app) = app {
             let record = json!({ "production": app.entry }).to_string().into_bytes();
-            for (name, bytes) in [
-                ("relay.json".to_owned(), record),
-                (app.asset(), app.bytes.clone()),
-            ] {
-                let url = format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}");
-                assets.push(json!({"name":name,"state":"uploaded","size":bytes.len(),
-                    "digest":format!("sha256:{}",artifact::hash(&bytes)),"browser_download_url":url}));
-                self.system.attached.borrow_mut().insert(url, bytes);
-            }
+            files.push(("relay.json".to_owned(), record));
+            files.push((app.asset(), app.bytes.clone()));
+        }
+        if tag == "v0.9.0" {
+            files.push(("dispatch-platform-0.9.0.tar.gz".into(), self.running()));
+        }
+        let mut assets = vec![];
+        for (name, bytes) in files {
+            let url = format!("https://github.com/{REPOSITORY}/releases/download/{tag}/{name}");
+            assets.push(json!({"name":name,"state":"uploaded","size":bytes.len(),
+                "digest":format!("sha256:{}",artifact::hash(&bytes)),"browser_download_url":url}));
+            self.system.attached.borrow_mut().insert(url, bytes);
         }
         json!({"tag_name":tag,"draft":false,"prerelease":false,"assets":assets})
+    }
+    /// The archive of v0.9.0, the release Production runs.
+    fn running(&self) -> Vec<u8> {
+        let runtime = self.runtime(&self.previous());
+        let manifest = artifact::write_manifest(runtime.path(), "0.9.0").unwrap();
+        self.system.running.replace(manifest.digest);
+        let folder = tempfile::tempdir_in(self.temp.path()).unwrap();
+        let archive = folder.path().join("runtime.tar.gz");
+        artifact::pack(runtime.path(), &archive).unwrap();
+        fs::read(archive).unwrap()
     }
     /// The commit before the release's, which v0.9.0 released.
     fn previous(&self) -> String {
@@ -947,12 +999,8 @@ impl Fixture {
     /// Drafts the release after v0.9.0, published at the commit before its own, which GitHub
     /// lists after the draft.
     fn draft_after_v0_9_0(&self) -> Provenance {
-        let previous = json!({"tag_name":"v0.9.0","draft":false,"prerelease":false});
-        git(
-            &self.root,
-            &["tag", "v0.9.0", &format!("{}^1", self.system.commit)],
-        );
-        self.system.listed.replace(vec![previous.clone()]);
+        self.released(None);
+        let previous = self.system.listed.borrow()[0].clone();
         let prepared = self.draft();
         self.system.listed.borrow_mut().push(previous);
         prepared

@@ -37,7 +37,7 @@ pub(super) fn content(inventory: &BTreeMap<String, String>) -> Result<String> {
 
 /// Refuses `report`, how `release` started on the copy, unless it started whole and within the
 /// time Production's updater gives it.
-fn started(release: &str, report: &Value) -> Result<()> {
+pub(super) fn started(release: &str, report: &Value) -> Result<()> {
     require(
         report["stopped"].is_null(),
         &format!("{release} stopped while starting on Dev"),
