@@ -163,10 +163,8 @@ impl Updater<'_> {
         Ok(None)
     }
     /// The latest push run of `commit` on `branch` among `runs` and the build it published. The
-    /// push run tests exactly the commit the branch moved to, and its `publish` job publishes
-    /// the build once every suite but the browser one passed, so Dev installs it while that
-    /// suite still runs; a commit without a run, or a build yet, waits, and a failed run's
-    /// build stays where it is.
+    /// push run tests exactly the commit the branch moved to; a commit without a run, or a build
+    /// yet, waits.
     fn published(
         &self,
         runs: &Value,
@@ -178,46 +176,13 @@ impl Updater<'_> {
         else {
             return Ok(None);
         };
-        let passed = releases::passed(run);
-        // A run going again still holds the build of the attempt before it, the one that may
-        // have failed: only once it passed is that build its own.
-        let first = run["status"] != "completed" && run["run_attempt"].as_u64().unwrap_or(1) == 1;
-        if !passed && !first {
-            return Ok(None);
-        }
-        let Some(record) = self.build(run, &format!("dispatch-{branch}-{commit}"))? else {
-            // A passed run published its build: nothing else can supply one that is gone.
-            require(!passed, "Verified Dev build unavailable")?;
-            return Ok(None);
-        };
-        // In a run still going the build's name says nothing of who uploaded it. Its publish
-        // job's success does: the job fails when another took the name first.
-        if !passed && !self.job_passed(run, "publish")? {
-            return Ok(None);
-        }
-        Ok(Some((run.clone(), record)))
-    }
-    /// Whether the job `name` of `run` ended in success.
-    fn job_passed(&self, run: &Value, name: &str) -> Result<bool> {
-        let id = run["id"].as_u64().ok_or("Invalid workflow id")?;
-        let jobs = io::github(self.system, &format!("actions/runs/{id}/jobs?per_page=100"))?;
-        Ok(jobs["jobs"]
-            .as_array()
-            .ok_or("Missing jobs")?
-            .iter()
-            .any(|job| job["name"] == name && job["conclusion"] == "success"))
-    }
-    /// The unexpired build `name` that `run` published.
-    fn build(&self, run: &Value, name: &str) -> Result<Option<Value>> {
-        let id = run["id"].as_u64().ok_or("Invalid workflow id")?;
-        let artifacts = io::github(self.system, &format!("actions/runs/{id}/artifacts"))?;
-        let matches: Vec<_> = artifacts["artifacts"]
-            .as_array()
-            .ok_or("Missing artifacts")?
-            .iter()
-            .filter(|a| a["name"] == name && a["expired"] == false)
-            .collect();
-        require(matches.len() <= 1, "Verified Dev artifact is ambiguous")?;
-        Ok(matches.first().map(|record| (*record).clone()))
+        let name = format!("dispatch-{branch}-{commit}");
+        let record = releases::published_build(self.system, run, &name)?;
+        // A passed run published its build: nothing else can supply one that is gone.
+        require(
+            record.is_some() || !releases::passed(run),
+            "Verified Dev build unavailable",
+        )?;
+        Ok(record.map(|record| (run.clone(), record)))
     }
 }

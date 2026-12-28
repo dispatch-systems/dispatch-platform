@@ -205,9 +205,10 @@ impl Release<'_> {
         )
     }
     /// Capture only on Production, then restore, integrity and startup verification on physical
-    /// Dev, from one copy.
+    /// Dev, from one copy. Never before the prepared build's checks passed: it stops Production.
     pub(super) fn backup(&self) -> Result<Value> {
         let prepared = self.prepared(None)?;
+        self.checked_source(&prepared)?;
         self.dev_preflight()?;
         // Fetched before the capture, which stops Production: nothing it needs may fail after.
         let folder = tempfile::tempdir_in(&self.directory)?;
