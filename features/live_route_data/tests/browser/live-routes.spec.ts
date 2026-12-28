@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PbfWriter } from 'pbf';
 import type { Page } from '@playwright/test';
 import type { VectorSourceSpecification } from 'maplibre-gl';
 import {
@@ -142,6 +143,43 @@ test.describe('copying a map address', () => {
     expect(details.length).toBeGreaterThan(1);
   });
 
+  test('the mobile bar reveals a nearby pin without shifting it off its house', async ({
+    page,
+    dispatch,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const map = await openMap(page, dispatch, true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.getByRole('searchbox', { name: 'Search drivers' }).fill('CX174');
+    await map.getByRole('button', { name: 'Fit map' }).click();
+    const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
+    for (let i = 0; i < 2; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+    await tile;
+    const box = (await map.locator('canvas').boundingBox())!;
+    const x = box.x + box.width / 2 + 97;
+    const y = box.y + box.height / 2 - 93;
+    // Pan the demo house into the area the bar will cover.
+    const bottom = box.y + box.height - 33;
+    await page.mouse.move(x - 100, y - 35);
+    await page.mouse.down();
+    await page.mouse.move(x - 100, bottom - 35, { steps: 18 });
+    await page.mouse.up();
+    const card = map.getByRole('group', { name: 'Map address' });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x - 65, y: bottom }],
+    });
+    await expect(card).toContainText('Nearby');
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    const pin = (await map.locator('.lr-address-pin').boundingBox())!;
+    expect(pin.y + pin.height).toBeLessThan((await card.boundingBox())!.y);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(pin.x + pin.width / 2, pin.y + pin.height / 2, { button: 'right' });
+    await expect(card).toContainText('2102 N LARK PL');
+    await expect(card).not.toContainText('Nearby');
+  });
+
   test('only a deliberate selection offers the address of the selected house', async ({
     page,
     dispatch,
@@ -173,10 +211,58 @@ test.describe('copying a map address', () => {
     await expect(copy).toBeVisible();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(card).toContainText('Meridian, ID 83646');
+    await expect(card).not.toContainText('Nearby');
     await page.keyboard.press('Escape');
     await expect(card).toBeHidden();
     await page.mouse.click(x, y, { button: 'right' });
     await expect(card).toContainText('2102 N LARK PL');
+    await expect(card).not.toContainText('Nearby');
+    // A stale supplement now overlaps the street roof. Preserve the original
+    // number and address so only the overlap can block the direct selection.
+    await page.keyboard.press('Escape');
+    const stale = new PbfWriter();
+    stale.writeMessage(
+      3,
+      (_, layer) => {
+        layer.writeStringField(1, 'footprint');
+        layer.writeVarintField(15, 2);
+        layer.writeMessage(
+          2,
+          (_, feature) => {
+            feature.writeVarintField(3, 3);
+            feature.writePackedVarint(4, [9, 0, 0, 26, 8192, 0, 0, 8192, 8191, 0, 15]);
+          },
+          null,
+        );
+      },
+      null,
+    );
+    const path = '**/map-tiles/house-numbers/*/16/11580/23925.mvt';
+    await page.route(path, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        body: Buffer.concat([await response.body(), stale.finish()]),
+      });
+    });
+    await page.mouse.click(x, y, { button: 'right' });
+    await expect(card).toContainText('No address');
+    await expect(copy).toHaveCount(0);
+    await page.unroute(path);
+    // A long press in the road picks the same pin, labeled as approximate.
+    await page.keyboard.press('Escape');
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x - 65, y }],
+    });
+    await expect(card).toContainText(/Nearby · [0-9]+ ft/);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(card).toContainText('2102 N LARK PL');
+    // The house is already visible. A desktop selection must not pan the
+    // viewport, even when the inner canvas wrapper has no layout height.
+    const marker = (await map.locator('.lr-address-pin').boundingBox())!;
+    expect(Math.abs(marker.y + marker.height / 2 - y)).toBeLessThan(20);
+    expect(Math.abs(marker.x + marker.width / 2 - x)).toBeLessThan(20);
     // Headless Chromium denies clipboard writes by default. Limit this to the test DSP.
     await page
       .context()

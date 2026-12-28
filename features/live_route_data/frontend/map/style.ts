@@ -489,6 +489,18 @@ export function streetStyle(
       minzoom: 14.4,
       paint: { 'fill-color': building },
     },
+    ...(houseNumbersVersion
+      ? [
+          {
+            id: 'missing-buildings',
+            type: 'fill' as const,
+            source: HOUSE_NUMBERS,
+            'source-layer': 'footprint',
+            minzoom: 17.3,
+            paint: { 'fill-color': building },
+          },
+        ]
+      : []),
     {
       id: 'boundary-state',
       type: 'line',

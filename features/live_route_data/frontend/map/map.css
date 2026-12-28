@@ -318,7 +318,7 @@
   z-index: 3;
   width: 310px;
   left: clamp(8px, var(--address-left), 100% - 318px);
-  --top: clamp(8px, var(--address-top), 100% - 122px);
+  --top: clamp(8px, var(--address-top), 100% - 144px);
   top: var(--top);
   max-height: calc(100% - var(--top) - 8px);
   max-width: calc(100% - 16px);
@@ -330,8 +330,29 @@
   box-shadow: var(--lr-shadow);
   font-size: 13px;
 }
-.lr-address-text {
+.lr-address-pin {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: var(--primary);
+  border: 2px solid var(--card);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.lr-address-nearby {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+.lr-address-lines {
   padding-right: 28px;
+  min-width: 0;
+}
+.lr-address-text {
   user-select: text;
   -webkit-user-select: text;
   color: var(--muted-foreground);
@@ -382,7 +403,7 @@
     gap: 8px;
     padding: 10px 6px 10px 12px;
   }
-  .lr-address-text,
+  .lr-address-lines,
   .lr-address [role='status'] {
     flex: 1;
     padding: 0;
