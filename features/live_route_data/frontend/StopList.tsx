@@ -1,4 +1,12 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { ChevronDown } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import type { LiveParcel, LiveStop } from '../api/index.js';
@@ -116,6 +124,29 @@ const StopRow = memo(function StopRow({
   const heading =
     (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
   const ref = useRef<HTMLDivElement>(null);
+  const disclosure = useRef<HTMLDivElement>(null);
+  const [mounted, setMounted] = useState(active);
+  useLayoutEffect(() => {
+    if (active) {
+      setMounted(true);
+      return;
+    }
+    if (!mounted) return;
+    // Retain only the closing content while its grid collapses. Reduced
+    // motion and a close before the first paint have no transition.
+    const transitions = disclosure.current?.getAnimations();
+    if (!transitions?.length) {
+      setMounted(false);
+      return;
+    }
+    let closed = true;
+    void Promise.allSettled(transitions.map((t) => t.finished)).then(() => {
+      if (closed) setMounted(false);
+    });
+    return () => {
+      closed = false;
+    };
+  }, [active, mounted]);
   useLayoutEffect(() => {
     const node = ref.current;
     const list = node?.parentElement;
@@ -175,9 +206,9 @@ const StopRow = memo(function StopRow({
         {at != null && <span>{time(at)}</span>}
         <ChevronDown size={15} />
       </button>
-      <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
+      <div ref={disclosure} className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
-          {active && (
+          {(active || mounted) && (
             <div className="lr-stop-panel">
               {(loc.multiLocation || loc.animal) && (
                 <div className="lr-flags">

@@ -812,27 +812,29 @@ export const RouteMap = memo(function RouteMap({
   // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
   const stopLat = (stop ?? selectedPoint)?.position?.latitude;
   const stopLng = (stop ?? selectedPoint)?.position?.longitude;
+  const navigation = driver
+    ? JSON.stringify([driver.id, driver.assignmentAt, !!stops.length])
+    : mode;
   useLayoutEffect(() => {
     syncActiveRef.current();
     const scene = map.current;
-    if (scene && stopLat != null && stopLng != null) {
+    if (scene && last.current === navigation && stopLat != null && stopLng != null) {
       const point: LivePoint = { latitude: stopLat, longitude: stopLng };
       if (valid(point)) {
         const target = reveal(scene, point);
         if (target) pendingCamera.current = target;
       }
     }
-  }, [selectedId, stopLat, stopLng]);
+  }, [selectedId, stopLat, stopLng, navigation]);
 
   useLayoutEffect(() => {
     // Fit once per navigation, leaving the dispatcher's camera alone on refresh or stop selection.
-    const key = driver ? JSON.stringify([driver.id, driver.assignmentAt, !!stops.length]) : mode;
     const scene = map.current;
     if (!scene) return;
     const container = scene.getContainer();
     const width = container.clientWidth;
     const height = container.clientHeight;
-    if (!width || !height || loading || last.current === key) return;
+    if (!width || !height || loading || last.current === navigation) return;
     const hasPoints = fitted.some(valid);
     const saved = fleetCamera.current;
     if (!driver && saved && (drivers.length || overview)) {
@@ -859,18 +861,20 @@ export const RouteMap = memo(function RouteMap({
       };
       fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    // Open on the delivery area even when the van is still at the station.
-    // Fit map remains the explicit way to include the van and later pickups.
-    const deliveries = driver
-      ? stops.filter((s) => s.packages.some((p) => p.task !== 'PICK_UP')).map((s) => s.position)
+    // Include a customer pickup when the dispatcher explicitly opened it
+    // from the fleet. Fit map still shows every stop and the van.
+    const opening = driver
+      ? stops
+          .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
+          .map((s) => s.position)
       : [];
     pendingCamera.current = focus(
       scene,
-      deliveries.some(valid) ? deliveries : fitted,
+      opening.some(valid) ? opening : fitted,
       last.current !== undefined,
     );
-    last.current = hasPoints ? key : 'overview';
-  }, [drivers.length, driver, stops, fitted, loading, mode, overview]);
+    last.current = hasPoints ? navigation : 'overview';
+  }, [drivers.length, driver, stops, fitted, loading, mode, overview, navigation, stop?.id]);
 
   function zoom(by: number) {
     const scene = map.current;

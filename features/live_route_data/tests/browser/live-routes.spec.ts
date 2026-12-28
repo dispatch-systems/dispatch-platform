@@ -831,7 +831,7 @@ test('a driver click takes over the early read and frames deliveries without the
   await issue.click();
   await map.getByRole('button', { name: 'Close', exact: true }).click();
   await issue.hover();
-  await expect.soft(pin).toBeInViewport({ timeout: 1500 });
+  await expect(pin).toBeInViewport();
 
   // Opening that exact stop should include both it and the delivery area.
   await issue.click();

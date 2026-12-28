@@ -109,11 +109,13 @@ export function reveal(map: MapLibreMap, point: LivePoint): CameraTarget | undef
   const marginX = Math.min(48, width * 0.15);
   const marginTop = topInset(container);
   const card = container.parentElement?.querySelector<HTMLElement>('.lr-fleet-card');
-  const bottom = card ? card.offsetTop - 20 : height - Math.min(48, height * 0.15);
+  const viewportBottom = height - Math.min(48, height * 0.15);
+  const bottom = card ? Math.min(viewportBottom, card.offsetTop - 20) : viewportBottom;
   if (
     pixel.x >= marginX &&
     pixel.x <= width - marginX &&
     pixel.y >= marginTop &&
+    pixel.y <= viewportBottom &&
     (pixel.y <= bottom || (card && pixel.x > card.offsetLeft + card.offsetWidth + 20))
   ) {
     return undefined;
