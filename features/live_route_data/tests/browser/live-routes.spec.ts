@@ -173,9 +173,20 @@ test.describe('copying a map address', () => {
     await expect(copy).toBeVisible();
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(card).toContainText('Meridian, ID 83646');
+    await expect(card).not.toContainText('Nearby');
     await page.keyboard.press('Escape');
     await expect(card).toBeHidden();
     await page.mouse.click(x, y, { button: 'right' });
+    await expect(card).toContainText('2102 N LARK PL');
+    await expect(card).not.toContainText('Nearby');
+    // A long press in the road picks the same pin, labeled as approximate.
+    await page.keyboard.press('Escape');
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: x - 65, y }],
+    });
+    await expect(card).toContainText(/Nearby · [0-9]+ ft/);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await expect(card).toContainText('2102 N LARK PL');
     // Headless Chromium denies clipboard writes by default. Limit this to the test DSP.
     await page

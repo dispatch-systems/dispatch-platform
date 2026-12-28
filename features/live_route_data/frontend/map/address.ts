@@ -63,6 +63,12 @@ function* points(source: VectorTileLayer | undefined, offsetX = 0, offsetY = 0, 
   }
 }
 
+export type AddressTile = Tile & { extra?: ArrayBuffer | undefined };
+
+export function* addressPoints(data: ArrayBuffer) {
+  yield* points(layer(data, 'address'));
+}
+
 export function streetTile(lng: number, lat: number) {
   const x = ((lng + 180) / 360) * 16384;
   const y = (1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * 8192;
@@ -101,33 +107,62 @@ function contains({ box, shape }: Building, p: Point) {
   return inBounds(box, p) && inside(p, shape);
 }
 
-export function buildings(tile: Tile) {
-  const source = layer(tile.data, 'building');
+function polygons(source: VectorTileLayer | undefined, dx = 0, dy = 0, scale = 1) {
   const outlines: Building[] = [];
   if (source) {
     for (let i = 0; i < source.length; i++) {
       for (const shape of classifyRings(source.feature(i).loadGeometry())) {
-        if (source.extent !== extent)
+        if (scale !== 1 || source.extent !== extent)
           for (const ring of shape)
             for (const p of ring) {
-              p.x *= extent / source.extent;
-              p.y *= extent / source.extent;
+              p.x = ((dx + p.x / source.extent) * extent) / scale;
+              p.y = ((dy + p.y / source.extent) * extent) / scale;
             }
         outlines.push({ shape, box: bounds(shape) });
       }
     }
   }
+  return outlines;
+}
+
+export function buildings(tile: Tile) {
+  const streets = polygons(layer(tile.data, 'building'));
   const base = Array.from(points(layer(tile.data, 'housenumber')));
   const margin =
     (extent * 16384 * Math.cosh(Math.PI * (1 - (tile.y + 0.5) / 8192))) / 40075016.68558;
-  return (p: Point) => {
-    const hits = outlines.filter((b) => contains(b, p));
-    if (hits.length !== 1) return;
+  // Only empty space (undefined) permits a nearby lookup. An ambiguous or
+  // clipped building (null) must never turn into a different person's address.
+  return (p: Point, supplement?: Tile) => {
+    const added = supplement
+      ? polygons(
+          layer(supplement.data, 'footprint'),
+          supplement.x - tile.x * 4,
+          supplement.y - tile.y * 4,
+          4,
+        )
+      : [];
+    const outlines = added.length ? streets.concat(added) : streets;
+    const hits = outlines.filter(
+      (b) =>
+        contains(b, p) ||
+        (inBounds(b.box, p, edgeTolerance) && nearWall(p, b.shape, edgeTolerance)),
+    );
+    if (!hits.length) return;
+    if (hits.length !== 1) return null;
     const building = hits[0]!;
     const { left, top, right, bottom } = building.box;
+    // Street editions can move ahead of a published gap layer.
+    if (
+      added.includes(building) &&
+      streets.some(
+        ({ box }) =>
+          box.left <= right && box.right >= left && box.top <= bottom && box.bottom >= top,
+      )
+    )
+      return null;
     // Never decide from a clipped outline or an incomplete ring of nearby points.
     if (left <= margin || top <= margin || right >= extent - margin || bottom >= extent - margin)
-      return;
+      return null;
     const clearOfNeighbors = (q: Point, distance = 0) =>
       !outlines.some(
         (b) =>
@@ -159,7 +194,7 @@ export function buildings(tile: Tile) {
     return {
       addresses: tiles(2),
       numbers: tiles(4),
-      resolve(addresses: (Tile & { extra?: ArrayBuffer | undefined })[], numbers: Tile[]) {
+      resolve(addresses: AddressTile[], numbers: Tile[]) {
         // A roof can cross a tile edge during an edition switch. Keep private
         // points only if the *whole* selection came from the pinned version.
         // An empty buffer is a known empty tile. An absent one is public-only.

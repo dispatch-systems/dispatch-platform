@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { nearby } from '../../frontend/map/nearby.js';
 import { PbfWriter } from 'pbf';
 import { buildings, streetTile } from '../../frontend/map/address.js';
 
@@ -33,7 +34,7 @@ function tile(name: string, features: Feature[]) {
           2,
           (_, feature) => {
             feature.writePackedVarint(2, tags);
-            feature.writeVarintField(3, name === 'building' ? 3 : 1);
+            feature.writeVarintField(3, name === 'building' || name === 'footprint' ? 3 : 1);
             feature.writePackedVarint(4, geometry);
           },
           null,
@@ -76,7 +77,7 @@ test('a click anywhere inside a single roof selects its matching address, indepe
     expected,
   );
   assert.equal(select({ x: 201, y: 150 }), undefined);
-  assert.equal(buildings(tile('building', [roof, roof]))({ x: 150, y: 150 }), undefined);
+  assert.equal(buildings(tile('building', [roof, roof]))({ x: 150, y: 150 }), null);
   assert.deepEqual(streetTile(0, 0), { x: 8192, y: 8192, point: { x: 0, y: 0 } });
 });
 
@@ -145,5 +146,134 @@ test('the private tile supplies both layers at zoom 15 without overriding a publ
   assert.deepEqual(
     hit.resolve([{ ...addresses(at(address)), extra: data.buffer }, other], [labels('12')]),
     expected,
+  );
+});
+
+test('a public gap selects the same number as a street building and a stale overlap blocks it', () => {
+  const missing = {
+    ...tile('footprint', [{ geometry: [9, 800, 800, 26, 800, 0, 0, 800, 799, 0, 15] }]),
+    y: 32768,
+  };
+  const p = { x: 150, y: 150 };
+  const streets = buildings({ ...tile('building', []), y: 8192 });
+  assert.equal(streets(p), undefined);
+  assert.equal(
+    streets(p, missing)?.resolve([addresses(at(address))], [labels('12')])?.street,
+    '12 Example St',
+  );
+  assert.equal(select(p, missing), null);
+  assert.equal(select({ x: 200, y: 150 })?.resolve([addresses()], [labels('12')]), undefined);
+});
+
+const signal = new AbortController().signal;
+const side = 32768 * 4096;
+const degrees = (offset: number) => (offset / side) * 360;
+const latitude = (offset: number) =>
+  (Math.atan(Math.sinh((-offset / side) * 2 * Math.PI)) * 180) / Math.PI;
+const point = (x: number, y: number, fields: Fields = address) => ({
+  geometry: [9, x * 2, y * 2],
+  fields,
+});
+const center = 16384;
+
+test('nearby finds the nearest complete address across seams with a bounded set of reads', async () => {
+  const read = async (x: number, y: number) => ({
+    ...addresses(point(x === center ? 350 : 4076, y === center ? 350 : 4076)),
+    x,
+    y,
+  });
+  let seed = 65;
+  const offset = () => ((seed = (seed * 16807) % 2147483647) % 800) - 400;
+  for (let i = 0; i < 150; i++) {
+    const a = offset(),
+      b = offset();
+    const seen = new Set<string>();
+    const result = await nearby(
+      degrees(a),
+      latitude(b),
+      (x, y) => {
+        assert.ok(!seen.has(x + ',' + y));
+        seen.add(x + ',' + y);
+        return read(x, y);
+      },
+      signal,
+    );
+    assert.ok(seen.size <= 4);
+    const dx = Math.min(Math.abs(a + 20), Math.abs(a - 350));
+    const dy = Math.min(Math.abs(b + 20), Math.abs(b - 350));
+    const feet = Math.round((Math.hypot(dx, dy) * 40075016.68558) / side / 0.3048);
+    assert.equal(result?.nearby?.feet, feet > 500 ? undefined : feet);
+  }
+});
+
+test('a nearby result skips coincident vetoes, checks shared points, and never guesses past the limit', async () => {
+  const here = degrees(1800),
+    north = latitude(1800);
+  let calls = 0;
+  const result = await nearby(
+    here,
+    north,
+    async (x, y) => {
+      calls++;
+      return {
+        ...addresses(point(1801, 1800), point(1802, 1800), point(1840, 1800)),
+        x,
+        y,
+        extra: addresses(
+          point(1801, 1800, { local: true }),
+          point(1802, 1800, { ...address, number: '99' }),
+          point(1810, 1800, { ...address, number: '13' }),
+        ).data,
+      };
+    },
+    signal,
+  );
+  assert.equal(calls, 1);
+  assert.equal(result?.street, '13 Example St');
+  assert.equal(result?.nearby?.feet, 10);
+  assert.equal(
+    await nearby(here, north, async (x, y) => ({ ...addresses(point(2500, 1800)), x, y }), signal),
+    undefined,
+  );
+  await assert.rejects(
+    nearby(
+      here,
+      north,
+      async () => {
+        throw new Error('unavailable');
+      },
+      signal,
+    ),
+  );
+});
+
+test('a partial private refresh at an edge cannot win over a complete public point', async () => {
+  const found = await nearby(
+    degrees(8),
+    latitude(1800),
+    async (x, y) =>
+      x === center
+        ? {
+            ...addresses(point(180, 1800)),
+            x,
+            y,
+            extra: addresses(point(22, 1800, { ...address, number: '88' })).data,
+          }
+        : { ...addresses(point(4060, 1800, { ...address, number: '44' })), x, y },
+    signal,
+  );
+  assert.equal(found?.street, '44 Example St');
+  const cancelled = new AbortController();
+  await assert.rejects(
+    nearby(
+      degrees(8),
+      latitude(1800),
+      async (x, y) => {
+        cancelled.abort();
+        return { ...addresses(point(25, 1800)), x, y };
+      },
+      cancelled.signal,
+    ),
+    { name: 'AbortError' },
   );
 });

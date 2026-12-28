@@ -217,7 +217,7 @@ server-wide US archive. The viewer requests only the visible zoom-16 tiles and r
 at closer zooms. Its same-origin GETs to
 `/map-tiles/house-numbers/{version}/16/{x}/{y}.mvt` omit credentials, referrers and query
 parameters. Only these public tiles, including empty tiles, can be cached for 30 days.
-The public tiles contain numbers and positions only. No Dispatch account, route, stop or
+The public tiles contain numbers, positions and optional outline geometry only. No Dispatch account, route, stop or
 driver goes into either layer. Going without the archive, an uncovered street or a failed tile leaves
 the OpenFreeMap labels available.
 
@@ -234,8 +234,18 @@ outline, more than three metres from another building, with a matching number mo
 one metre inside. The exception requires room to check the surrounding buildings in the
 original tile and at most two labels. A point on the wall, a clipped or shared outline,
 a repeated address in one source region, a unit, missing data or conflicting points still
-prevent copying. The lookup never snaps to a neighbor.
-The match can still be wrong when source addresses are incorrect or outdated.
+prevent copying. Direct selection of such a building never substitutes its neighbor.
+
+Only when the selection is outside all building outlines can a nearby result be shown.
+At any zoom a deliberate right-click or long press checks the original street and gap outlines.
+The nearest complete, nonconflicting address point within 500 feet gets a distance label
+and a marker. Distance measures straight-line proximity to the source point. This is a
+suggestion, independent of the building match. Conflicts or missing details at the same
+point suppress that candidate. The search requests the selected zoom-15 tile first, then
+only neighboring tiles within the remaining search radius (at most four tiles total).
+The viewer retains no address index between selections. Moving the map cancels a pending
+lookup. Copy address includes only the street, city, state and ZIP. Source addresses can
+be incorrect or outdated. Keep direct and nearby success rates separate.
 
 ### Private map additions
 
@@ -308,6 +318,26 @@ uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output 
   To rebuild the bundled preview sample, add
   `--bbox -116.43310546875 43.59630591596549 -116.34521484375 43.644025847699496`
   and use the result as `backend/numbers.pmtiles`. The fixture server uses that sample directly.
+- For optional public gap coverage, use a pinned set of public OpenFreeMap zoom-14
+  street tiles named `x-y.pbf` in one directory. Start from the original archive each time.
+  The command below fetches only matching public Overture tile ranges. Alternatively
+  replace `--release` with `--buildings /path/to/tiles` for a local set of matching
+  zoom-14 Overture tiles. Never construct requests from delivery locations.
+
+  ```sh
+  uv run --python 3.13 features/live_route_data/tooling/building-gaps.py \
+    --archive /path/to/original.pmtiles --streets /path/to/streets \
+    --release 2026-12-16.0 --output /path/to/build
+  ```
+
+  The job adds only valid, separated polygons of at least 32 square metres with three
+  metres of clearance from the base map and the child tile edge. It removes all
+  attributes and adds the `footprint` layer to affected zoom-16 tiles. No second
+  tile source or additional pan requests are needed. The result is a new versioned
+  file with the original address layer. Budget one additional archive on disk during
+  preparation. The public input area limits coverage. Rebuild when the street edition
+  changes and verify it before use. Rebuild private references for the new base version.
+
 - Install the complete file under the server root in
   `data/production/house-numbers/` or `data/preview/house-numbers/`. Set
   `DISPATCH_PRODUCTION_HOUSE_NUMBERS_VERSION` or `DISPATCH_DEV_HOUSE_NUMBERS_VERSION`
