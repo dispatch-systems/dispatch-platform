@@ -107,13 +107,15 @@ test('the live map and a selected route require the separate part and permission
   await set('live_route_data.address_data', true);
   const extra = await f.raw(privateDetail, undefined, owner.headers);
   assert.equal(extra.headers.get('cache-control'), 'no-store');
-  assert.deepEqual(Buffer.from(await extra.arrayBuffer()), detailFile);
+  const pair = Buffer.from(await extra.arrayBuffer());
+  const cut = 4 + pair.readUInt32BE(0);
+  assert.deepEqual(pair.subarray(cut), detailFile);
   assert.equal((await owner.get(layer + '/17/0/0')).status, 404);
   assert.equal((await owner.get(layer + '/16/0/0')).status, 404);
   assert.equal((await owner.get(layer + '/14/065/2')).status, 404);
-  const absent = await f.raw(layer + '/15/5791/11962', undefined, owner.headers);
+  const absent = await f.raw(layer + '/15/0/0', undefined, owner.headers);
   assert.equal(absent.status, 200);
-  assert.equal((await absent.arrayBuffer()).byteLength, 0);
+  assert.deepEqual(Buffer.from(await absent.arrayBuffer()), Buffer.alloc(4));
   for (const url of [current, privateLabel, privateDetail]) {
     const unsigned = await f.raw(url);
     assert.ok([401, 403].includes(unsigned.status), url);
@@ -130,7 +132,9 @@ test('the live map and a selected route require the separate part and permission
   assert.equal(address.status, 200);
   assert.equal(address.headers.get('cache-control'), 'no-store');
   assert.equal(address.headers.get('content-type'), 'application/octet-stream');
-  assert.equal(Buffer.from(await address.arrayBuffer()).readUInt16BE(), 0x1f8b);
+  const publicData = Buffer.from(await address.arrayBuffer());
+  assert.equal(publicData.readUInt16BE(), 0x1f8b);
+  assert.deepEqual(pair.subarray(4, cut), publicData);
   assert.equal((await owner.get(lookup.replace(houseNumbersVersion!, 'old'))).status, 404);
   assert.equal((await owner.get(lookup.replace('/5790/', '/32768/'))).status, 404);
   const feed = '/api/dsp/live-route-updates?after=expired';
@@ -167,4 +171,22 @@ test('the live map and a selected route require the separate part and permission
   assert.ok(off.permissions.includes('live_route_data.manage'));
   for (const url of [path, opened, changed, feed, lookup, current, privateLabel, privateDetail])
     assert.equal((await owner.get(url)).status, 403);
+  // An equally privileged session with the same map edition cannot use another
+  // DSP's version, even with the exact same tile coordinates.
+  const other = owner.session.dsps.find((d: { name: string }) => d.name === 'Summit Delivery');
+  for (const feature of [
+    'live_route_data',
+    'live_route_data.map',
+    'live_route_data.address_data',
+  ]) {
+    const changed = await owner.post('/api/platform/dsps/' + other.id + '/features', {
+      feature,
+      enabled: true,
+    });
+    assert.equal(changed.status, 200, changed.body);
+  }
+  await owner.select(other.id);
+  assert.equal((await owner.get(current)).value, null);
+  for (const url of [privateLabel, privateDetail])
+    assert.equal((await f.raw(url, undefined, owner.headers)).status, 404);
 });

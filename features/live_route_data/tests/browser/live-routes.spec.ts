@@ -67,9 +67,18 @@ async function openMap(page: Page, dispatch: Dispatch, addresses: boolean | 'pri
         Buffer.from(await response.arrayBuffer()),
       );
     }
-    await page.route('**/api/dsp/live-routes/addresses/**', (route) =>
-      route.fulfill({ contentType: 'application/octet-stream', body: Buffer.alloc(0) }),
-    );
+    let busy = true;
+    await page.route('**/api/dsp/live-routes/map-data/*/15/**', async (route) => {
+      if (busy) {
+        busy = false;
+        return route.fulfill({ status: 503, json: { error: 'platform_busy' } });
+      }
+      const response = await route.fetch();
+      const packet = await response.body();
+      const privateTile = packet.subarray(4 + packet.readUInt32BE(0));
+      // Simulate a gap in the public data without changing the bundled archive.
+      await route.fulfill({ response, body: Buffer.concat([Buffer.alloc(4), privateTile]) });
+    });
   }
   await login(page);
   await openDsp(page, 'Northline Logistics');
@@ -130,7 +139,7 @@ test.describe('copying a map address', () => {
     const card = map.getByRole('group', { name: 'Map address' });
     await expect(card).toContainText('2102 N LARK PL');
     await expect(card.getByRole('button', { name: 'Copy address', exact: true })).toBeVisible();
-    expect(details.length).toBeGreaterThan(0);
+    expect(details.length).toBeGreaterThan(1);
   });
 
   test('only a deliberate selection offers the address of the selected house', async ({

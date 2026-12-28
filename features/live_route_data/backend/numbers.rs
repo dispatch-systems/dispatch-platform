@@ -1,5 +1,5 @@
 //! A single immutable archive per server. Only the zoom-16 labels are public.
-//! Zoom-15 address points are read on demand through the map permission.
+//! Zoom-15 points also require the Address data switch.
 use axum::{
     body::Bytes,
     extract::Request,
@@ -97,7 +97,7 @@ async fn read(
     archive.get_tile(coord).await
 }
 
-pub(crate) async fn addresses(config: &Config, id: &str, x: &str, y: &str) -> Result<Reply> {
+pub(crate) async fn address_data(config: &Config, id: &str, x: &str, y: &str) -> Result<Bytes> {
     let missing = || Error::new("not_found", 404);
     let unavailable = || Error::new("live_routes_unavailable", 503);
     if version(config).as_deref() != Some(id) {
@@ -114,6 +114,11 @@ pub(crate) async fn addresses(config: &Config, id: &str, x: &str, y: &str) -> Re
         .await
         .map_err(|_| unavailable())?
         .unwrap_or_default();
+    Ok(data)
+}
+
+pub(crate) async fn addresses(config: &Config, id: &str, x: &str, y: &str) -> Result<Reply> {
+    let data = address_data(config, id, x, y).await?;
     Ok(Reply::download(
         "application/octet-stream",
         "addresses.mvt.gz",

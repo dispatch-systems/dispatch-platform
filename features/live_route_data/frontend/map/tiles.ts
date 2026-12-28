@@ -234,13 +234,7 @@ addProtocol('dispatch-numbers', async ({ url }, controller) => {
   if (parts) {
     try {
       return {
-        data: await overlayTile(
-          parts[1]!,
-          14,
-          Number(parts[2]),
-          Number(parts[3]),
-          controller.signal,
-        ),
+        data: await overlayTile(parts[1]!, Number(parts[2]), Number(parts[3]), controller.signal),
       };
     } catch {
       controller.signal.throwIfAborted();

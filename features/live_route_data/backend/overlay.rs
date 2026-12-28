@@ -103,8 +103,8 @@ pub(crate) async fn tile(
         "15" => 15,
         _ => return Err(missing()),
     };
-    let x = coordinate(x, z)?;
-    let y = coordinate(y, z)?;
+    let col = coordinate(x, z)?;
+    let row = coordinate(y, z)?;
     let _slot = SLOTS.try_acquire().map_err(|_| unavailable())?;
     let _read = timeout(Duration::from_millis(50), READS.acquire())
         .await
@@ -118,11 +118,29 @@ pub(crate) async fn tile(
     // reach a path. No public cache, cross-tenant fallback, or old generation.
     let path = root(config, dsp)
         .join(catalog.version)
-        .join(format!("{z}-{x}-{y}.gz"));
-    let data = bytes(&path, 1024 * 1024).await?.unwrap_or_default();
+        .join(format!("{z}-{col}-{row}.gz"));
+    let private = bytes(&path, 1024 * 1024);
+    let data = if z == 15 {
+        // One authenticated round trip. A four-byte big-endian length separates
+        // the two independent gzip tiles without decoding either on the server.
+        let (public, extra) =
+            tokio::try_join!(numbers::address_data(config, &catalog.base, x, y), private)?;
+        let extra = extra.unwrap_or_default();
+        let mut pair = Vec::with_capacity(4 + public.len() + extra.len());
+        pair.extend_from_slice(
+            &u32::try_from(public.len())
+                .map_err(|_| unavailable())?
+                .to_be_bytes(),
+        );
+        pair.extend_from_slice(&public);
+        pair.extend_from_slice(&extra);
+        pair
+    } else {
+        private.await?.unwrap_or_default()
+    };
     Ok(Reply::download(
         "application/octet-stream",
-        "overlay.mvt.gz",
+        "map.bin",
         Some(data.len() as u64),
         data.into(),
     ))

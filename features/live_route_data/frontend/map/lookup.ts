@@ -1,4 +1,4 @@
-import { fetchAddressTile, overlayTile } from '../../api/client.js';
+import { fetchAddressTile } from '../../api/client.js';
 import type { MapOverlay } from '../../api/index.js';
 import { buildings, streetTile } from './address.js';
 import { buildingTile, numberTile, matchesEdition } from './tiles.js';
@@ -23,13 +23,11 @@ export async function lookup(
     y >= addition.bounds[1]! &&
     x <= addition.bounds[2]! &&
     y <= addition.bounds[3]!;
-  const [addresses, numbers, extra] = await Promise.all([
+  const [addresses, numbers] = await Promise.all([
     Promise.all(
-      roof.addresses.map(async ({ x, y }) => ({
-        x,
-        y,
-        data: await fetchAddressTile(version, x, y, signal),
-      })),
+      roof.addresses.map(({ x, y }) =>
+        fetchAddressTile(version, x, y, signal, inside ? addition.version : undefined),
+      ),
     ),
     Promise.all(
       roof.numbers.map(async ({ x, y }) => ({
@@ -38,18 +36,11 @@ export async function lookup(
         data: await numberTile(version + '/16/' + x + '/' + y + '.mvt', signal),
       })),
     ),
-    inside
-      ? Promise.all(
-          roof.addresses.map(async ({ x, y }) => ({
-            x,
-            y,
-            data: await overlayTile(addition.version, 15, x, y, signal),
-          })),
-        ).catch(() => null)
-      : [],
   ]);
   signal.throwIfAborted();
-  const result = roof.resolve(addresses, numbers, extra ?? []);
-  if (!result && !extra) throw new Error('Address unavailable');
-  return result;
+  return roof.resolve(
+    addresses,
+    numbers,
+    addresses.flatMap(({ x, y, extra }) => (extra?.byteLength ? [{ x, y, data: extra }] : [])),
+  );
 }

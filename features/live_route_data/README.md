@@ -248,8 +248,10 @@ The active map requests `/api/dsp/live-routes/map-data/current` on entry, on ret
 to the tab and every five minutes while visible. The overlay requires the installed
 public archive version and the displayed street edition to match. Within the bounds,
 `map-data/{version}/14/{x}/{y}` serves number labels for the original street tile.
-Opening a building also requests `map-data/{version}/15/{x}/{y}` for its address
-and corroborating numbers. The same geometry and conflict checks apply to additions.
+Opening a building requests `map-data/{version}/15/{x}/{y}` for each intersecting
+address tile. One response contains a four-byte big-endian length of the public gzip
+tile, that tile and the private gzip tile with its corroborating labels. Either may
+be empty. This keeps both sources under one authorization and one round trip. The same geometry and conflict checks apply to additions.
 Reads require the current DSP view, use no-store and never go through the public tile
 endpoint. Without an active generation, the public layers keep working. To withdraw
 all additions, install an empty generation. The address switch is off by default.
