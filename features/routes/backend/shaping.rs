@@ -124,11 +124,7 @@ impl Shaper {
         let response = wire::read(text).map_err(|_| invalid())?;
         let read = response.detail.0.ok_or_else(invalid)?;
         let detail = Value::Object(read.rest);
-        let (stops, tasks, day) = stop_rows(
-            read.stops.0.iter(),
-            &detail["stopProgress"],
-            &captured.transporter_id,
-        );
+        let (stops, tasks, day) = stop_rows(read.stops.0.iter(), &detail, &captured.transporter_id);
         let inactive = inactive_rows(read.inactive.0.iter(), &tasks);
         drop((read.stops, read.inactive));
         let day = DayRow {
