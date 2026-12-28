@@ -67,6 +67,7 @@ struct Scan {
 }
 
 struct Roster {
+    contributions: Option<std::path::PathBuf>,
     day: Weak<Day>,
     protection: Arc<retry::Protection>,
     server: Weak<State>,
@@ -145,6 +146,16 @@ impl Publication {
             day: day.clone(),
             fixes,
             roster: Roster {
+                contributions: (!reading.state.config.fixture).then(|| {
+                    use dispatch_core::foundation::crypto;
+                    reading
+                        .state
+                        .config
+                        .environment_root()
+                        .join("route-map-input")
+                        .join(crypto::sha(&reading.dsp))
+                        .join(crypto::sha(&lists.scope.station))
+                }),
                 day: Arc::downgrade(day),
                 protection: Arc::default(),
                 server: Arc::downgrade(&reading.state),
@@ -863,6 +874,9 @@ impl Roster {
         shaped: shape::ShapedDetail,
         read: updates::Read<'_>,
     ) -> Arc<LiveRouteDetail> {
+        if let Some(folder) = &self.contributions {
+            super::contributions::offer(folder, &self.scope.date, shaped.capture);
+        }
         let detail = Arc::new(shaped.detail);
         let itinerary_id = &detail.id;
         let route = Arc::new(RouteTaskIndex {

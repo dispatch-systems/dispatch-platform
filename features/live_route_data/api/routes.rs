@@ -101,14 +101,19 @@ async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply
 
 async fn current_overlay(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
     let _permit = overlay::admit().await?;
-    let member = state
+    let (member, window) = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;
-            validate::fields(&input.query, &[])?;
-            Ok(member)
+            validate::fields(&input.query, &["window"])?;
+            let window = input
+                .query
+                .get("window")
+                .map(|_| validate::text(&input.query, "window", 8, 8).map(str::to_owned))
+                .transpose()?;
+            Ok((member, window))
         })
         .await?;
-    let current = overlay::current(&state.config, &member.dsp.id).await?;
+    let current = overlay::current(&state.config, &member.dsp.id, window.as_deref()).await?;
     state.read(move |db| access.revalidate(db, &member)).await?;
     Reply::of(&current)
 }

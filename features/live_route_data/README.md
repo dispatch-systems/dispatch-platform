@@ -245,8 +245,14 @@ Only its installer writes there. It atomically replaces `current.json` after val
 the generation and its tiles. No route processing, geocoding or database lookups for
 buildings run in the dashboard.
 
-The active map requests `/api/dsp/live-routes/map-data/current` on entry, on return
-to the tab and every five minutes while visible. The overlay requires the installed
+An optional common layer installs separately under `route-maps/shared/`. The map
+requests `/api/dsp/live-routes/map-data/current?window=...` at neighborhood zoom,
+on entering a different zoom-10 block, on returning to the tab and every five
+minutes while visible. The eight hexadecimal digits identify its column and row.
+The installed window includes adjoining blocks and changes version only when its
+own content changes. Each authenticated read checks the current generation,
+edition and bounds. Without a common installation the DSP's own layer still works.
+The browser reuses only the last decoded public street tile between clicks. The overlay requires the installed
 public archive version and the displayed street edition to match. Within the bounds,
 `map-data/{version}/14/{x}/{y}` serves number labels for the original street tile.
 Opening a building requests `map-data/{version}/15/{x}/{y}` for each intersecting
@@ -256,6 +262,21 @@ be empty. This keeps both sources under one authorization and one round trip. Th
 Reads require the current DSP view, use no-store and never go through the public tile
 endpoint. Without an active generation, the public layers keep working. To withdraw
 all additions, install an empty generation. The address switch is off by default.
+
+### Optional map input
+
+An offline operator can provision a private
+`route-map-input/<sha256 of DSP id>/<sha256 of station>/enabled` file under
+the environment root for an approved source. Nothing provisions it by default.
+When Live Routes already receives a route detail, a bounded background writer can
+save the latest completed delivery observations by local day and hashed itinerary.
+It uses only a task's own planned geocode and residential address fields. A veto
+has an empty address. No new provider read runs for this. A busy or unavailable
+writer may miss a provisional observation. No viewer waits for it.
+The offline exporter reads closed local days, expires the spool and replaces
+provisional input when Routes has a final publication. Keep this directory outside
+the web root, restrict it to the service account and remove it on withdrawal.
+An administrator must separately authorize export, common publication and retention.
 
 ### Building the public archive
 

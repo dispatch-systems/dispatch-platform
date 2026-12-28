@@ -213,8 +213,10 @@ async function unzip(file: Blob) {
   return new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
 }
 
-export function currentOverlay(signal: AbortSignal) {
-  return mapRead(signal, () => api<MapOverlay | null>(additions + 'current', undefined, signal));
+export function currentOverlay(signal: AbortSignal, block: string) {
+  return mapRead(signal, () =>
+    api<MapOverlay | null>(additions + 'current?window=' + block, undefined, signal),
+  );
 }
 
 export async function overlayTile(version: string, x: number, y: number, signal: AbortSignal) {

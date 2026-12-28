@@ -194,4 +194,39 @@ test('the live map and a selected route require the separate part and permission
   assert.equal((await owner.get(current)).value, null);
   for (const url of [privateLabel, privateDetail])
     assert.equal((await f.raw(url, undefined, owner.headers)).status, 404);
+
+  // A separately installed common layer is available in either authorized
+  // view, never through a guessed tenant path or an expired window.
+  const shared = join(directory, '..', 'shared');
+  const generation = 'a'.repeat(32);
+  const key = '00b40175'; // zoom-10 parent of 2895,5981
+  const local = { ...overlay, version: key + 'f'.repeat(24) };
+  const area = current + '?window=' + key;
+  const common = path + '/map-data/' + local.version;
+  const numbers = common + '/14/2895/5981';
+  const addressPoint = common + '/15/5790/11963';
+  mkdirSync(join(shared, generation), { recursive: true });
+  writeFileSync(join(shared, generation, key + '.json'), JSON.stringify(local));
+  writeFileSync(join(shared, generation, '14-2895-5981.gz'), labelFile);
+  writeFileSync(join(shared, generation, '15-5790-11963.gz'), detailFile);
+  writeFileSync(join(shared, 'current.json'), JSON.stringify({ ...overlay, version: generation }));
+  assert.deepEqual((await owner.get(area)).value, local);
+  assert.equal((await owner.get(current + '?window=00010001')).value, null);
+  assert.equal((await owner.get(current + '?window=ffffffff')).status, 404);
+  assert.equal((await owner.get(common + '/14/2895/5982')).status, 404);
+  assert.equal((await f.raw(addressPoint, undefined, owner.headers)).status, 200);
+  await owner.select(dsp.id);
+  assert.equal((await owner.get(area)).status, 403);
+  await set('live_route_data.map', true);
+  await set('live_route_data.address_data', false);
+  assert.deepEqual((await owner.get(area)).value, local);
+  const sharedLabel = await f.raw(numbers, undefined, owner.headers);
+  assert.equal(sharedLabel.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(Buffer.from(await sharedLabel.arrayBuffer()), labelFile);
+  assert.equal((await owner.get(addressPoint)).status, 404);
+  writeFileSync(
+    join(shared, 'current.json'),
+    JSON.stringify({ ...overlay, version: generation, bounds: [] }),
+  );
+  assert.equal((await owner.get(numbers)).status, 404);
 });

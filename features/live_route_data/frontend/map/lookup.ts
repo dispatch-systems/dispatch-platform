@@ -3,6 +3,12 @@ import type { MapOverlay } from '../../api/index.js';
 import { buildings, streetTile } from './address.js';
 import { buildingTile, numberTile, matchesEdition } from './tiles.js';
 
+// Only the last public street tile is retained. Repeated selections in one
+// neighborhood skip both the street request and polygon decoding. Addresses
+// still go through the server's permission checks on every selection.
+let recent:
+  { template: string; x: number; y: number; select: ReturnType<typeof buildings> } | undefined;
+
 export async function lookup(
   template: string,
   version: string,
@@ -12,9 +18,13 @@ export async function lookup(
   addition: MapOverlay | null = null,
 ) {
   const { x, y, point } = streetTile(lng, lat);
-  const data = await buildingTile(template, x, y, signal);
   signal.throwIfAborted();
-  const roof = buildings({ x, y, data })(point);
+  if (!recent || recent.template !== template || recent.x !== x || recent.y !== y) {
+    const data = await buildingTile(template, x, y, signal);
+    signal.throwIfAborted();
+    recent = { template, x, y, select: buildings({ x, y, data }) };
+  }
+  const roof = recent.select(point);
   if (!roof) return;
   const inside =
     addition &&
