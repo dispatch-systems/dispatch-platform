@@ -4,7 +4,7 @@ import {
   type RequestParameters,
   type VectorSourceSpecification,
 } from 'maplibre-gl';
-import { overlayTile } from '../../api/map-data.js';
+import { overlayTile } from '../../api/client.js';
 import type { MapOverlay } from '../../api/index.js';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { mergeDemoChildren } from './demo-tiles.js';

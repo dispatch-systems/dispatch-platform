@@ -17,7 +17,7 @@ import {
   type VectorSourceSpecification,
 } from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
-import { useMapOverlay } from '../../api/map-data.js';
+import { useMapOverlay } from './useMapOverlay.js';
 import type { HoverStore } from '../hover.js';
 import {
   formatDistance,

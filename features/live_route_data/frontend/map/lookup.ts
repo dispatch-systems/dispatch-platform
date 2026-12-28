@@ -1,5 +1,4 @@
-import { fetchAddressTile } from '../../api/client.js';
-import { overlayTile } from '../../api/map-data.js';
+import { fetchAddressTile, overlayTile } from '../../api/client.js';
 import type { MapOverlay } from '../../api/index.js';
 import { buildings, streetTile } from './address.js';
 import { buildingTile, numberTile, matchesEdition } from './tiles.js';

@@ -11,6 +11,7 @@ import type {
   LiveRoutes,
   LiveUpdates,
   LiveStopDetails,
+  MapOverlay,
 } from './index.js';
 
 const fleet = '/api/dsp/live-routes';
@@ -183,8 +184,28 @@ export function fetchStopDetails(
 }
 
 // The binary response uses the same active DSP view and session as the roster.
-export async function fetchAddressTile(version: string, x: number, y: number, signal: AbortSignal) {
-  const file = await picture(fleet + '/addresses/' + version + '/' + x + '/' + y, signal);
+async function mapTile(path: string, signal: AbortSignal) {
+  const file = await picture(path, signal);
   if (!file.size) return new ArrayBuffer(0);
   return new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
+export function fetchAddressTile(version: string, x: number, y: number, signal: AbortSignal) {
+  return mapTile(fleet + '/addresses/' + version + '/' + x + '/' + y, signal);
+}
+
+const additions = fleet + '/map-data/';
+
+export function currentOverlay(signal: AbortSignal) {
+  return api<MapOverlay | null>(additions + 'current', undefined, signal);
+}
+
+export function overlayTile(
+  version: string,
+  z: 14 | 15,
+  x: number,
+  y: number,
+  signal: AbortSignal,
+) {
+  return mapTile(additions + version + '/' + z + '/' + x + '/' + y, signal);
 }
