@@ -47,3 +47,55 @@ fn only_the_opening_dispatch_is_removed_and_its_bags_reach_the_customer_stops() 
     customer["tasks"][0]["taskType"] = json!("DROP_OFF");
     assert_eq!(project(customer)[0].id, "origin");
 }
+
+#[test]
+fn station_id_distinguishes_a_loadout_from_customer_issues_even_when_dispatch_is_false() {
+    let project = |start: Value| {
+        let capture = ItineraryCapture {
+            id: "route".into(),
+            transporter_id: "driver".into(),
+            detail: Compressed::of_text(
+                &json!({"itineraryDetails":{"stationAddressId":"depot","stops":[
+                    start,
+                    {"stopId":"door","sequenceNumber":2,"addressId":"home","tasks":[
+                        {"taskId":"d","taskType":"DROP_OFF","scannableId":"a","taskState":"MISSING"}
+                    ]},
+                    {"stopId":"return","sequenceNumber":3,"addressId":"shop","tasks":[
+                        {"taskId":"r","taskType":"PICK_UP","taskState":"PICKUP_FAILED"}
+                    ]}
+                ]}})
+                .to_string(),
+            )
+            .unwrap(),
+        };
+        detail(capture, 1, &ShiftCache::default())
+            .unwrap()
+            .detail
+            .stops
+    };
+    let mut start = json!({"stopId":"origin","sequenceNumber":1,"addressId":"depot",
+    "dispatchStopFlag":false,"itineraryStopType":"PICK_UP","tasks":[
+        {"taskId":"p","taskType":"PICK_UP","scannableId":"a","taskState":"MISSING"}
+    ]});
+    assert_eq!(project(start.clone())[0].id, "door");
+    start["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"taskId":"placeholder","taskType":"UNKNOWN"}));
+    let stops = project(start.clone());
+    assert_eq!(
+        stops
+            .iter()
+            .map(|s| (s.id.as_str(), s.number, s.packages[0].status))
+            .collect::<Vec<_>>(),
+        [("door", 1, "issue"), ("return", 2, "issue")]
+    );
+    start["tasks"][1]["taskType"] = json!("DROP_OFF");
+    assert_eq!(project(start.clone())[0].id, "origin");
+    start["tasks"].as_array_mut().unwrap().pop();
+    start["customerReturnStopFlag"] = json!(true);
+    assert_eq!(project(start.clone())[0].id, "origin");
+    start["customerReturnStopFlag"] = json!(false);
+    start["addressId"] = json!("shop");
+    assert_eq!(project(start)[0].id, "origin");
+}
