@@ -77,6 +77,8 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     for (line, city) in [
         ("123 Ring Road", "Example Meet At Back Gate"),
         ("123 Park In Back Alley", "Example"),
+        ("123 Park In Back-Right Alley", "Example"),
+        ("123 Use-Front Alley", "Example"),
         ("123 Deliver In Front Lane", "Example"),
         ("123 Example Road", "Example Ring Bell"),
         ("123 Ring Bell Road", "South Gate"),
