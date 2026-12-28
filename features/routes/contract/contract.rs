@@ -149,29 +149,40 @@ pub fn for_dsp(db: &Store, dsp: &str) -> Result<Option<&'static dyn DriverRoutes
     dispatch_core::manifest::exposes::for_dsp::<dyn DriverRoutes>(db, dsp)
 }
 
-/// Live route data: today's routes as the last whole live read left them, and each driver's latest
-/// work phone; nothing of another day. Apart from the historical route data `DriverRoutes` reads: a
-/// day joins it, and leaves live route data, as it's collected once its reading stops
-/// (`collect_live_day`); a day left out, as when the DSP saves none, stays until the next day's
-/// first read.
+/// The last live read at the DSP's station. A stop ends live work without erasing assignments.
+/// A day still held past midnight has ended even if its reader was offline.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRead {
+    /// YYYY-MM-DD in the DSP's own time.
+    pub day: String,
+    /// The first live read, in epoch milliseconds, if the reader's record is still kept.
+    pub started_at: Option<i64>,
+    /// When live reading stopped, in epoch milliseconds. None while today's reading is live.
+    pub stopped_at: Option<i64>,
+}
+
+/// The one live read Routes holds until a new day starts. Historical collections neither
+/// replace it nor end the day. Date-bound reads cannot follow a phone into the next shift.
 pub trait LiveRouteData: Send + Sync {
     /// The source whose IDs name its drivers, to find them among the DSP's people.
     fn source(&self) -> Source;
-    /// The day live route data holds, YYYY-MM-DD in the DSP's own time: today, or none when it
-    /// holds no read of today.
-    fn live_day(&self, db: &Store, dsp: &str) -> Result<Option<String>>;
+    /// The last day read, including a stopped day while its assignments are still held.
+    fn last_read(&self, db: &Store, dsp: &str) -> Result<Option<LastRead>>;
+    /// Today, YYYY-MM-DD, once read and until the live reader stops.
+    fn live_day(&self, db: &Store, dsp: &str) -> Result<Option<String>> {
+        Ok(self
+            .last_read(db, dsp)?
+            .and_then(|read| read.stopped_at.is_none().then_some(read.day)))
+    }
     /// Every driver's itineraries today as last read live, and each route a driver is assigned to
-    /// without an itinerary on it yet, as before dispatch; none without a live day. Its day is
-    /// never complete.
+    /// without an itinerary on it yet, as before dispatch. Its day is never complete.
     fn day(&self, db: &Store, dsp: &str) -> Result<Driven>;
-    /// The itineraries today of the drivers holding `ids` as last read live, and the routes
-    /// they're assigned to without one yet. An ID is matched exactly. Routes refuses more than
-    /// `MOST_IDS` IDs, or one that's empty or over `MOST_ID_LENGTH` characters, with
-    /// `invalid_input`.
-    fn routes(&self, db: &Store, dsp: &str, ids: &[String]) -> Result<Driven>;
-    /// Each driver's latest work phone today, as the last whole live read left it; `Uncollected`
-    /// without a live day.
-    fn day_phones(&self, db: &Store, dsp: &str) -> Result<DayPhones>;
+    /// The itineraries of the drivers holding `ids` and routes assigned without one yet, only
+    /// while the last live read is of `day`. The same ID and date limits as `DriverRoutes` apply.
+    fn routes(&self, db: &Store, dsp: &str, ids: &[String], day: &str) -> Result<Driven>;
+    /// Each driver's latest work phone as the last whole live read left it. `Uncollected`
+    /// unless that read is of `day`, YYYY-MM-DD in the DSP's own time.
+    fn day_phones(&self, db: &Store, dsp: &str, day: &str) -> Result<DayPhones>;
 }
 
 /// Each driver's latest work phone of a day, from the work phone each of their itineraries shows:
@@ -186,7 +197,7 @@ pub trait LiveRouteData: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DayPhones {
     /// Route data keeps no read of the day: it wasn't collected, or isn't kept any more; or, live,
-    /// it holds no read of today.
+    /// it holds no read of that day.
     Uncollected,
     /// The day's read was kept before Routes kept its itineraries' work phones, and they aren't
     /// extracted from its stored responses yet; or, live, today hasn't been read again since.
@@ -211,7 +222,7 @@ pub struct DriverPhone {
 /// A day's route data changed, once it's kept: a live read put a driver on a route or took one off,
 /// or changed a driver's latest work phone, though not one that changed only how far along the
 /// routes are, as nearly every read does; live route data was emptied of it, or emptied holding
-/// none, of today; a read of it became the day's in historical route data, collected or
+/// none, of today; its reader stopped; a read became the day's in historical route data, collected or
 /// reprocessed; or its itineraries' work phones were extracted from its stored responses. Published
 /// after `people.changed` when a live read names drivers anew. A collected or reprocessed day is
 /// published once Routes hears `collection.succeeded` of its collection, before the features after

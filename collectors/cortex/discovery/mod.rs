@@ -60,6 +60,7 @@ impl Tab<'_> {
         };
         discovery.scope("discovery", "discovery")?;
         self.ensure_page().await?;
+        crate::routes::collect::block_map(self.page).await?;
         let path = |area: Option<&str>| {
             let mut query = url::form_urlencoded::Serializer::new(String::new());
             query

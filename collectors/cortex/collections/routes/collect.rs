@@ -43,6 +43,18 @@ pub(super) struct ReadContext<'a> {
     pub check: &'a Authority,
 }
 
+/// A collection page can run its own map timers, even during a historical read.
+/// The native live reader is the only source of driver locations.
+pub(crate) async fn block_map(page: &Page) -> Result<()> {
+    // Chromium accepts the block list on a new tab but only enforces it
+    // after the Network domain has been enabled on that same tab.
+    page.monitor_loading().await?;
+    let path = format!("*{}*", super::protocol::LOCATIONS);
+    page.command("Network.setBlockedURLs", serde_json::json!({"urls":[path]}))
+        .await?;
+    Ok(())
+}
+
 impl Tab<'_> {
     /// The scope of the day `request` names: the service area and provider it names, or
     /// found on Cortex as discovery finds them.
@@ -72,6 +84,7 @@ impl Tab<'_> {
         let metrics = context.metrics;
         let started_at = now();
         self.ensure_page().await?;
+        block_map(self.page).await?;
         let summaries_body = self
             .capture_page(
                 self.page,
@@ -294,6 +307,7 @@ where
         for _ in 1..tabs.min(self.todo.len()) {
             let mut page = Page::open(tab.browser.clone(), tab.origin.to_owned()).await?;
             page.allow_origins(&tab.origins.iter().map(String::as_str).collect::<Vec<_>>());
+            block_map(&page).await?;
             others.push(page);
         }
         // Drain every tab even when one fails. Dropping a sibling's in-flight command

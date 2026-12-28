@@ -125,6 +125,20 @@ impl Store {
         )?;
         Ok(day.and_then(|(day,)| day?.parse().ok()))
     }
+    /// When the DSP's reader started the day and, if it ended, when the stop began. The
+    /// latter survives an interrupted hook. Earlier records may have only the completion time.
+    pub fn reader_day_times(
+        &self,
+        reader: &str,
+        dsp: &str,
+        day: &str,
+    ) -> Result<Option<(i64, Option<i64>)>> {
+        self.jobs.one_as(
+            "SELECT started_at,coalesce(stopping_at,stopped_at) FROM live_days \
+             WHERE reader=? AND dsp_id=? AND day=?",
+            [reader, dsp, day],
+        )
+    }
     /// Whether `reader` started `day` for the DSP, stopped since or not.
     pub(super) fn day_started(&self, reader: &str, dsp: &str, day: Date) -> Result<bool> {
         Ok(self

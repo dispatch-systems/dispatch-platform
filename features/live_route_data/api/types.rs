@@ -9,6 +9,7 @@ use serde::Serialize;
 )]
 #[serde(rename_all = "camelCase")]
 pub struct LiveRoutes {
+    pub cursor: String,
     pub drivers: Vec<LiveDriver>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub updated_at: Option<i64>,
@@ -27,6 +28,8 @@ pub struct LiveRoutes {
 #[serde(rename_all = "camelCase")]
 pub struct LiveDriver {
     pub id: String,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub assignment_at: i64,
     pub name: String,
     pub route: Option<String>,
     pub van: Option<String>,
@@ -38,12 +41,15 @@ pub struct LiveDriver {
     pub total: i32,
     pub packages: i32,
     pub delivered: i32,
+    pub remaining: i32,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub position_at: Option<i64>,
     pub issues: i32,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub finish_at: Option<i64>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -63,13 +69,14 @@ pub struct LivePoint {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct LiveRouteDetail {
+    pub cursor: String,
     pub id: String,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub updated_at: Option<i64>,
     pub stops: Vec<LiveStop>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -88,7 +95,7 @@ pub struct LiveStop {
     pub packages: Vec<LiveParcel>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -143,4 +150,52 @@ pub struct LiveParcelDetails {
     pub tote: Option<String>,
     pub notes: Vec<String>,
     pub access_codes: Vec<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveUpdates {
+    pub cursor: String,
+    pub fleet: Option<LiveRoutes>,
+    pub positions: Vec<LivePosition>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePosition {
+    pub id: String,
+    pub position: Option<LivePoint>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub position_at: Option<i64>,
+}
+
+/// Only applies to the exact previous version and stop order. ETA-only
+/// updates need no addresses, parcel data or geometry.
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveRoutePatch {
+    pub id: String,
+    pub base: String,
+    pub cursor: String,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub updated_at: Option<i64>,
+    pub count: usize,
+    pub changes: Vec<(usize, LiveStop)>,
+    #[cfg_attr(feature = "ts", ts(type = "[number, number | null][]"))]
+    pub estimates: Vec<(usize, Option<i64>)>,
 }

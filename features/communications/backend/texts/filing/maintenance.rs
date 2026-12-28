@@ -107,16 +107,22 @@ pub async fn watch_live_day(state: &Arc<State>, dsp: &str, at: i64) -> Result<()
         return Ok(());
     }
     let at_dsp = dsp.to_owned();
-    let over = state
+    let changed = state
         .run_serving(dsp, DOMAIN, move |db| {
             let Some(watched) = live_day::watched(db, &at_dsp, at)? else {
                 return Ok(false);
             };
-            live_day::keep(db, &at_dsp, &watched)?;
-            Ok(matches!(watched, live_day::Watched::Over { .. }))
+            db.dsp(&at_dsp)?.transaction(|| {
+                live_day::keep(db, &at_dsp, &watched)?;
+                match watched {
+                    live_day::Watched::Over { .. } => Ok(true),
+                    // Recover a missed start or stop notification, too.
+                    live_day::Watched::Read(_) => super::reconciliation::work_changed(db, &at_dsp),
+                }
+            })
         })
         .await?;
-    if over {
+    if changed {
         live::changed(state, dsp);
     }
     Ok(())

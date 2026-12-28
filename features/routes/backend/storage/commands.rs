@@ -207,24 +207,21 @@ pub(super) fn stage_routes_itineraries(
     })
 }
 
-/// Makes a staged day the day's read if it was collected later than the one the day has
-/// (`publish_day`), with the work phones live route data keeps of the day. The job a stopped live
-/// day queued (`live::collect_live_day`) empties live route data of it with that, whichever read is
-/// the day's. A day either changed is noted, to tell of (`changed`). Answers whether it is the
-/// day's read now. Refused, it leaves both as they were.
+/// Makes a later collection the day's read (`publish_day`), carrying forward missing work
+/// phones from the same live day and scope. Even jobs queued by a previous release's stop
+/// publish only to history. The live read is never changed by a collection.
 pub(super) fn publish_routes(store: &Store, id: &str, job: &str, staged: &Staged) -> Result<bool> {
-    let (routes, live) = (&*store.routes_db(id)?, &*store.routes_live_db(id)?);
-    let day = &staged.day;
-    let stopped = live::stopped(&store.job_row(job, Some(id))?, day);
-    live.transaction(|| {
-        let phones = live::phones(live, staged)?;
-        let ended = stopped && live::end(live, day)?;
-        routes.transaction(|| {
-            let current = publish_day(routes, job, staged, phones)?;
-            if current || ended {
-                changed::note(routes, day)?;
-            }
-            Ok(current)
-        })
+    store.job_row(job, Some(id))?;
+    let phones = {
+        let live = store.routes_live_db(id)?;
+        live.transaction(|| live::phones(&live, staged))?
+    };
+    let routes = store.routes_db(id)?;
+    routes.transaction(|| {
+        let current = publish_day(&routes, job, staged, phones)?;
+        if current {
+            changed::note(&routes, &staged.day)?;
+        }
+        Ok(current)
     })
 }

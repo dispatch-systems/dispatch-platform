@@ -19,7 +19,7 @@ mod storage;
 mod wire;
 mod work_phones;
 
-pub use live::{LiveKept, clear_live, collect_live_day, keep_live, live_request};
+pub use live::{LIVE_READER, LiveKept, clear_live, keep_live, live_request, stop_live};
 pub use shaping::{prepare, stamp};
 pub use staging::stage;
 pub use storage::{

@@ -9,12 +9,12 @@ use dispatch_cortex::{
 use dispatch_routes::{LiveItineraryTask, live_stops, stamp, work_phone_digits};
 use dispatch_vans_contract as fleet;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::ShiftCache;
 
 impl LivePoint {
-    fn at(latitude: f64, longitude: f64) -> Option<Self> {
+    pub(super) fn at(latitude: f64, longitude: f64) -> Option<Self> {
         ((-90.0..=90.0).contains(&latitude) && (-180.0..=180.0).contains(&longitude)).then_some(
             Self {
                 latitude,
@@ -23,9 +23,17 @@ impl LivePoint {
         )
     }
 
-    fn last(person: &Value) -> Option<Self> {
+    fn last(person: &Value, now: i64) -> Option<(Self, Option<i64>)> {
         let point = &person["lastLocation"];
-        Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)
+        let coords = Self::at(point["latitude"].as_f64()?, point["longitude"].as_f64()?)?;
+        if coords.latitude == 0.0 && coords.longitude == 0.0 {
+            return None;
+        }
+        let at = match point.get("epochTimestamp") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(stamp(value).filter(|&at| super::gps::recent(at, now))?),
+        };
+        Some((coords, at))
     }
 }
 
@@ -38,13 +46,13 @@ fn count(value: &Value) -> Option<i32> {
     i32::try_from(value.as_u64()?).ok()
 }
 
-fn matches_scope(row: &Value, scope: &Scope) -> bool {
+pub(super) fn matches_scope(row: &Value, scope: &Scope) -> bool {
     (row["companyId"].is_null() || row["companyId"] == scope.provider)
         && (row["serviceAreaId"].is_null() || row["serviceAreaId"] == scope.service_area_id)
 }
 
 /// A repeated key cannot identify a driver's location or itinerary unambiguously.
-fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
+pub(super) fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
     let mut found = HashMap::new();
     for row in list.as_array().into_iter().flatten() {
         if let Some(id) = row[key].as_str() {
@@ -69,18 +77,70 @@ fn person<'a>(
         .filter(|p| matches_scope(p, scope))
 }
 
+// Package membership changes independently of GPS and delivery progress. A
+// grouped stop can split or merge without changing the parcels on the truck.
+#[derive(PartialEq)]
+struct Load {
+    packages: Option<i32>,
+    locations: Option<i32>,
+    stops_without_package_count: Option<i32>,
+    routes: Vec<String>,
+    rescues: Value,
+}
+impl Load {
+    fn from(row: &Value) -> Self {
+        let mut routes: Vec<_> = row["routes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|r| text(&r["routeId"]))
+            .chain(
+                row["routeCodes"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(text),
+            )
+            .chain(text(&row["routeCode"]))
+            .collect();
+        routes.sort_unstable();
+        routes.dedup();
+        let packages = count(&row["totalPackages"]);
+        Self {
+            packages,
+            locations: count(&row["totalLocations"]),
+            stops_without_package_count: if packages.is_none() {
+                count(&row["stopProgress"]["total"])
+            } else {
+                None
+            },
+            routes,
+            rescues: row["rescueActions"].clone(),
+        }
+    }
+}
+
 pub(super) struct Driver {
+    load: Load,
+    pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
     vin: Option<String>,
     pub shown: LiveDriver,
 }
 
-pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
+/// Only held until publication, when the previous assignment's observations are known.
+pub(super) struct ListFixes {
+    pub id: String,
+    pub candidates: [Option<(LivePoint, Option<i64>)>; 2],
+}
+
+pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
     let (scope, list) = (&lists.scope, &lists.summaries);
     let summaries = unique(&list["itinerarySummaries"], "itineraryId");
     let people = unique(&list["transporters"], "transporterId");
     let assigned = unique(&lists.route_summaries["transporters"], "transporterId");
-    listed(list, scope)
+    let mut fixes = Vec::new();
+    let drivers = listed(list, scope)
         .into_iter()
         .filter_map(|(id, transporter)| {
             let row = summaries.get(id.as_str()).copied().flatten()?;
@@ -91,8 +151,17 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                 return None;
             }
             let driver = person(&people, &transporter, scope).unwrap_or(&Value::Null);
-            let position = LivePoint::last(driver)
-                .or_else(|| person(&assigned, &transporter, scope).and_then(LivePoint::last));
+            let candidates = [
+                LivePoint::last(driver, lists.finished_at),
+                person(&assigned, &transporter, scope)
+                    .and_then(|row| LivePoint::last(row, lists.finished_at)),
+            ];
+            if candidates.iter().any(Option::is_some) {
+                fixes.push(ListFixes {
+                    id: id.clone(),
+                    candidates,
+                });
+            }
             let name = [text(&driver["firstName"]), text(&driver["lastName"])]
                 .into_iter()
                 .flatten()
@@ -101,20 +170,47 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
             let completed = count(&row["stopProgress"]["completed"]);
             let planned = count(&row["plannedCompletedStops"]);
             let packages = &row["packageSummary"];
+            let total = count(&row["totalPackages"]).unwrap_or(0);
+            let delivered = count(&packages["DELIVERED"]).unwrap_or(0);
+            // Cortex categories are counts of exceptions. A reattempt can still be remaining.
+            let issues = [
+                "UNDELIVERABLE",
+                "REATTEMPTABLE",
+                "MISSING",
+                "RETURNED",
+                "PICKUP_FAILED",
+                "LOST",
+                "DAMAGED",
+                "REJECTED",
+                "NOT_DELIVERED",
+                "BACK_TO_ORIGIN",
+                "DELIVERY_ATTEMPTED",
+            ]
+            .into_iter()
+            .filter_map(|key| count(&packages[key]))
+            .fold(0i32, i32::saturating_add);
+            let remaining = count(&packages["REMAINING"]).unwrap_or_else(|| {
+                (total - delivered)
+                    .saturating_sub(count(&packages["UNDELIVERABLE"]).unwrap_or(0))
+                    .max(0)
+            });
             Some(Driver {
+                load: Load::from(row),
+                enrichment: Arc::default(),
                 transporter,
                 vin: text(&row["vinNumber"])
                     .filter(|vin| vin.len() <= 128)
                     .map(|vin| vin.to_uppercase()),
                 shown: LiveDriver {
                     id,
+                    assignment_at: lists.finished_at,
                     name,
                     route: text(&row["routeCode"]),
                     van: None,
                     phone: driver["workPhoneNumber"]
                         .as_str()
                         .and_then(work_phone_digits),
-                    position,
+                    position: None,
                     pace: if row["executionStatus"] == "COMPLETE" {
                         Some("COMPLETE".into())
                     } else {
@@ -123,17 +219,26 @@ pub(super) fn drivers(lists: &Lists) -> Vec<Driver> {
                     delta: completed.zip(planned).map(|(done, planned)| done - planned),
                     completed: completed.unwrap_or(0),
                     total: count(&row["stopProgress"]["total"]).unwrap_or(0),
-                    packages: count(&row["totalPackages"]).unwrap_or(0),
-                    delivered: count(&packages["DELIVERED"]).unwrap_or(0),
-                    issues: count(&packages["UNDELIVERABLE"]).unwrap_or(0),
+                    packages: total,
+                    delivered,
+                    remaining,
+                    issues,
+                    position_at: None,
                     finish_at: stamp(&row["projectedCompletionTime"]),
                 },
             })
         })
-        .collect()
+        .collect();
+    (drivers, fixes)
 }
 
 impl Driver {
+    pub fn inherit_enrichment(&mut self, previous: &Self) {
+        if self.load == previous.load {
+            self.enrichment = previous.enrichment.clone();
+        }
+    }
+
     pub fn id(&self) -> &str {
         &self.shown.id
     }
@@ -170,9 +275,8 @@ pub(super) fn shown(db: &Store, dsp: &str, drivers: &[Driver]) -> Result<Vec<Liv
 #[derive(Clone)]
 pub(super) struct StopTaskRef {
     pub parcel_id: String,
-    pub tr_id: Option<String>,
+    pub query: Option<dispatch_cortex::routes::TaskDetailQuery>,
     pub tracking: Option<String>,
-    pub task_type: String,
     pub delivered: bool,
 }
 
@@ -213,21 +317,22 @@ fn parcel(
 ) -> (LiveParcel, StopTaskRef) {
     let task = live.task;
     let status = parcel_status(task.task_state.as_deref(), task.execution_status.as_deref());
+    let query = live
+        .tr_id
+        .map(|tr_id| dispatch_cortex::routes::TaskDetailQuery {
+            tr_id,
+            task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
+        });
     if let Some(container) = live.container.as_deref() {
-        shift.record_tote(
-            live.tr_id.as_deref(),
-            task.tracking_id.as_deref(),
-            container,
-        );
+        shift.record_tote(query.clone(), task.tracking_id.as_deref(), container);
     }
-    let cached = shift.lookup(live.tr_id.as_deref(), task.tracking_id.as_deref());
+    let cached = shift.lookup(query.as_ref(), task.tracking_id.as_deref());
     let tote = live.container.or(cached.tote);
-    let details_loaded = cached.fetched || live.tr_id.is_none();
+    let details_loaded = cached.fetched || query.is_none();
     let task_ref = StopTaskRef {
         parcel_id: task.task_id.clone(),
-        tr_id: live.tr_id,
+        query,
         tracking: task.tracking_id.clone(),
-        task_type: task.task_type.clone().unwrap_or_else(|| "DROP_OFF".into()),
         delivered: status == "delivered",
     };
     let planned_position = live
@@ -318,6 +423,7 @@ pub(super) fn detail(
         .collect();
     Ok(ShapedDetail {
         detail: LiveRouteDetail {
+            cursor: dispatch_core::foundation::crypto::id("route")?,
             id: capture.id,
             updated_at: Some(at),
             stops,

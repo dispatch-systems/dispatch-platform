@@ -51,7 +51,10 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::Notify;
+use tokio::{
+    sync::Notify,
+    time::{Instant, timeout_at},
+};
 
 /// Rounds of itineraries a read asks for at most, so one Cortex throttles with no delay ends.
 const ROUNDS: usize = 12;
@@ -67,7 +70,7 @@ const KEY_BYTES: usize = 1024;
 const USER_REF: &str = "cortex-webapp-user";
 
 /// One task asked of Cortex's `trDetails` endpoint.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub struct TaskDetailQuery {
     pub tr_id: String,
     pub task_type: String,
@@ -76,6 +79,7 @@ pub struct TaskDetailQuery {
 /// Tote bag label, customer delivery notes, and access codes returned by `trDetails`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TaskDetail {
+    pub task_type: Option<String>,
     pub tr_id: String,
     pub bag: Option<String>,
     pub notes: Vec<String>,
@@ -296,6 +300,7 @@ fn passing(failure: &Failure) -> bool {
 pub(super) struct Throttle {
     pub(super) gate: Arc<Gate>,
     budget: Budget,
+    deadline: Option<Instant>,
     /// Requests Cortex throttled during the read under way.
     refused: AtomicU64,
     /// Told once Cortex asks for a person, which ends the read.
@@ -307,6 +312,7 @@ impl Throttle {
         Self {
             gate: gate::of(origin, provider),
             budget: Budget::whole(),
+            deadline: None,
             refused: AtomicU64::new(0),
             person: Notify::new(),
         }
@@ -345,8 +351,26 @@ impl Throttle {
         if self.gate.cooling() {
             return Err(self.failure());
         }
+        if self.deadline.is_some_and(|until| Instant::now() >= until) {
+            return Err(Failure::Stopped(Error::new("provider_unavailable", 503)));
+        }
         Ok(admitted)
     }
+
+    // The caller's outer timeout also covers admission and validation. Only a
+    // timeout while actually downloading is evidence of a provider failure.
+    async fn download(
+        &self,
+        wire: impl Future<Output = std::result::Result<Wire, WireError>>,
+    ) -> std::result::Result<Wire, WireError> {
+        match self.deadline {
+            None => wire.await,
+            Some(until) => timeout_at(until, wire)
+                .await
+                .map_err(|_| Refusal::Unavailable)?,
+        }
+    }
+
     /// `admitted`, for a reader that cannot wait where it stands: a place free now, or none.
     /// A cooldown under way, or one passed that no read has waited out yet, ends it as
     /// throttled.
@@ -377,6 +401,7 @@ impl Throttle {
 
 /// A DSP's routes read over plain HTTP with its session, keeping the key between reads.
 pub struct Native {
+    traffic: Option<super::Traffic>,
     http: Arc<Http>,
     origin: String,
     key: Option<Key>,
@@ -396,12 +421,18 @@ impl Native {
     }
     fn reading(http: Http, origin: &str) -> Self {
         Self {
+            traffic: None,
             http: Arc::new(http),
             origin: origin.to_owned(),
             key: None,
             throttle: None,
         }
     }
+    /// Include the native requests of this reader and its followers in the DSP's counts.
+    pub fn measure_into(&mut self, traffic: &super::Traffic) {
+        self.traffic = Some(traffic.clone());
+    }
+
     /// What the last read met, as its record counts it: the requests Cortex throttled
     /// (`throttled`), and how many requests the account's gate admits at once since
     /// (`downloads`). Nothing for a read at full width that met no throttle.
@@ -434,7 +465,7 @@ impl Native {
         mode: Mode,
         check: &Authority,
     ) -> std::result::Result<Capture, Failure> {
-        self.keyed(scope, check, None, move |reading| {
+        self.keyed(scope, check, None, None, move |reading| {
             Box::pin(reading.day(mode))
         })
         .await
@@ -448,7 +479,9 @@ impl Native {
         check: &Authority,
     ) -> std::result::Result<Lists, Failure> {
         let lists = self
-            .keyed(scope, check, None, |reading| Box::pin(reading.lists()))
+            .keyed(scope, check, None, None, |reading| {
+                Box::pin(reading.lists())
+            })
             .await?;
         lists.validate(request).map_err(|_| Failure::Invalid)?;
         Ok(lists)
@@ -457,6 +490,7 @@ impl Native {
     /// starts with its key, but never takes that key away from a scheduled read.
     pub fn following(&self) -> Self {
         Self {
+            traffic: self.traffic.clone(),
             http: self.http.clone(),
             origin: self.origin.clone(),
             key: self.key.clone(),
@@ -473,13 +507,14 @@ impl Native {
         check: &Authority,
         id: &str,
         transporter: &str,
+        until: Instant,
     ) -> std::result::Result<ItineraryCapture, Failure> {
         use super::capture::token;
         if !token(id, 128) || !token(transporter, 64) || matches!(id, "." | "..") {
             return Err(Failure::Invalid);
         }
         let pair = (id.to_owned(), transporter.to_owned());
-        self.keyed(scope, check, None, move |reading| {
+        self.keyed(scope, check, None, Some(until), move |reading| {
             let pair = pair.clone();
             Box::pin(async move {
                 let wire = reading.itinerary_wire(&pair.0, MAX_BODY).await?;
@@ -506,6 +541,33 @@ impl Native {
         gate.cooling() || gate.narrowed()
     }
 
+    /// One live fleet request. The caller supplies only IDs in its authorized roster.
+    pub async fn read_locations(
+        &mut self,
+        scope: &Scope,
+        check: &Authority,
+        ids: &[String],
+    ) -> std::result::Result<Value, Failure> {
+        if ids.is_empty()
+            || ids.len() > super::MAX_ITINERARIES
+            || !ids.iter().all(|id| super::token(id, 64))
+        {
+            return Err(Failure::Invalid);
+        }
+        let body = json!({"serviceAreaId":scope.service_area_id,"transporterIds":ids}).to_string();
+        self.keyed(scope, check, None, None, move |reading| {
+            let body = body.clone();
+            Box::pin(async move {
+                const LIMIT: usize = 1024 * 1024;
+                let wire = reading
+                    .post_json(super::protocol::LOCATIONS, body, LIMIT)
+                    .await?;
+                decoded(wire, LIMIT, |text| parsed(&text, "transportersLocation")).await
+            })
+        })
+        .await
+    }
+
     /// Reads tote bags, customer notes, and access codes for `tasks` on one RMS route via
     /// `POST /operations/execution/api/tasks/trDetails`, sharing the account throttle gate.
     pub async fn read_task_details(
@@ -514,6 +576,7 @@ impl Native {
         check: &Authority,
         rms_route_id: &str,
         tasks: &[TaskDetailQuery],
+        until: Instant,
     ) -> std::result::Result<Vec<TaskDetail>, Failure> {
         use super::capture::token;
         if tasks.is_empty() {
@@ -536,7 +599,7 @@ impl Native {
             "trIdAndTaskTypes": entries,
         })
         .to_string();
-        self.keyed(scope, check, None, move |reading| {
+        self.keyed(scope, check, None, Some(until), move |reading| {
             let body = body.clone();
             Box::pin(async move {
                 let wire = reading.post_json(TR_DETAILS, body, MAX_BODY).await?;
@@ -555,7 +618,7 @@ impl Native {
         check: &Authority,
         wanted: &Wanted<'_>,
     ) -> std::result::Result<Vec<ItineraryCapture>, Failure> {
-        self.keyed(scope, check, Some(wanted), |reading| {
+        self.keyed(scope, check, Some(wanted), None, |reading| {
             Box::pin(reading.some())
         })
         .await
@@ -568,23 +631,29 @@ impl Native {
         scope: &Scope,
         check: &Authority,
         wanted: Option<&Wanted<'_>>,
+        deadline: Option<Instant>,
         ask: impl for<'r> Fn(&'r Reading<'r>) -> Asked<'r, T>,
     ) -> std::result::Result<T, Failure> {
         let started_at = now();
-        self.throttle = Some(Throttle::of(&self.origin, &scope.provider));
+        self.throttle = Some(Throttle {
+            deadline,
+            ..Throttle::of(&self.origin, &scope.provider)
+        });
         let throttle = self.throttle.as_ref().expect("the read's throttle");
         throttle.wait().await?;
         check().await.map_err(Failure::Stopped)?;
         let mut asked_again = false;
         loop {
-            let key = match self.key.take() {
-                Some(key) => key,
-                None => self.page_key(scope, throttle, check).await?,
-            };
+            // A map click can cancel an opportunistic read. Borrow the key
+            // through the await so only a real rejection discards it.
+            if self.key.is_none() {
+                self.key = Some(self.page_key(scope, throttle, check).await?);
+            }
             let reading = Reading {
+                traffic: self.traffic.as_ref(),
                 http: &self.http,
                 origin: &self.origin,
-                key: &key,
+                key: self.key.as_ref().expect("page key"),
                 scope,
                 referer: format!("{}{}", self.origin, scope.list_path()),
                 historical: historical(scope),
@@ -603,11 +672,14 @@ impl Native {
             match read {
                 // The page is asked once more: Cortex stopped accepting its key, or sends the
                 // session to sign in, which the page then shows.
-                Err(Failure::Refused | Failure::SignedOut) if !asked_again => asked_again = true,
-                result => {
-                    if !matches!(result, Err(Failure::Refused | Failure::SignedOut)) {
-                        self.key = Some(key);
+                Err(reason @ (Failure::Refused | Failure::SignedOut)) => {
+                    self.key = None;
+                    if asked_again {
+                        return Err(reason);
                     }
+                    asked_again = true;
+                }
+                result => {
                     if result.is_ok() && throttle.refused.load(Ordering::Relaxed) == 0 {
                         throttle.gate.read_clean();
                     }
@@ -627,10 +699,13 @@ impl Native {
         let url = format!("{}{}", self.origin, scope.list_path());
         let referer = format!("{}/", self.origin);
         let _admitted = throttle.admitted(check).await?;
-        let html = match self
-            .http
-            .wire(&url, "text/html", &[], &referer, PAGE_LIMIT)
-            .await
+        let html = match super::traffic::measure(
+            self.traffic.as_ref(),
+            "key",
+            0,
+            throttle.download(self.http.wire(&url, "text/html", &[], &referer, PAGE_LIMIT)),
+        )
+        .await
         {
             Ok(wire) => decoded(wire, PAGE_LIMIT, Ok).await?,
             Err(error) => {
@@ -662,6 +737,7 @@ fn historical(scope: &Scope) -> &'static str {
 
 /// One read of a day with one key.
 struct Reading<'a> {
+    traffic: Option<&'a super::Traffic>,
     http: &'a Http,
     origin: &'a str,
     key: &'a Key,
@@ -739,20 +815,30 @@ impl Reading<'_> {
     ) -> std::result::Result<Wire, Failure> {
         let _admitted = self.throttle.admitted(self.check).await?;
         let (url, headers) = self.key.sign(self.origin, endpoint, params);
-        self.http
-            .wire(&url, "application/json", &headers, &self.referer, limit)
-            .await
-            .map_err(|error| {
-                let endpoint = match endpoint {
-                    SUMMARIES => SUMMARIES,
-                    ROUTE_SUMMARIES => ROUTE_SUMMARIES,
-                    _ if endpoint.starts_with(ITINERARY) => {
-                        "/operations/execution/api/itineraries/{id}"
-                    }
-                    _ => "unknown",
-                };
-                self.throttle.refused(endpoint, error)
-            })
+        super::traffic::measure(
+            self.traffic,
+            endpoint,
+            0,
+            self.throttle.download(self.http.wire(
+                &url,
+                "application/json",
+                &headers,
+                &self.referer,
+                limit,
+            )),
+        )
+        .await
+        .map_err(|error| {
+            let endpoint = match endpoint {
+                SUMMARIES => SUMMARIES,
+                ROUTE_SUMMARIES => ROUTE_SUMMARIES,
+                _ if endpoint.starts_with(ITINERARY) => {
+                    "/operations/execution/api/itineraries/{id}"
+                }
+                _ => "unknown",
+            };
+            self.throttle.refused(endpoint, error)
+        })
     }
     /// `endpoint` posted as JSON, signed and downloaded as it came.
     async fn post_json(
@@ -763,10 +849,17 @@ impl Reading<'_> {
     ) -> std::result::Result<Wire, Failure> {
         let _admitted = self.throttle.admitted(self.check).await?;
         let (url, headers) = self.key.sign_method("POST", self.origin, endpoint, &[]);
-        self.http
-            .post_wire(&url, body, &headers, &self.referer, limit)
-            .await
-            .map_err(|error| self.throttle.refused(endpoint, error))
+        super::traffic::measure(
+            self.traffic,
+            endpoint,
+            body.len(),
+            self.throttle.download(
+                self.http
+                    .post_wire(&url, body, &headers, &self.referer, limit),
+            ),
+        )
+        .await
+        .map_err(|error| self.throttle.refused(endpoint, error))
     }
     /// A list, holding its `entries`, asked again while Cortex is briefly unavailable or
     /// redirects: a redirect that lasts sends the session to sign in.
@@ -945,6 +1038,7 @@ fn parse_task_details(text: String) -> Result<Vec<TaskDetail>> {
             }
         }
         out.push(TaskDetail {
+            task_type: item["taskType"].as_str().map(str::to_owned),
             tr_id: tr_id.to_owned(),
             bag,
             notes,

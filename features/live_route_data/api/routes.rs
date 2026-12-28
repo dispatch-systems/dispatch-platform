@@ -24,6 +24,7 @@ pub fn routes() -> Vec<Route> {
             VIEW,
             addresses,
         ),
+        async_get("/api/dsp/live-route-updates", VIEW, updates),
         async_get("/api/dsp/live-routes/{id}", VIEW, detail),
         async_get("/api/dsp/live-routes/{id}/stops/{stop}", VIEW, stop_details),
     ]
@@ -39,7 +40,26 @@ fn decode_id(raw: &str) -> String {
 
 fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     validate::fields(&input.query, &[])?;
-    Reply::of(&map::routes(db, c.state, c)?)
+    Reply::of(&map::routes(db, c.state, c, Some(VIEW))?.0)
+}
+
+async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    validate::fields(&input.query, &["after"])?;
+    let after = validate::text(&input.query, "after", 1, 100)?.to_owned();
+    let member = state.read(move |db| access.authorize(db, &input)).await?;
+    Reply::of(&map::gps::updates(&state, member, access, after).await?)
+}
+
+fn assignment(input: &Input) -> Result<Option<i64>> {
+    input
+        .query
+        .get("assignment")
+        .map(|_| {
+            validate::text(&input.query, "assignment", 1, 19)?
+                .parse()
+                .map_err(|_| dispatch_core::Error::new("invalid_input", 400))
+        })
+        .transpose()
 }
 
 async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
@@ -60,27 +80,43 @@ async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply
 }
 
 async fn detail(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let (member, id) = state
+    let (member, id, assigned, after) = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;
-            validate::fields(&input.query, &[])?;
-            Ok((member, decode_id(input.param("id"))))
+            validate::fields(&input.query, &["assignment", "after"])?;
+            let after = input
+                .query
+                .get("after")
+                .map(|_| validate::text(&input.query, "after", 1, 100).map(str::to_owned))
+                .transpose()?;
+            Ok((
+                member,
+                decode_id(input.param("id")),
+                assignment(&input)?,
+                after,
+            ))
         })
         .await?;
-    Reply::of(&*map::detail(&state, access, member, id).await?)
+    let dsp = member.dsp.id.clone();
+    let detail = map::detail(&state, access, member, id, assigned).await?;
+    if let Some(patch) = after.and_then(|base| map::updates::patch(&dsp, &base, &detail)) {
+        return Reply::of(&patch);
+    }
+    Reply::of(&*detail)
 }
 
 async fn stop_details(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let (member, id, stop_id) = state
+    let (member, id, stop_id, assigned) = state
         .read(move |db| {
             let member = access.authorize(db, &input)?;
-            validate::fields(&input.query, &[])?;
+            validate::fields(&input.query, &["assignment"])?;
             Ok((
                 member,
                 decode_id(input.param("id")),
                 decode_id(input.param("stop")),
+                assignment(&input)?,
             ))
         })
         .await?;
-    Reply::of(&map::stop_details(&state, access, member, id, stop_id).await?)
+    Reply::of(&map::stop_details(&state, access, member, id, stop_id, assigned).await?)
 }

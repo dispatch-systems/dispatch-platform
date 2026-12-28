@@ -197,12 +197,15 @@ export function demo(now: number) {
       packages: count(total),
       delivered: count(completed) - 3,
       issues: 3,
+      remaining: count(total) - count(completed),
+      assignmentAt: now,
+      positionAt: now - (i % 4 === 0 ? 135 : 25) * 1000,
       finishAt: now + (total - completed) * minute * 3,
     };
   });
   function route(driver: LiveDriver): LiveRouteDetail {
     const road = starting[drivers.indexOf(driver) % starting.length]!;
-    return { id: driver.id, updatedAt: now, stops: stopsFor(driver, road, now) };
+    return { cursor: 'demo', id: driver.id, updatedAt: now, stops: stopsFor(driver, road, now) };
   }
   return { drivers, route, updatedAt: now };
 }

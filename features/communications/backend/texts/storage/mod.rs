@@ -11,7 +11,7 @@ mod messages;
 
 pub use contacts::ContactStore;
 pub use days::DayStore;
-pub(crate) use days::add_days;
+pub(crate) use days::{add_days, add_live_start};
 pub(crate) use lines::add_lines;
 pub use messages::TextStore;
 pub(crate) use messages::{add_filing, add_text_done};

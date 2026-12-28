@@ -30,6 +30,7 @@ export const feature: FrontendFeature = {
       render: ({ view }) => createElement(Page, { key: view.token }),
     },
   ],
+  longPolls: ['/api/dsp/live-route-updates'],
   errors: {
     live_routes_unavailable: 'Route unavailable.',
     live_route_data_days_required: 'Choose at least one day.',

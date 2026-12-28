@@ -55,7 +55,7 @@ pub static READER: Routes = Routes {
     next: Mutex::new(BTreeMap::new()),
 };
 /// Its id: permanent, as each read's record is kept under it.
-pub(crate) const ID: &str = "live_route_data.routes";
+pub(crate) use dispatch_routes::LIVE_READER as ID;
 
 /// How a DSP's next read goes, as far as its last tells.
 #[derive(Clone, PartialEq)]
@@ -227,6 +227,7 @@ impl Held {
         });
         let fallback = if let Some(handed) = native {
             let native = &mut handed.native;
+            native.measure_into(&self.map.traffic);
             let fallback = match native.read_lists(&handed.scope, request, check).await {
                 Ok(lists) => {
                     self.ladder.read_natively();
@@ -290,6 +291,7 @@ impl Held {
         });
         let handed = self.native.as_mut().expect("installed native reader");
         let native = &mut handed.native;
+        native.measure_into(&self.map.traffic);
         let fallback = match native.read_lists(&handed.scope, request, check).await {
             Ok(lists) => {
                 self.ladder.browsed();
@@ -357,7 +359,10 @@ impl LiveReader for Routes {
             if !show_map {
                 held.map = Arc::default();
             }
-            let read = held.read(reading, &request, revision).await;
+            let mut read = held.read(reading, &request, revision).await;
+            if let Ok(read) = &mut read {
+                read.met.extend(held.map.traffic.take());
+            }
             self.note(reading, held);
             match read {
                 Ok(mut read) if show_map => {
@@ -390,10 +395,10 @@ impl LiveReader for Routes {
         Box::pin(async move {
             let (state, dsp) = (&reading.state, &reading.dsp);
             let kept = dispatch_routes::keep_live(state, dsp, read.lists, read.revision).await?;
-            if let Some(publication) = read.publication {
-                publication.publish(dsp);
-            }
             let mut counts = kept.counts();
+            if let Some(publication) = read.publication {
+                counts.extend(publication.publish(dsp));
+            }
             if read.browser {
                 counts.push(("browser", 1));
             }
@@ -402,17 +407,13 @@ impl LiveReader for Routes {
             Ok(counts)
         })
     }
-    /// The day is collected into historical route data if the DSP chose so, as its Routes schedule
-    /// would collect it (`collect_live_day`), and live route data is emptied once it is. Until then,
-    /// or left out of historical route data, live route data keeps it until the next day starts.
+    /// Core has recorded when the day stopped. Notify listeners without changing the final
+    /// live read or requesting a historical collection, including when replayed after a restart.
     fn stopped<'a>(&'a self, reading: &'a Reading) -> Pending<'a, ()> {
         Box::pin(async move {
-            let (state, dsp) = (&reading.state, reading.dsp.clone());
-            let collection = state.read(move |db| settings::collection(db, &dsp)).await?;
-            if !collection.save_to_history {
-                return Ok(());
-            }
-            dispatch_routes::collect_live_day(state, &reading.dsp, reading.day).await
+            reading.state.topics.notify(map::gps::FLEET, &reading.dsp);
+            dispatch_routes::stop_live(&reading.state, &reading.dsp, reading.day).await;
+            Ok(())
         })
     }
 }
@@ -483,10 +484,13 @@ async fn browse(
         }
         let (lists, method) = browser.read(request, &scope, check).await?;
         held.ladder.browsed();
-        held.native = browser.reader().await?.map(|native| Handed {
-            native,
-            scope,
-            revision,
+        held.native = browser.reader().await?.map(|mut native| {
+            native.measure_into(&held.map.traffic);
+            Handed {
+                native,
+                scope,
+                revision,
+            }
         });
         labels.dedup();
         labels.extend(method);

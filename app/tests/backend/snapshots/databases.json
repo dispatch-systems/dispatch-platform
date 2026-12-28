@@ -141,6 +141,7 @@
       ["communications", 30, "communications_automated_chat", "code"],
       ["communications", 31, "communications_pending_audit", "code"],
       ["communications", 32, "phones_sms_pauses", "1c10594405e37e95"],
+      ["communications", 33, "communications_live_start", "code"],
       ["automations", 1, "automations", "3c0191c6ef0448ed"],
       ["automations", 2, "delivery", "code"],
       ["automations", 3, "manual_runs", "code"],

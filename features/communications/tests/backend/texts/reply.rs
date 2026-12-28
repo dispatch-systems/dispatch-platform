@@ -484,6 +484,74 @@ async fn a_drivers_answer_goes_to_the_work_phone_they_had_at_the_stop_for_two_ho
 }
 
 #[tokio::test]
+async fn a_delayed_stop_uses_the_last_live_assignment_and_never_extends_replies() {
+    let (_root, state, dsp) = support::started();
+    let day = today(&state, &dsp).await.1.to_string();
+    let before = saved(&day, &[("A1", "2065550202"), ("B2", "2065550101")]);
+    phoned(
+        &state,
+        &dsp,
+        Some(&day),
+        phones(&[("A1", "2065550101")]),
+        vec![before],
+    )
+    .await;
+    support::routed(
+        &dsp,
+        vec![support::route(&day, "A1", "CX1", "VIN1", 10, now())],
+    );
+    let stop = now() - HALF_HOUR_MS;
+    support::stop_live(&dsp, stop);
+    // Dispatch Phone sees the stop late. Today's Routes must be closed, even with a retained read.
+    watch_live_day(&state, &dsp, now()).await.unwrap();
+    let asked = texted(&state, &dsp, "+12065550101", "Keys?", now()).await;
+    let conversation = filed(&state, &dsp, &asked).await;
+    assert_eq!(conversation.driver.as_ref().unwrap().1, "A1");
+    let (shared, at, id) = (state.clone(), dsp.clone(), conversation.id.clone());
+    let opened = state
+        .read(move |db| {
+            assert!(live_day::LiveDay::read(db, &at)?.is_none());
+            let end = stop + AFTER_STOP_MS;
+            assert!(live_day::waits_from(db, &at, end - 1)?.is_some());
+            assert_eq!(live_day::waits_from(db, &at, end)?, None);
+            assert!(live_day::Stopped::read(db, &at, end)?.is_none());
+            reading::opened(db, &shared, &at, None, &id, None)
+        })
+        .await
+        .unwrap();
+    assert!(!opened.working);
+    let shown = opened.today.unwrap();
+    assert_eq!(shown.route.as_deref(), Some("CX1"));
+    assert_eq!(shown.phone.as_deref(), Some("+12065550101"));
+    let c = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    let answer = send(
+        &state,
+        &c,
+        support::OWN,
+        &conversation.id,
+        "Desk",
+        (&[], None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(filed(&state, &dsp, &answer.id).await.id, conversation.id);
+    assert_eq!(support::sent(&state, &dsp).await[0].0, "+12065550101");
+
+    // The saved phone cannot revive an expired reply window.
+    support::stop_live(&dsp, now() - AFTER_STOP_MS - HALF_HOUR_MS);
+    let refused = send(
+        &state,
+        &c,
+        support::OWN,
+        &conversation.id,
+        "Hello?",
+        (&[], None),
+    )
+    .await;
+    assert_eq!(refused.unwrap_err().code, "communications_no_work_phone");
+}
+
+#[tokio::test]
 async fn retry_refuses_a_text_moved_with_its_work_phone_to_another_drivers_conversation() {
     let (_root, state, dsp) = support::started();
     let (_, day) = today(&state, &dsp).await;
@@ -550,19 +618,13 @@ async fn an_answer_after_midnight_in_the_two_hours_after_a_late_stop_is_the_driv
     // Yesterday, Avery had 0101 and texted at 11 PM, unanswered as the day stopped at 11:30.
     let avery = &[("A1", "2065550101")];
     read_live(&dsp, Some(&yesterday.to_string()), phones(avery));
+    support::start_live(&dsp, at(&zone, yesterday, 9, 0));
     watch_live_day(&state, &dsp, late).await.unwrap();
     let asked = texted(&state, &dsp, "+12065550101", "Locked out of the van", late).await;
     let conversation = filed(&state, &dsp, &asked).await.id;
-    read_live(&dsp, None, Vec::new());
-    watch_live_day(&state, &dsp, stop).await.unwrap();
-    phoned(
-        &state,
-        &dsp,
-        None,
-        Vec::new(),
-        vec![saved(yesterday, avery)],
-    )
-    .await;
+    // The stop hasn't been heard yet, and there is no historical collection.
+    support::stop_live(&dsp, stop);
+    support::failing(&dsp, true);
 
     // Answered after midnight, the answer goes to 0101, in Avery's conversation, which waits no
     // more.
@@ -584,6 +646,30 @@ async fn an_answer_after_midnight_in_the_two_hours_after_a_late_stop_is_the_driv
         .await
         .unwrap();
     assert_eq!(standing, ConversationState::Responded);
+
+    // The next shift clears yesterday before its first read is kept. Even inside the two
+    // hours, Avery's earlier assignment in history must not become the reply destination.
+    watch_live_day(&state, &dsp, now()).await.unwrap();
+    support::failing(&dsp, false);
+    phoned(
+        &state,
+        &dsp,
+        None,
+        Vec::new(),
+        vec![saved(yesterday, &[("A1", "2065550202")])],
+    )
+    .await;
+    let refused = send(
+        &state,
+        &c,
+        support::OWN,
+        &conversation,
+        "Did you get it?",
+        (&[], None),
+    )
+    .await;
+    assert_eq!(refused.unwrap_err().code, "communications_no_work_phone");
+    assert_eq!(support::sent(&state, &dsp).await.len(), 1);
 }
 
 #[tokio::test]
