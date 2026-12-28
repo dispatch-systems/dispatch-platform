@@ -920,6 +920,13 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert_ne!(a1.id, b1.id);
     // A new poll clears cached routes so the next open reads fresh stops.
     let counts: std::collections::HashMap<_, _> = refreshed.publish(&dsp).into_iter().collect();
+    // The full detail cache expires, but neither route should vanish from All stops.
+    let fleet = map::overview::read(&store, &state, &member, "all", None).unwrap();
+    assert_eq!(fleet.loaded, 2);
+    assert_eq!(
+        fleet.left + fleet.completed + fleet.issues,
+        a1.stops.len() + b1.stops.len()
+    );
     assert_eq!(counts["gps_located"], 1);
     assert_eq!(counts["gps_missing"], 1);
     assert!(counts["gps_oldest_ms"] >= 10_000);
