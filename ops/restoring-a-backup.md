@@ -16,6 +16,8 @@ What no backup holds:
 - The settings the old server had in `config/platform.env` beyond those setup asks for (email,
   the pictures' bucket, Slack and the rest). The nightly backups of DSPs leave their pictures out:
   those are in the pictures' bucket, so its settings have to be there before the server starts.
+- The map's public house numbers, which anyone can build again: install the file as
+  [Live Routes' README](../features/live_route_data/README.md) says.
 - The tunnel the site is reached through: `cloudflared` in `~/.local/bin`, its
   `config/cloudflared.yml`, and the credentials file that names. Without the old one's, make a new
   tunnel and point the site's addresses at it.

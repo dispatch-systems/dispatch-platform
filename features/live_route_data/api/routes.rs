@@ -12,7 +12,7 @@ use dispatch_core::{
 };
 use std::sync::Arc;
 
-const VIEW: Dsp = Dsp("live_route_data.view");
+pub(crate) const VIEW: Dsp = Dsp("live_route_data.view");
 
 pub fn routes() -> Vec<Route> {
     vec![
@@ -56,19 +56,22 @@ fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 
 fn overview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
-    validate::fields(&input.query, &["view", "after"])?;
+    validate::fields(&input.query, &["view", "after", "since"])?;
     let view = validate::text(&input.query, "view", 1, 8)?;
     ensure(
         matches!(view, "drivers" | "all" | "issues"),
         "invalid_input",
         400,
     )?;
+    // Older clients use after for full responses on any change.
+    let delta = input.query.get("since").is_some();
+    let key = if delta { "since" } else { "after" };
     let after = input
         .query
-        .get("after")
-        .map(|_| validate::text(&input.query, "after", 1, 100))
+        .get(key)
+        .map(|_| validate::text(&input.query, key, 1, 100))
         .transpose()?;
-    Reply::of(&map::overview::read(db, c.state, c, view, after)?)
+    Reply::of(&map::overview::read(db, c.state, c, view, after, delta)?)
 }
 
 async fn updates(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {

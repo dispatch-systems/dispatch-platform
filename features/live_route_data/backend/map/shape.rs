@@ -1,6 +1,8 @@
 //! Project only what the current map needs. Neither an execution scan nor a stop's
 //! address tells us where the driver is now.
-use crate::api::types::{LiveDriver, LiveParcel, LivePoint, LiveRouteDetail, LiveStop};
+use crate::api::types::{
+    LiveDriver, LiveIssueKind, LiveParcel, LivePoint, LiveRouteDetail, LiveStop,
+};
 use dispatch_core::{Result, db::Store};
 use dispatch_cortex::{
     discovery::Scope,
@@ -224,6 +226,7 @@ pub(super) struct Driver {
     load: Load,
     pub readiness: Readiness,
     pub signals: Option<Vec<Value>>,
+    pub package_summary: Value,
     pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
     vin: Option<String>,
@@ -300,6 +303,7 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
                 load: Load::from(row),
                 readiness: Readiness::from(row, lists.finished_at),
                 signals: activity(row),
+                package_summary: packages.clone(),
                 enrichment: Arc::default(),
                 transporter,
                 vin: text(&row["vinNumber"])
@@ -391,18 +395,35 @@ pub(super) struct ShapedDetail {
     pub stop_tasks: HashMap<String, Vec<StopTaskRef>>,
 }
 
-fn parcel_status(task_state: Option<&str>, execution_status: Option<&str>) -> &'static str {
-    match task_state {
-        Some("DELIVERED") => "delivered",
-        Some("PICKED_UP") => "picked_up",
-        Some(
-            "UNDELIVERABLE" | "NOT_DELIVERED" | "BACK_TO_ORIGIN" | "DELIVERY_ATTEMPTED"
-            | "PICKUP_FAILED" | "REJECTED" | "RETURNED" | "LOST" | "DAMAGED" | "MISSING",
-        ) => "issue",
-        Some("YOU_ARE_NEXT" | "PENDING_PICKUP") => "left",
-        _ if execution_status == Some("COMPLETE") => "issue",
-        _ => "left",
-    }
+fn parcel_status(
+    state: Option<&str>,
+    execution: Option<&str>,
+    reason: Option<&str>,
+) -> (&'static str, Option<LiveIssueKind>) {
+    use LiveIssueKind::*;
+    // A successful reattempt supersedes any earlier failure. A missing scan can
+    // be the context on several different failed task states.
+    let kind = match state {
+        Some("DELIVERED") => return ("delivered", None),
+        Some("PICKED_UP") => return ("picked_up", None),
+        Some("YOU_ARE_NEXT" | "PENDING_PICKUP") => return ("left", None),
+        Some("MISSING" | "LOST") => Missing,
+        _ if matches!(
+            reason,
+            Some("OBJECT_MISSING" | "MISSING" | "PACKAGE_MISSING")
+        ) =>
+        {
+            Missing
+        }
+        Some("REATTEMPTABLE" | "DELIVERY_ATTEMPTED") => Reattemptable,
+        Some("NOT_DELIVERED" | "UNDELIVERABLE" | "REJECTED" | "DAMAGED") => Undeliverable,
+        Some("BACK_TO_ORIGIN" | "RETURNED" | "RETURNED_TO_STATION") => Returned,
+        Some("PICKUP_FAILED") => PickupFailed,
+        Some("FAILED" | "CANCELLED" | "CANCELED") => Other,
+        _ if matches!(execution, Some("ATTEMPTED" | "COMPLETE" | "FAILED")) => Other,
+        _ => return ("left", None),
+    };
+    ("issue", Some(kind))
 }
 
 fn animal_present(dog_risk: Option<&str>) -> bool {
@@ -421,7 +442,11 @@ fn parcel(
     shift: &ShiftCache,
 ) -> (LiveParcel, StopTaskRef) {
     let task = live.task;
-    let status = parcel_status(task.task_state.as_deref(), task.execution_status.as_deref());
+    let (status, exception) = parcel_status(
+        task.task_state.as_deref(),
+        task.execution_status.as_deref(),
+        task.state_context.as_deref(),
+    );
     let query = live
         .tr_id
         .map(|tr_id| dispatch_cortex::routes::TaskDetailQuery {
@@ -445,18 +470,10 @@ fn parcel(
         .zip(live.planned_longitude)
         .and_then(|(lat, lng)| LivePoint::at(lat, lng))
         .or_else(|| stop_position.cloned());
-    let reason = task.state_context.filter(|v| v != "NONE").or_else(|| {
-        if status == "issue" {
-            match task.task_state.as_deref() {
-                Some(state @ ("PICKUP_FAILED" | "MISSING" | "LOST" | "DAMAGED" | "REJECTED")) => {
-                    Some(state.to_owned())
-                }
-                _ => None,
-            }
-        } else {
-            None
-        }
-    });
+    let reason = task
+        .state_context
+        .filter(|v| v != "NONE")
+        .or_else(|| exception.and(task.task_state));
     let parcel = LiveParcel {
         id: task.task_id,
         tracking: task.tracking_id,
@@ -470,6 +487,7 @@ fn parcel(
         animal: animal_present(live.dog_risk.as_deref()),
         details_loaded,
         status,
+        exception,
         reason,
         start_at: task.window_start_at,
         end_at: task.window_end_at,
@@ -551,6 +569,16 @@ pub(super) fn detail(
         }
     }
     let mut stop_tasks = HashMap::new();
+    // A station return mirrors the exception at the delivery address. Keep
+    // customer return pickups and mixed stops, without a second issue at the depot.
+    for stop in &mut itinerary.stops {
+        if stop.dispatch_stop == Some(true) {
+            stop.tasks.retain(|p| {
+                p.task.task_type.as_deref() != Some("RETURN")
+                    && p.task.task_state.as_deref() != Some("PICKUP_FAILED")
+            });
+        }
+    }
     let stops = itinerary
         .stops
         .into_iter()

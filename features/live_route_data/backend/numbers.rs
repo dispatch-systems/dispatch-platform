@@ -10,7 +10,7 @@ use dispatch_core::foundation::{
     config::{Config, Site},
     crypto,
 };
-use dispatch_core::{Error, Result, server::http::input::Reply};
+use dispatch_core::{Error, Result, db::HOUSE_NUMBERS, server::http::input::Reply};
 use pmtiles::{
     AsyncPmTilesReader, Compression, FileBackend, MokaCache, PmTilesReader, TileCoord, TileType,
 };
@@ -77,7 +77,7 @@ async fn read(
         .get_or_try_init(|| async {
             let file = config
                 .environment_root()
-                .join("house-numbers")
+                .join(HOUSE_NUMBERS)
                 .join(format!("{version}.pmtiles"));
             AsyncPmTilesReader::new_with_path_and_cache(
                 file,

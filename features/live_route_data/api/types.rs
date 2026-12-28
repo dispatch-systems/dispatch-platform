@@ -130,6 +130,9 @@ pub struct LiveParcel {
     pub details_loaded: bool,
     pub status: &'static str,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub exception: Option<LiveIssueKind>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub start_at: Option<i64>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -205,10 +208,15 @@ pub struct LiveOverview {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub updated_at: i64,
     pub cursor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub base: Option<String>,
     pub loaded: usize,
     pub left: usize,
     pub completed: usize,
     pub issues: usize,
+    pub package_issues: usize,
+    pub refreshing: bool,
     pub routes: Option<Vec<LiveMapRoute>>,
 }
 
@@ -239,6 +247,37 @@ pub struct LiveMapStop {
     pub position: Option<LivePoint>,
     #[cfg_attr(feature = "ts", ts(type = "'left' | 'completed' | 'issue'"))]
     pub state: &'static str,
+    pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub exceptions: Option<Vec<LivePackageIssue>>,
+}
+
+#[derive(Clone, Copy, Serialize, PartialEq, Debug)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub enum LiveIssueKind {
+    Missing,
+    Reattemptable,
+    Undeliverable,
+    Returned,
+    PickupFailed,
+    Other,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+pub struct LivePackageIssue {
+    pub kind: LiveIssueKind,
+    pub tracking: Option<String>,
     pub reason: Option<String>,
 }
 

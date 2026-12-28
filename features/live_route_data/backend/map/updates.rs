@@ -41,7 +41,12 @@ impl Details {
             .map(|s| &mut s.detail)
     }
 
-    fn insert(&mut self, entry: Snapshot) {
+    fn insert(&mut self, mut entry: Snapshot) {
+        if let Some(previous) = self.0.iter_mut().find(|s| s.detail.id == entry.detail.id) {
+            entry.opened |= previous.opened;
+            *previous = entry;
+            return;
+        }
         if self.0.len() == CACHED_ROUTES {
             // Prefer the oldest unviewed entry. A full cache of interactive
             // results still allows tote capture without evicting a viewer.
