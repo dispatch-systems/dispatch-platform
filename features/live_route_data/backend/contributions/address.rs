@@ -160,7 +160,13 @@ fn street(line: &str) -> Option<String> {
     if let Some(d) = direction(words[0]) {
         words[0] = d;
     }
+    // Front Street is an address. A longer instruction ending in a street
+    // suffix, such as "park in back alley", must remain a veto.
+    let name_start = usize::from(direction(words[0]).is_some());
     for (index, word) in words[..end].iter().copied().enumerate() {
+        if matches!(word, "FRONT" | "BACK") && (index != name_start || end != index + 1) {
+            return None;
+        }
         if index > 0 && suffix(word).is_some()
             || designator(word)
             || matches!(
