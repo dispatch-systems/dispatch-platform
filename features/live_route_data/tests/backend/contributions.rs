@@ -37,6 +37,22 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     );
     data["addresses"][0]["address2"] = json!("unit 2");
     assert_eq!(write(&data), json!([[-121.0, 38.0, "", "", "", ""]]));
+    data["addresses"][0]["address2"] = json!("");
+    data["itineraryDetails"]["stops"][0]["tasks"][0]["addressTypeInfo"] =
+        json!("BUSINESS,STREET_DELIVERY");
+    for (line, city) in [
+        ("123 Example Loop Leave In Alley", "Example"),
+        ("123 Example Leave In Alley", "Example"),
+        ("123 Example Cove", "Example ATTN Jane Doe"),
+        ("123 Example Cove", "Example A.T.T.N. Someone"),
+        ("123 Example Dr", "Example gate access"),
+    ] {
+        data["addresses"][0]["address1"] = json!(line);
+        data["addresses"][0]["city"] = json!(city);
+        assert_eq!(write(&data), json!([[-121.0, 38.0, "", "", "", ""]]));
+    }
+    data["addresses"][0]["address1"] = json!("123 Example Road");
+    data["addresses"][0]["city"] = json!("Example");
     let mut foreign = task.clone();
     foreign["transporterId"] = json!("other");
     data["itineraryDetails"]["stops"] = json!([{"tasks":null},{},{"tasks":[foreign]}]);
@@ -58,6 +74,16 @@ fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
         let t = json!({"addressTypeInfo":format!("STREET_DELIVERY,{kind}")});
         serde_json::to_value(address(-121.0, 38.0, &a, &t)).unwrap()
     };
+    for line in ["123 Example Loop", "123 Example Cove", "123 Example Cv"] {
+        assert_eq!(
+            row("RESIDENTIAL", line, ""),
+            json!([-121.0, 38.0, line, "Example", "CA", "90000"])
+        );
+        assert_eq!(
+            row("BUSINESS", line, "STE 2"),
+            json!([-121.0, 38.0, line, "Example", "CA", "90000", "building"])
+        );
+    }
     for (kind, line, secondary) in [
         ("RESIDENTIAL", "123 Example Road Apt 42", ""),
         ("APARTMENT", "123 Example Road", "Unit 99"),

@@ -141,6 +141,36 @@ fn qualifier(text: &str, building: bool) -> Option<String> {
     }
 }
 
+fn instructions(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase().replace('.', "");
+    upper.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+        matches!(
+            word,
+            "GATE"
+                | "CODE"
+                | "ACCESS"
+                | "LOCKER"
+                | "ATTN"
+                | "ATTENTION"
+                | "DELIVER"
+                | "DELIVERY"
+                | "LEAVE"
+                | "PLEASE"
+                | "DOOR"
+                | "MAILBOX"
+                | "DROP"
+                | "BUZZ"
+                | "BUZZER"
+                | "CALL"
+                | "CONTACT"
+                | "PASSCODE"
+                | "PASSWORD"
+                | "INSTRUCTIONS"
+                | "RECIPIENT"
+        )
+    })
+}
+
 fn street(line: &str) -> bool {
     // Drop unstructured trailing text before it can reach the spool. The
     // worker independently parses and normalizes the primary address.
@@ -178,7 +208,7 @@ fn street(line: &str) -> bool {
     ) {
         end = words.next_back().unwrap_or("").trim_end_matches('.');
     }
-    const SUFFIXES: &str = "ALLEY ALY AVENUE AVE BOULEVARD BLVD CIRCLE CIR COURT CT CRESCENT CRES DRIVE DR EXPRESSWAY EXPY FREEWAY FWY HIGHWAY HWY LANE LN PARKWAY PKWY PLACE PL PLAZA PLZ ROAD RD SQUARE SQ STREET ST TERRACE TER TRAIL TRL TURNPIKE TPKE WAY";
+    const SUFFIXES: &str = "ALLEY ALY AVENUE AVE BOULEVARD BLVD CIRCLE CIR COURT CT CRESCENT CRES DRIVE DR EXPRESSWAY EXPY FREEWAY FWY HIGHWAY HWY LANE LN PARKWAY PKWY PLACE PL PLAZA PLZ ROAD RD SQUARE SQ STREET ST TERRACE TER TRAIL TRL TURNPIKE TPKE WAY LOOP COVE CV";
     let suffix = |s: &str| SUFFIXES.split_ascii_whitespace().any(|x| x == s);
     if !suffix(end) || words.clone().next().is_none() {
         return false;
@@ -188,15 +218,15 @@ fn street(line: &str) -> bool {
         if (index > 0 && suffix(word))
             || matches!(
                 word,
-                "GATE"
-                    | "CODE"
-                    | "ACCESS"
-                    | "LOCKER"
-                    | "ATTN"
-                    | "DELIVER"
-                    | "PLEASE"
-                    | "DOOR"
-                    | "MAILBOX"
+                "TRLR"
+                    | "APTS"
+                    | "FRT"
+                    | "FRONT"
+                    | "UPSTAIRS"
+                    | "DOWNSTAIRS"
+                    | "BASEMENT"
+                    | "BACK"
+                    | "GARAGE"
                     | "LOT"
                     | "REAR"
                     | "PMB"
@@ -295,7 +325,7 @@ fn address<'a>(x: f64, y: f64, a: &'a Value, t: &Value) -> Option<Row<'a>> {
     } else if !second.is_empty() {
         scope = Some(qualifier(&second.trim().to_ascii_uppercase(), building)?);
     }
-    if !street(&upper[..primary.len()]) {
+    if !street(&upper[..primary.len()]) || instructions(primary) || instructions(city) {
         return None;
     }
     Some(Row(x, y, primary, city, state, postal, scope))
