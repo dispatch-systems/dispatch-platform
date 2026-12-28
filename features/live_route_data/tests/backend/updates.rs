@@ -193,3 +193,23 @@ fn a_corrected_unit_at_the_same_grouped_stop_counts_as_a_routing_change() {
     let result = base.compare(Read::Opened(Some("version-1")), &next);
     assert!(result.skip && result.routing && !result.eta);
 }
+
+#[test]
+fn a_revised_plan_is_still_a_miss_but_not_an_eta_for_a_completed_or_issue_stop() {
+    for states in [["delivered", "delivered"], ["left", "issue"]] {
+        let mut base = grouped_stop();
+        let stop = &mut Arc::make_mut(&mut base.previous.detail).stops[0];
+        for (parcel, status) in stop.packages.iter_mut().zip(states) {
+            parcel.status = status;
+            parcel.executed_at = (status != "left").then_some(12);
+        }
+        let mut next = base.previous.clone();
+        Arc::make_mut(&mut next.detail).stops[0].planned_at = Some(11);
+        let result = base.compare(Read::Opened(Some("version-1")), &next);
+        let cache = super::super::ShiftCache::default();
+        cache.compared(result);
+        let stats: HashMap<_, _> = cache.health().into_iter().collect();
+        assert_eq!(stats["detail_would_miss"], 1);
+        assert_eq!(stats["detail_changed_eta"], 0, "{states:?}");
+    }
+}

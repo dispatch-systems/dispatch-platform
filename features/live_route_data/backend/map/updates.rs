@@ -179,9 +179,13 @@ impl Comparison {
                 || a.number != b.number
                 || a.address != b.address
                 || a.position != b.position;
-            // The stop list falls back to the planned time without an estimate.
+            // Match stopState in the map. Only remaining stops fall back to
+            // the plan. Completed and issue rows show an execution time.
             self.eta |= a.expected_at != b.expected_at
-                || (a.expected_at.is_none() && a.planned_at != b.planned_at);
+                || (b.expected_at.is_none()
+                    && a.planned_at != b.planned_at
+                    && b.packages.iter().any(|p| p.status == "left")
+                    && !b.packages.iter().any(|p| p.status == "issue"));
         }
         // Match by task, not position. A rescue can move an otherwise
         // unchanged package while another delivery completes.
