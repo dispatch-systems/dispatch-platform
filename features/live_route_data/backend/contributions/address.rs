@@ -59,7 +59,7 @@ fn instructions(value: &str, street_line: bool) -> bool {
                 | ["DO", "NOT"]
                 | ["IN" | "AT" | "TO", "FRONT" | "BACK"]
                 | ["BACK" | "FRONT" | "AT", "GATE"]
-                | ["BACK" | "FRONT", "LEFT" | "RIGHT"]
+                | ["BACK" | "FRONT", "LEFT" | "RIGHT" | "PORCH"]
                 | ["RING", "BELL" | "DOORBELL" | "THE" | "BUZZER"]
         )
     }) {
@@ -142,7 +142,7 @@ fn suffix(word: &str) -> Option<&'static str> {
 }
 
 // Keep the same canonical number and street key as the independent reader.
-fn street(line: &str) -> Option<String> {
+fn street(line: &str) -> Option<(String, bool)> {
     let (number, rest) = line.trim().split_once(' ')?;
     let digits = number
         .strip_suffix(|c: char| c.is_ascii_uppercase())
@@ -217,7 +217,10 @@ fn street(line: &str) -> Option<String> {
             return None;
         }
     }
-    Some(format!("{number}|{}", words.join(" ")))
+    // A compound name can also be a direction. Only independent address
+    // data can supply its text, even for a residential observation.
+    let confirm = end > name_start + 1 && matches!(words[name_start], "BACK" | "FRONT");
+    Some((format!("{number}|{}", words.join(" ")), confirm))
 }
 
 pub(super) fn address<'a>(x: f64, y: f64, a: &'a Value, t: &Value) -> Option<Row<'a>> {
@@ -298,9 +301,9 @@ pub(super) fn address<'a>(x: f64, y: f64, a: &'a Value, t: &Value) -> Option<Row
     if instructions(primary, true) || instructions(city, false) {
         return None;
     }
-    let mut key = street(&upper[..primary.len()])?;
-    if let Some(scope) = scope {
-        if scope.starts_with("SPC ") {
+    let (mut key, confirm) = street(&upper[..primary.len()])?;
+    if scope.is_some() || confirm {
+        if let Some(scope) = scope.filter(|s| s.starts_with("SPC ")) {
             key.push(' ');
             key.push_str(&scope);
         }
