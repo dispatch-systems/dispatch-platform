@@ -93,6 +93,14 @@ fn station_id_distinguishes_a_loadout_from_customer_issues_even_when_dispatch_is
     start["tasks"][1]["taskType"] = json!("DROP_OFF");
     assert_eq!(project(start.clone())[0].id, "origin");
     start["tasks"].as_array_mut().unwrap().pop();
+    for field in ["customerReturn", "customerReturnTaskFlag"] {
+        let mut failed = start.clone();
+        failed["tasks"][0][field] = json!(true);
+        failed["tasks"][0]["taskState"] = json!("PICKUP_FAILED");
+        let stops = project(failed);
+        assert_eq!(stops[0].id, "origin", "{field}");
+        assert_eq!(stops[0].packages[0].status, "issue");
+    }
     start["customerReturnStopFlag"] = json!(true);
     assert_eq!(project(start.clone())[0].id, "origin");
     start["customerReturnStopFlag"] = json!(false);
