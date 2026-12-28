@@ -42,6 +42,8 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
         json!("BUSINESS,STREET_DELIVERY");
     for (line, city) in [
         ("123 Example Loop Leave In Alley", "Example"),
+        ("123 Broadway Use Bus Loop", "Example"),
+        ("123 Example Loop", "Example Care Of Jane Doe"),
         ("123 Example Leave In Alley", "Example"),
         ("123 Example Cove", "Example ATTN Jane Doe"),
         ("123 Example Cove", "Example A.T.T.N. Someone"),
@@ -53,6 +55,20 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
     }
     data["addresses"][0]["address1"] = json!("123 Example Road");
     data["addresses"][0]["city"] = json!("Example");
+    data["itineraryDetails"]["stops"][0]["tasks"][0] = task.clone();
+    data["addresses"][0]["address1"] = json!("123 Front Street");
+    data["addresses"][0]["city"] = json!("South Gate");
+    assert_eq!(
+        write(&data),
+        json!([[
+            -121.0,
+            38.0,
+            "123 Front Street",
+            "South Gate",
+            "CA",
+            "90000"
+        ]])
+    );
     let mut foreign = task.clone();
     foreign["transporterId"] = json!("other");
     data["itineraryDetails"]["stops"] = json!([{"tasks":null},{},{"tasks":[foreign]}]);
@@ -81,7 +97,15 @@ fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
         );
         assert_eq!(
             row("BUSINESS", line, "STE 2"),
-            json!([-121.0, 38.0, line, "Example", "CA", "90000", "building"])
+            json!([
+                -121.0,
+                38.0,
+                crypto::sha(if line.ends_with("Loop") {
+                    "123|EXAMPLE LOOP|EXAMPLE|CA|90000"
+                } else {
+                    "123|EXAMPLE CV|EXAMPLE|CA|90000"
+                })
+            ])
         );
     }
     for (kind, line, secondary) in [
@@ -101,11 +125,7 @@ fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
             json!([
                 -121.0,
                 38.0,
-                "123 Example Road",
-                "Example",
-                "CA",
-                "90000",
-                "building"
+                "cae0ace8f2b91424b4481290238c526134cc02062ad4524dc714db2a5d190fef"
             ])
         );
     }
@@ -118,11 +138,7 @@ fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
             json!([
                 -121.0,
                 38.0,
-                "123 Example Road",
-                "Example",
-                "CA",
-                "90000",
-                "SPC 12A"
+                "22d04559205b91705fef8802557292109aa3fdd107fcbb77df291807ef2b30ab"
             ])
         );
     }
@@ -143,5 +159,26 @@ fn shared_buildings_drop_units_and_spaces_require_explicit_identifiers() {
         ("UNKNOWN", "123 Example Road", ""),
     ] {
         assert_eq!(row(kind, line, secondary), Value::Null);
+    }
+}
+
+#[test]
+fn common_building_tokens_use_the_offline_reader_spelling() {
+    let task = json!({"addressTypeInfo":"RESIDENTIAL,STREET_DELIVERY"});
+    for (second, expected) in [
+        (
+            "Apt 4",
+            "124f6af8ebeb5a26a1e255256a232db906fb2a85be31700cea3e77bc629f165f",
+        ),
+        (
+            "Space 42",
+            "dd028721ef90601501bdec58f9f5f3806d34e3ffc5d5ab37b4e7c6e3424e380a",
+        ),
+    ] {
+        let a = json!({"address1":"123 North Orchard Road","address2":second,"city":"Example","state":"OR","postalCode":"97000-1234"});
+        assert_eq!(
+            serde_json::to_value(address(-121.0, 38.0, &a, &task)).unwrap(),
+            json!([-121.0, 38.0, expected])
+        );
     }
 }

@@ -271,10 +271,12 @@ the environment root for an approved source. Nothing provisions it by default.
 When Live Routes already receives a route detail, a bounded background writer can
 save the latest completed delivery observations by local day and hashed itinerary.
 It uses only the task's planned geocode and street address fields. For businesses
-and apartments it drops the secondary identifier and adds a building marker.
-An explicit mobile-home space can carry a normalized SPC identifier. Both need
-independent verification on the same building. Unsupported deliveries retain
-only the pin as a veto. Install the worker that reads the optional seventh field
+and apartments it removes secondary identifiers. For mobile homes it includes
+only an explicit space identifier in the address comparison. Each of these new
+categories stores a planned point and a fingerprint of the normalized address.
+The worker must match the fingerprint to an independent address on that roof.
+Fingerprints are sensitive. Unsupported deliveries retain only the pin as a veto.
+Install the worker that reads the new three-field rows
 before enabling this writer. No new provider read runs for this. A busy or unavailable
 writer may miss a provisional observation. No viewer waits for it.
 The offline exporter reads closed local days, expires the spool and replaces
