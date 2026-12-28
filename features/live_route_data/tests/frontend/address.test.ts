@@ -55,8 +55,8 @@ const address = {
   local: false,
 };
 const at = (fields: Fields, x = 150) => ({ geometry: [9, 4 * x, 600], fields });
-const labels = (n: string) => ({
-  ...tile('housenumber', [{ geometry: [9, 1200, 1200], fields: { housenumber: n } }]),
+const labels = (n: string, x = 150) => ({
+  ...tile('housenumber', [{ geometry: [9, 8 * x, 1200], fields: { housenumber: n } }]),
   y: 32768,
 });
 const addresses = (...items: Feature[]) => ({ ...tile('address', items), y: 16384 });
@@ -80,14 +80,36 @@ test('a click anywhere inside a single roof selects its matching address, indepe
   assert.deepEqual(streetTile(0, 0), { x: 8192, y: 8192, point: { x: 0, y: 0 } });
 });
 
-test('a missing number, disagreement, unit, near-wall point or additional address blocks copying', () => {
+test('an isolated point just inside a wall needs a matching number well inside the house', () => {
+  const hit = select({ x: 120, y: 150 })!;
+  const edge = addresses(at(address, 199));
+  const expected = { street: '12 Example St', locality: 'Test, OR 97000' };
+  assert.deepEqual(hit.resolve([edge], [labels('12')]), expected);
+  assert.equal(hit.resolve([edge], [labels('12', 101)]), undefined);
+  assert.equal(hit.resolve([edge], [labels('13')]), undefined);
+  assert.equal(hit.resolve([edge], []), undefined);
+  // At the equator five source units measure just under three metres.
+  const withNeighbor = (left: number) => {
+    const neighbor = { geometry: [9, 2 * left, 200, 26, 200, 0, 0, 200, 199, 0, 15] };
+    const choose = buildings({ ...tile('building', [roof, neighbor]), y: 8192 });
+    return choose({ x: 120, y: 150 })!.resolve([edge], [labels('12')]);
+  };
+  assert.equal(withNeighbor(200), undefined);
+  assert.equal(withNeighbor(204), undefined);
+  assert.deepEqual(withNeighbor(205), expected);
+});
+
+test('a missing number, disagreement, unit, boundary point or additional address blocks copying', () => {
   const hit = select({ x: 150, y: 150 })!;
   const a = addresses(at(address));
   assert.equal(hit.resolve([a], []), undefined);
   assert.equal(hit.resolve([a], [labels('13')]), undefined);
   for (const data of [
     addresses(),
-    addresses(at(address, 101)),
+    addresses(at(address, 100)),
+    addresses(at(address, 200)),
+    addresses(at(address, 201)),
+    addresses(at(address, 101), at({ local: true })),
     addresses(at(address), at({ local: true })),
     addresses(at(address), at(address, 158)),
     addresses(at(address), at({ ...address, street: 'Another St', local: true })),

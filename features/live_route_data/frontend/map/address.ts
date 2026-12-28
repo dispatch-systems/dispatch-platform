@@ -9,6 +9,8 @@ export type Tile = { x: number; y: number; data: ArrayBuffer };
 // Everything is measured in the original 4096-unit street tile. Do not use
 // the screen's symbol positions, which vary with label collision and zoom.
 const extent = 4096;
+// Projection onto a diagonal edge can leave a rounding error even for an exact hit.
+const edgeTolerance = extent * Number.EPSILON * 2;
 
 function inside(p: Point, rings: Outline) {
   let result = false;
@@ -126,7 +128,15 @@ export function buildings(tile: Tile) {
     // Never decide from a clipped outline or an incomplete ring of nearby points.
     if (left <= margin || top <= margin || right >= extent - margin || bottom >= extent - margin)
       return;
-    const unshared = (q: Point) => !outlines.some((b) => b !== building && contains(b, q));
+    const clearOfNeighbors = (q: Point, distance = 0) =>
+      !outlines.some(
+        (b) =>
+          b !== building &&
+          inBounds(b.box, q, distance) &&
+          (inside(q, b.shape) || (distance > 0 && nearWall(q, b.shape, distance))),
+      );
+    const clearance = 3 * margin;
+    const roomForClearance = Math.min(left, top, extent - right, extent - bottom) > clearance;
     function tiles(scale: number) {
       const result: Point[] = [];
       for (
@@ -151,18 +161,33 @@ export function buildings(tile: Tile) {
       numbers: tiles(4),
       resolve(addresses: Tile[], numbers: Tile[]) {
         const candidates: PointFeature[] = [];
+        let needsInteriorLabel = false;
         for (const q of details(addresses, 2, 'address')) {
           if (!inBounds(building.box, q, margin)) continue;
-          if (nearWall(q, building.shape, margin)) return;
-          if (!contains(building, q)) continue;
-          if (!unshared(q)) return;
+          const near = nearWall(q, building.shape, margin);
+          if (!contains(building, q)) {
+            if (near) return;
+            continue;
+          }
+          // A point near the inside wall can still identify an isolated house.
+          // Never extend the outline, cross a courtyard or accept a point on the edge.
+          if (near) {
+            if (
+              !roomForClearance ||
+              building.shape.length !== 1 ||
+              nearWall(q, building.shape, edgeTolerance)
+            )
+              return;
+            needsInteriorLabel = true;
+          }
+          if (!clearOfNeighbors(q, near ? clearance : 0)) return;
           candidates.push(q);
         }
         if (!candidates.length) return;
         const labels = [...base, ...details(numbers, 4, 'housenumber')].filter((q) =>
           contains(building, q),
         );
-        if (!labels.length || labels.some((q) => !unshared(q))) return;
+        if (!labels.length || labels.some((q) => !clearOfNeighbors(q))) return;
         const { number, street, city, state, zip } = candidates[0]!.properties;
         if (!number || !street || !city || !state || !zip) return;
         // A second provider can corroborate an address. Multiple units, any
@@ -181,6 +206,14 @@ export function buildings(tile: Tile) {
           return;
         const key = (n: unknown) => String(n).toUpperCase().replaceAll(' ', '');
         if (labels.some((q) => key(q.properties.housenumber) !== key(number))) return;
+        if (
+          needsInteriorLabel &&
+          (labels.length > 2 ||
+            !labels.some(
+              (q) => !nearWall(q, building.shape, margin) && clearOfNeighbors(q, margin),
+            ))
+        )
+          return;
         return { street: number + ' ' + street, locality: city + ', ' + state + ' ' + zip };
       },
     };

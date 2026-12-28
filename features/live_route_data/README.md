@@ -204,9 +204,13 @@ Right-click or long-press a building at street level to copy its address. The ma
 original zoom-14 outline, then just the intersecting number and address tiles. Address points
 are at zoom 15 in the same archive. Only the authenticated Live Routes map endpoint
 (`/api/dsp/live-routes/addresses/{version}/{x}/{y}`, no-store) reads that layer.
-A number from either map source suffices if every label in the building agrees. A point within
-one metre of a wall, a clipped or shared outline, repeated address in one source region, unit,
-missing field or conflicting point prevents copying. The lookup never snaps to a neighbor.
+A number from either map source suffices if every label in the building agrees. A point
+within one metre of a wall blocks copying unless it is strictly inside a complete, simple
+outline, more than three metres from another building, with a matching number more than
+one metre inside. The exception requires room to check the surrounding buildings in the
+original tile and at most two labels. A point on the wall, a clipped or shared outline,
+a repeated address in one source region, a unit, missing data or conflicting points still
+prevent copying. The lookup never snaps to a neighbor.
 The match uses public datasets, which can include incorrect or outdated address information.
 
 Build outside the server and checkout, on a machine with ample temporary disk space. From the
