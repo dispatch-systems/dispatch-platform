@@ -330,14 +330,21 @@ impl ShiftCache {
     }
 
     /// Updates a cached `LiveRouteDetail` in place with newly fetched details for one stop.
-    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) {
+    pub(super) fn fill_stop(stop: &mut LiveStop, stop_details: &LiveStopDetails) -> bool {
+        let mut changed = false;
         let by_id: HashMap<&str, &LiveParcelDetails> = stop_details
             .parcels
             .iter()
             .map(|p| (p.id.as_str(), p))
             .collect();
         for parcel in &mut stop.packages {
-            if let Some(extra) = by_id.get(parcel.id.as_str()) {
+            if let Some(extra) = by_id.get(parcel.id.as_str())
+                && (!parcel.details_loaded
+                    || parcel.notes != extra.notes
+                    || parcel.access_codes != extra.access_codes
+                    || (extra.tote.is_some() && parcel.tote != extra.tote))
+            {
+                changed = true;
                 if extra.tote.is_some() {
                     parcel.tote = extra.tote.clone();
                 }
@@ -346,6 +353,7 @@ impl ShiftCache {
                 parcel.details_loaded = true;
             }
         }
+        changed
     }
 
     pub(super) fn has_room(&self) -> bool {

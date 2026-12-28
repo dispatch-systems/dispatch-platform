@@ -97,6 +97,34 @@ async fn stand_in(responses: Vec<String>) -> (SignedIn, tokio::task::JoinHandle<
     stand_in_with(responses, || {}).await
 }
 
+async fn accept_request(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let mut headers = Vec::new();
+    while !headers.ends_with(b"\r\n\r\n") {
+        headers.push(stream.read_u8().await.unwrap());
+    }
+    if let Some(len) = String::from_utf8_lossy(&headers).lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
+    }) && len > 0
+    {
+        let mut body = vec![0u8; len];
+        stream.read_exact(&mut body).await.unwrap();
+        if headers.starts_with(b"POST /operations/execution/api/transporters/locationUpdate ") {
+            let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(payload["transporterIds"], json!(["driver-1", "driver-2"]));
+            assert!(
+                payload["serviceAreaId"]
+                    .as_str()
+                    .is_some_and(|id| !id.is_empty())
+            );
+        }
+    }
+    stream
+}
+
 async fn stand_in_with(
     responses: Vec<String>,
     mut before_reply: impl FnMut() + Send + 'static,
@@ -105,32 +133,7 @@ async fn stand_in_with(
     let origin = format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port());
     let server = tokio::spawn(async move {
         for response in responses {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                headers.push(stream.read_u8().await.unwrap());
-            }
-            if let Some(len) = String::from_utf8_lossy(&headers).lines().find_map(|line| {
-                let (name, value) = line.split_once(':')?;
-                name.eq_ignore_ascii_case("content-length")
-                    .then(|| value.trim().parse::<usize>().ok())
-                    .flatten()
-            }) && len > 0
-            {
-                let mut body = vec![0u8; len];
-                stream.read_exact(&mut body).await.unwrap();
-                if headers
-                    .starts_with(b"POST /operations/execution/api/transporters/locationUpdate ")
-                {
-                    let payload: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                    assert_eq!(payload["transporterIds"], json!(["driver-1", "driver-2"]));
-                    assert!(
-                        payload["serviceAreaId"]
-                            .as_str()
-                            .is_some_and(|id| !id.is_empty())
-                    );
-                }
-            }
+            let mut stream = accept_request(&listener).await;
             before_reply();
             stream.write_all(response.as_bytes()).await.unwrap();
         }
@@ -227,6 +230,47 @@ async fn throttling_and_cancelling_its_cooldown_keep_the_reader_until_its_connec
             .is_err()
     );
     assert!(held.native.is_none());
+}
+
+#[tokio::test]
+async fn a_stalled_itinerary_counts_as_a_provider_failure_before_the_map_deadline() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let session = SignedIn {
+        origin: format!("http://{FIXTURE}:{}", listener.local_addr().unwrap().port()),
+        cookies: Vec::new(),
+        user_agent: "Fixture".into(),
+    };
+    let mut reader = Native::new(&session).unwrap();
+    let traffic = routes::Traffic::default();
+    reader.measure_into(&traffic);
+    let scope = routes::fixture(&request()).unwrap().lists.scope;
+    let until = Instant::now() + Duration::from_secs(6);
+    let read = tokio::time::timeout_at(
+        until,
+        reader.read_one(&scope, &authorized, "itinerary-1", "driver-1", until),
+    );
+    tokio::pin!(read);
+    let stalled = async {
+        let mut page = accept_request(&listener).await;
+        let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+        page.write_all(response(200, None, key).as_bytes())
+            .await
+            .unwrap();
+        accept_request(&listener).await
+    };
+    let _open = tokio::select! {
+        stream = stalled => stream,
+        _ = &mut read => panic!("itinerary never reached the provider"),
+    };
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(7)).await;
+    assert!(
+        matches!(read.await, Ok(Err(Failure::Unavailable(err))) if err.is(Code::ProviderUnavailable))
+    );
+    let counts: std::collections::HashMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(counts["itinerary_requests"], 1);
+    assert_eq!(counts["native_failures"], 1);
+    assert_eq!(counts["native_interrupted"], 0);
 }
 
 #[tokio::test]

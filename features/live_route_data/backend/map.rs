@@ -35,7 +35,7 @@ use std::{
 };
 use tokio::{
     sync::{Mutex as AsyncMutex, Notify},
-    time::timeout_at,
+    time::{Instant, timeout_at},
 };
 
 pub(crate) const SWITCH: &str = "live_route_data.map";
@@ -385,7 +385,7 @@ pub(crate) async fn detail(
         });
         let gate = attempt.clone();
         let check = move || gate.clone().revalidate();
-        let answer = timeout_at(until, roster.open(&id, &check))
+        let answer = timeout_at(until, roster.open(&id, &check, until))
             .await
             .map_err(|_| unavailable())?;
         match attempt.replacement.get() {
@@ -459,7 +459,7 @@ pub(crate) async fn stop_details(
         let check = move || gate.clone().revalidate();
         let answer = timeout_at(until, async {
             if !roster.has_route_index(&id) {
-                roster.open(&id, &check).await?;
+                roster.open(&id, &check, until).await?;
             }
             let (rms_route_id, tasks) =
                 roster.route_stop_tasks(&id, &stop_id).ok_or_else(missing)?;
@@ -468,7 +468,7 @@ pub(crate) async fn stop_details(
                 return Ok(roster.shift.stop_details(&stop_id, &tasks));
             };
             roster
-                .fetch_stop_details(&id, &stop_id, &rms_route_id, &tasks, &check)
+                .fetch_stop_details(&id, &stop_id, &rms_route_id, &tasks, &check, until)
                 .await
         })
         .await
@@ -601,7 +601,7 @@ enum BgStep<T> {
     TimedOut,
 }
 
-async fn bg_step<T, F>(day: &Day, fut: F) -> BgStep<T>
+async fn bg_step<T, F>(day: &Day, deadline: Instant, fut: F) -> BgStep<T>
 where
     F: std::future::Future<Output = T>,
 {
@@ -609,7 +609,6 @@ where
     if day.interactive_waiters.load(Ordering::Acquire) > 0 {
         return BgStep::Cancelled;
     }
-    let deadline = tokio::time::Instant::now() + BG_STEP_DEADLINE;
     tokio::select! {
         biased;
         _ = notified => BgStep::Cancelled,
@@ -673,11 +672,13 @@ async fn snapshot_one_route(
         if native.gate_constrained(&roster.scope) {
             return SnapshotOutcome::Stop;
         }
+        let until = Instant::now() + BG_STEP_DEADLINE;
         let res = match bg_step(
             day,
+            until,
             roster.protection.itineraries.run(
                 &driver.enrichment,
-                native.read_one(&roster.scope, &check, route_id, transporter),
+                native.read_one(&roster.scope, &check, route_id, transporter, until),
             ),
         )
         .await
@@ -765,11 +766,13 @@ async fn snapshot_batches(
             if native.gate_constrained(&roster.scope) {
                 return SnapshotOutcome::Stop;
             }
+            let until = Instant::now() + BG_STEP_DEADLINE;
             let res = match bg_step(
                 day,
+                until,
                 roster.protection.tasks.run(
                     &driver.enrichment,
-                    native.read_task_details(&roster.scope, check, &rms_route_id, chunk),
+                    native.read_task_details(&roster.scope, check, &rms_route_id, chunk, until),
                 ),
             )
             .await
@@ -941,12 +944,15 @@ impl Roster {
             && let Some(detail) = cached.iter_mut().find(|r| r.id == id)
         {
             let detail = Arc::make_mut(detail);
-            detail.cursor = dispatch_core::foundation::crypto::id("route").unwrap_or_default();
+            let mut changed = false;
             for stop in &mut detail.stops {
                 if let Some(tasks) = route.stops.get(&stop.id) {
                     let extras = self.shift.stop_details(&stop.id, tasks);
-                    ShiftCache::fill_stop(stop, &extras);
+                    changed |= ShiftCache::fill_stop(stop, &extras);
                 }
+            }
+            if changed {
+                detail.cursor = dispatch_core::foundation::crypto::id("route").unwrap_or_default();
             }
         }
     }
@@ -958,8 +964,8 @@ impl Roster {
                 .stops
                 .iter_mut()
                 .find(|s| s.id == stop_details.stop_id)
+            && ShiftCache::fill_stop(stop, stop_details)
         {
-            ShiftCache::fill_stop(stop, stop_details);
             Arc::make_mut(entry).cursor =
                 dispatch_core::foundation::crypto::id("route").unwrap_or_default();
         }
@@ -971,7 +977,12 @@ impl Roster {
         self.shift.clear();
     }
 
-    async fn open(&self, id: &str, check: &routes::Authority) -> Result<Arc<LiveRouteDetail>> {
+    async fn open(
+        &self,
+        id: &str,
+        check: &routes::Authority,
+        until: Instant,
+    ) -> Result<Arc<LiveRouteDetail>> {
         let mut selected = self.selected.lock().await;
         if let Some(detail) = self.cached(id) {
             check().await?;
@@ -995,7 +1006,7 @@ impl Roster {
                 .itineraries
                 .run(
                     &driver.enrichment,
-                    native.read_one(&self.scope, check, id, &driver.transporter),
+                    native.read_one(&self.scope, check, id, &driver.transporter, until),
                 )
                 .await
             {
@@ -1037,6 +1048,7 @@ impl Roster {
         rms_route_id: &str,
         tasks: &[shape::StopTaskRef],
         check: &routes::Authority,
+        until: Instant,
     ) -> Result<LiveStopDetails> {
         let mut selected = self.selected.lock().await;
         // Re-check after acquiring the lock: another viewer may have fetched this stop already.
@@ -1059,7 +1071,7 @@ impl Roster {
                 .tasks
                 .run(
                     &driver.enrichment,
-                    native.read_task_details(&self.scope, check, rms_route_id, chunk),
+                    native.read_task_details(&self.scope, check, rms_route_id, chunk, until),
                 )
                 .await
             {

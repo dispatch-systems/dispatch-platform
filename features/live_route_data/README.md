@@ -151,8 +151,10 @@ the dashboard read cache or browser.
   stop order returns the full route. The client retries a mismatched patch once
   without a cursor. A hydrated tote or note gets a fresh cursor too.
   Viewers share transient failures per load and endpoint with a one-second retry
-  delay doubling to 15 seconds. Three different loads failing on an endpoint
-  within 30 seconds pause it for 15 seconds. The next demand tests recovery.
+  delay doubling to 15 seconds. Provider failures on three distinct loads in
+  30 seconds pause that endpoint for 15 seconds. In-flight network timeouts count.
+  Admission waits and viewer cancellation do not. Success or an invalid response
+  resets the sequence. The next demand after the pause tests recovery.
   A rejected session stops detail work until the next successful list publication.
 - `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
   for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.
