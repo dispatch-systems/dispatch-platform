@@ -42,16 +42,22 @@ fn qualifier(text: &str, building: bool) -> Option<String> {
     }
 }
 
-fn instructions(value: &str) -> bool {
+fn instructions(value: &str, street_line: bool) -> bool {
     let upper = value.to_ascii_uppercase().replace('.', "");
     let words = upper
         .split(|c: char| !c.is_ascii_alphabetic())
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>();
+    // Only a parsed street may use Ring as its name.
+    if !street_line && words.contains(&"RING") {
+        return true;
+    }
     if words.windows(2).any(|pair| {
         matches!(
             pair,
             ["CARE", "OF"]
+                | ["DO", "NOT"]
+                | ["IN" | "AT" | "TO", "FRONT" | "BACK"]
                 | ["BACK" | "FRONT" | "AT", "GATE"]
                 | ["RING", "BELL" | "DOORBELL" | "THE" | "BUZZER"]
         )
@@ -160,15 +166,17 @@ fn street(line: &str) -> Option<String> {
     if let Some(d) = direction(words[0]) {
         words[0] = d;
     }
-    // Front Street is an address. A longer instruction ending in a street
-    // suffix, such as "park in back alley", must remain a veto.
+    // Front Street and Back Bay Road start with a name. A position after
+    // other words may be an instruction such as "park in back alley".
     let name_start = usize::from(direction(words[0]).is_some());
     for (index, word) in words[..end].iter().copied().enumerate() {
         let positional = word
             .split(['-', '\''])
-            .any(|w| matches!(w, "FRONT" | "BACK"));
+            .any(|w| matches!(w, "FRONT" | "BACK" | "RING"));
         if positional
-            && (!matches!(word, "FRONT" | "BACK") || index != name_start || end != index + 1)
+            && (index != name_start
+                || !matches!(word, "FRONT" | "BACK" | "RING")
+                || (word == "RING" && end != index + 1))
         {
             return None;
         }
@@ -286,7 +294,7 @@ pub(super) fn address<'a>(x: f64, y: f64, a: &'a Value, t: &Value) -> Option<Row
     } else if !second.is_empty() {
         scope = Some(qualifier(&second.trim().to_ascii_uppercase(), building)?);
     }
-    if instructions(primary) || instructions(city) {
+    if instructions(primary, true) || instructions(city, false) {
         return None;
     }
     let mut key = street(&upper[..primary.len()])?;

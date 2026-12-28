@@ -74,7 +74,21 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
         write(&data),
         json!([[-121.0, 38.0, "123 Ring Road", "South Gate", "CA", "90000"]])
     );
+    for line in [
+        "123 Back Bay Road",
+        "123 N Back Bay Road",
+        "123 Front Range Drive",
+    ] {
+        data["addresses"][0]["address1"] = json!(line);
+        assert_eq!(
+            write(&data),
+            json!([[-121.0, 38.0, line, "South Gate", "CA", "90000"]])
+        );
+    }
     for (line, city) in [
+        ("123 Example Road", "Example Do Not Ring"),
+        ("123 Example Road", "Example ring"),
+        ("123 Do Not Ring Road", "Example"),
         ("123 Ring Road", "Example Meet At Back Gate"),
         ("123 Park In Back Alley", "Example"),
         ("123 Park In Back-Right Alley", "Example"),
