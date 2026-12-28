@@ -375,6 +375,7 @@ uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output 
   to the filename without the extension (first 16 hex digits of SHA-256). Restart the server.
   For an update, install a new file before switching versions. Never overwrite a served
   archive. To roll back, restore the previous setting and restart. Unset it to disable.
+  Backups leave these files out, so install one again on a restored server.
 - A successful tile has type `application/vnd.mapbox-vector-tile` and is gzip encoded
   unless empty. An unknown version or invalid coordinate gives 404. An unavailable archive
   or a full read pool gives 503. Both errors are uncached.
