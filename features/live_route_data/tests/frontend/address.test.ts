@@ -279,3 +279,61 @@ test('a partial private refresh at an edge cannot win over a complete public poi
     { name: 'AbortError' },
   );
 });
+
+const park = {
+  number: '12',
+  street: 'EXAMPLE ST',
+  city: 'TEST',
+  state: 'OR',
+  zip: '97000',
+  parkNumber: '5200',
+  parkStreet: 'N MAIN RD',
+};
+
+test('a verified park address changes only the copy text at its exact public point', () => {
+  const hit = select({ x: 130, y: 145 })!;
+  const base = addresses(at(address, 150.5));
+  const prefer = (...items: Feature[]) => ({ ...base, extra: tile('park', items).data });
+  const match = at(park, 150.5);
+  const shared = prefer(match);
+  assert.deepEqual(hit.resolve([shared], [labels('12')]), {
+    street: '5200 N MAIN RD SPC 12',
+    locality: 'Test, OR 97000',
+  });
+  assert.equal(hit.resolve([shared], [labels('5200')]), undefined);
+  assert.equal(hit.resolve([{ ...addresses(), extra: shared.extra }], [labels('12')]), undefined);
+  const plain = '12 Example St';
+  for (const stale of [
+    prefer(at(park)),
+    prefer(match, match),
+    ...Object.keys(park).map((key) => prefer(at({ ...park, [key]: '' }, 150.5))),
+    prefer(at({ ...park, street: 'ANOTHER RD' }, 150.5)),
+    prefer(at({ ...park, zip: '97001' }, 150.5)),
+    prefer(at({ ...park, parkNumber: '5.2' }, 150.5)),
+  ])
+    assert.equal(hit.resolve([stale], [labels('12')])?.street, plain);
+  assert.equal(hit.resolve([shared, { ...addresses(), x: 1 }], [labels('12')])?.street, plain);
+  assert.equal(hit.resolve([base], [labels('12')])?.street, plain);
+});
+
+test('nearby keeps the public distance, honors vetoes and drops park text on a partial refresh', async () => {
+  const extra = tile('park', [point(22, 1800, park)]).data;
+  const lookup = (complete: boolean, conflict = false) =>
+    nearby(
+      degrees(32),
+      latitude(1800),
+      async (x, y) => {
+        if (x !== center)
+          return { ...addresses(), x, y, extra: complete ? new ArrayBuffer(0) : undefined };
+        const items = [point(22, 1800)];
+        if (conflict) items.push(point(22, 1800, { ...address, number: '13' }));
+        return { ...addresses(...items), x, y, extra };
+      },
+      signal,
+    );
+  const result = await lookup(true);
+  assert.equal(result?.street, '5200 N MAIN RD SPC 12');
+  assert.equal(result?.nearby?.feet, 10);
+  assert.equal((await lookup(false))?.street, '12 Example St');
+  assert.equal(await lookup(true, true), undefined);
+});
