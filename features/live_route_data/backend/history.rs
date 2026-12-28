@@ -78,6 +78,11 @@ pub(crate) async fn read(state: Arc<State>, input: Input, access: PlatformOwner)
 fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Reply> {
     let file = root.join("history.sqlite");
     if !file.try_exists().map_err(|_| unavailable())? {
+        ensure(
+            matches!(view, View::Summary),
+            "map_history_unavailable",
+            503,
+        )?;
         return Ok(Reply::json(
             json!({"days": [], "fixture": fixture, "base":base}),
         ));
@@ -94,6 +99,11 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
         .optional()
         .map_err(|_| unavailable())?;
     let Some(last) = latest else {
+        ensure(
+            matches!(view, View::Summary),
+            "map_history_unavailable",
+            503,
+        )?;
         return Ok(Reply::json(json!({"days": [],"base":base})));
     };
     let current: Value = serde_json::from_str(&last).map_err(|_| unavailable())?;
@@ -123,7 +133,12 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
                  ORDER BY name,id LIMIT ?3 OFFSET ?4"
             ).map_err(|_| unavailable())?;
             let mut rows = query
-                .query(rusqlite::params![state, search, PAGE + 1, offset])
+                .query(rusqlite::params![
+                    state,
+                    search,
+                    (PAGE + 1) as i64,
+                    offset as i64
+                ])
                 .map_err(|_| unavailable())?;
             let mut areas = Vec::new();
             while let Some(row) = rows.next().map_err(|_| unavailable())? {
@@ -141,7 +156,7 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             let data: Vec<u8> = tx
                 .query_row(
                     "SELECT data FROM details WHERE id=?1 AND length(data)<=4000000",
-                    [id],
+                    [id as i64],
                     |r| r.get(0),
                 )
                 .optional()

@@ -1,6 +1,6 @@
 import { useState, useRef, type ReactNode, type PointerEvent } from 'react';
 import { Plus, Minus, Maximize, ChevronsLeftRight } from 'lucide-react';
-import { frame, origin, type Frame } from './viewport.js';
+import { frame, origin, type Frame } from './frame.js';
 import { date } from './model.js';
 
 export function Viewport({
@@ -36,15 +36,10 @@ export function Viewport({
       dy = e.clientY - hit.y;
     if (!hit.moving && Math.hypot(dx, dy) < 5) return;
     if (!hit.moving) e.currentTarget.setPointerCapture(hit.id);
+    const aspect = street ? 1 : 1080 / 635;
+    const height = Math.min(e.currentTarget.clientHeight, e.currentTarget.clientWidth / aspect);
     hit.moving = ignore.current = true;
-    set(
-      frame(
-        hit.origin,
-        hit.origin.zoom,
-        dx / e.currentTarget.clientWidth,
-        dy / e.currentTarget.clientHeight,
-      ),
-    );
+    set(frame(hit.origin, hit.origin.zoom, dx / (height * aspect), dy / height));
   }
   function end(e: PointerEvent<HTMLDivElement>) {
     if (drag.current?.id === e.pointerId) drag.current = undefined;

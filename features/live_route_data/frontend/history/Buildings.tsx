@@ -7,7 +7,7 @@ import { sampleArea, sampleBlock } from './demo.js';
 import { amount, at, change, date, labels, percent, type Period } from './model.js';
 import { Rows, Segments } from './common.js';
 import { Viewport } from './Viewport.js';
-import { frame, origin, type Frame } from './viewport.js';
+import { frame, origin, type Frame } from './frame.js';
 
 const palette = ['#fcd091', '#a9ccfc', '#91dcbb', '#dae2eb', '#60df9f', '#ffada8', '#c5b5f8'];
 const names = ['Neither', 'Number only', 'Copyable', 'Not measured', 'Gained', 'Lost', 'Corrected'];

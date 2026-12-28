@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { fixture } from '../../../../core/shell/tests/support/support.js';
+
+test('map history is owner-only, scoped to one requested tile, and withdrawn with the shared generation', async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const owner = await f.client();
+  const member = await f.client('member@dispatch.test');
+  const path = '/api/platform/map-data';
+  const root = join(f.root, 'data/preview/route-maps');
+  const shared = join(root, 'shared');
+  mkdirSync(shared, { recursive: true });
+  const { base } = await owner.read(path);
+  const version = 'a'.repeat(32);
+  const active = { base, version, edition: 'demo', bounds: [1, 1, 2, 2] };
+  const publish = (bounds: number[]) =>
+    writeFileSync(join(shared, 'current.json'), JSON.stringify({ ...active, bounds }));
+  publish(active.bounds);
+  f.database('data/preview/route-maps/history.sqlite', (db) => {
+    db.exec(
+      'CREATE TABLE days(day TEXT PRIMARY KEY,report TEXT); CREATE TABLE cells(id INTEGER PRIMARY KEY,state TEXT,name TEXT,series TEXT); CREATE TABLE details(id INTEGER PRIMARY KEY,data BLOB)',
+    );
+    const day = '2026-12-22';
+    db.prepare('INSERT INTO days VALUES(?,?)').run(
+      day,
+      JSON.stringify({ day, shared: version, base, edition: 'demo', stamp: [54321] }),
+    );
+    db.prepare('INSERT INTO cells VALUES(?,?,?,?)').run(
+      12,
+      'CA',
+      'Sample area',
+      JSON.stringify([[day, 1, 1, 1]]),
+    );
+    const add = db.prepare('INSERT INTO details VALUES(?,?)');
+    add.run(12, gzipSync(JSON.stringify({ roofs: ['selected'] })));
+    add.run(13, gzipSync(JSON.stringify({ roofs: ['other'] })));
+  });
+  for (const suffix of ['', '?tile=12', '?state=CA', '/lookups']) {
+    const answer = await member.get(path + suffix);
+    assert.deepEqual([answer.status, answer.value.error], [403, 'platform_owner_required']);
+  }
+  const summary = await owner.get(path);
+  assert.equal(summary.headers.get('cache-control'), 'no-store');
+  assert.equal(summary.value.days[0].stamp, undefined);
+  assert.equal(summary.value.days[0].day, day);
+  assert.equal((await owner.read(path + '?state=CA&search=sample')).areas[0].id, 12);
+  assert.deepEqual((await owner.read(path + '?state=OR')).areas, []);
+  assert.deepEqual((await owner.read(path + '?tile=12')).roofs, ['selected']);
+  assert.equal((await owner.get(path + '?tile=-1')).status, 400);
+  assert.equal((await owner.get(path + '?tile=14')).status, 404);
+  publish([]);
+  for (const suffix of ['', '?tile=12', '?state=CA'])
+    assert.equal((await owner.get(path + suffix)).status, 503);
+});

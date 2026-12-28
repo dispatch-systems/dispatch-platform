@@ -152,5 +152,5 @@ function survey({ x, y, streets, tiles }: Input) {
 }
 
 for await (const line of createInterface({ input: process.stdin })) {
-  process.stdout.write(JSON.stringify(survey(JSON.parse(line))) + '\n');
+  process.stdout.write(JSON.stringify(survey(JSON.parse(line) as Input)) + '\n');
 }

@@ -1,3 +1,4 @@
+import { buckets, type Lookups, type Survey, type Areas, type Block } from './history.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
@@ -350,20 +351,16 @@ export async function fetchAddressTile(
 
 const surveyPath = '/api/platform/map-data';
 export function useSurvey() {
-  return useData<import('./history.js').Survey>(surveyPath, -1);
+  return useData<Survey>(surveyPath, -1);
 }
 export function useAreas(state: string, search: string, offset: number) {
   const query = new URLSearchParams({ state, search, offset: String(offset) });
-  return useData<import('./history.js').Areas>(state ? surveyPath + '?' + query : '', -1);
+  return useData<Areas>(state ? surveyPath + '?' + query.toString() : '', -1);
 }
 export function useBlock(tile?: number) {
-  return useData<import('./history.js').Block>(
-    tile === undefined ? '' : surveyPath + '?tile=' + tile,
-    -1,
-  );
+  return useData<Block>(tile === undefined ? '' : surveyPath + '?tile=' + tile, -1);
 }
 
-import { buckets, type Lookups } from './history.js';
 export function useLookups() {
   return useData<Lookups>(surveyPath + '/lookups', -1);
 }

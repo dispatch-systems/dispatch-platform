@@ -14,7 +14,7 @@ import {
 import { Bar, Metrics, Rows, Segments } from './common.js';
 import { Progress } from './Progress.js';
 import { Viewport } from './Viewport.js';
-import type { Frame } from './viewport.js';
+import type { Frame } from './frame.js';
 import type { Area } from '../../api/history.js';
 import { useAreas } from '../../api/client.js';
 import { sampleArea } from './demo.js';

@@ -27,7 +27,10 @@ function addressed(q: URLSearchParams) {
 }
 export function MapDataPage() {
   const read = useSurvey();
-  const data = useMemo(() => (read.data?.fixture ? example() : read.data), [read.data]);
+  const data = useMemo(
+    () => (read.error ? undefined : read.data?.fixture ? example() : read.data),
+    [read.data, read.error],
+  );
   return (
     <>
       {!data && <Header title="Map Data" />}

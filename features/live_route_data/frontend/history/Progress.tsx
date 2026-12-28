@@ -63,9 +63,12 @@ export function Progress({
       </div>
       <div className="md-plot">
         <div className="md-axis">
-          {bars
+          {(bars
             ? [signed(max), '0', signed(-max)]
-            : [high + '%', (high + low) / 2 + '%', low + '%']}
+            : [high + '%', (high + low) / 2 + '%', low + '%']
+          ).map((value, i) => (
+            <span key={i}>{value}</span>
+          ))}
         </div>
         <svg viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
           {[12, 60, 108].map((pos) => (
@@ -146,7 +149,7 @@ export function Progress({
       </div>
       <div className="md-line">
         <span>
-          {date(days[start]!.day)} – {date(days[end]!.day)}　
+          {date(days[start]!.day)} – {date(days[end]!.day)}
           <strong>
             {percent(a[key], a.n)} → {percent(b[key], b.n)}
           </strong>
