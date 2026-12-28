@@ -298,6 +298,7 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             continue;
         }
         let mut completed = false;
+        let mut customer_return = stop.field("customerReturnStopFlag") == true;
         for task in stop.tasks() {
             // A task another driver executed belongs to that driver's itinerary.
             if task
@@ -313,6 +314,8 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             if !seen_tasks.insert(row.id.clone()) {
                 continue;
             }
+            customer_return |=
+                row.customer_return == Some(1) || task.field("customerReturnTaskFlag") == true;
             day.tasks_total += 1;
             match (row.task_type.as_deref(), row.task_state.as_deref()) {
                 (Some("DROP_OFF"), Some("DELIVERED")) => {
@@ -336,7 +339,7 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
         // Some stations send dispatchStopFlag=false even for loadout. Prefer
         // the itinerary's station ID, but never classify a customer return as dispatch.
         let dispatch_stop = match (station, stop.field("addressId").as_str()) {
-            _ if stop.field("customerReturnStopFlag") == true => Some(false),
+            _ if customer_return => Some(false),
             (Some(station), Some(id)) => Some(station == id),
             _ => stop.field("dispatchStopFlag").as_bool(),
         };
