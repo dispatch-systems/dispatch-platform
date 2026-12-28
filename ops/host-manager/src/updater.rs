@@ -119,6 +119,9 @@ fn check_source(git: &dyn Fn(&[&str]) -> Result<String>, commit: &str) -> Result
 pub const GH: &str = "/usr/local/bin/gh";
 /// The branch Dev follows, which `clean_checkout` holds its checkout to.
 const BRANCH: &str = "main";
+/// How long a runtime just started may take to report itself ready, in seconds, before the
+/// updater puts the one before it back.
+pub(crate) const STARTS_WITHIN: u64 = 40;
 pub struct Updater<'a> {
     pub root: PathBuf,
     pub active: PathBuf,
@@ -328,7 +331,7 @@ impl<'a> Updater<'a> {
         )?;
         self.service("start")?;
         require(
-            self.healthy(&old_digest, 40),
+            self.healthy(&old_digest, STARTS_WITHIN),
             "Previous runtime failed health check",
         )?;
         self.status(
@@ -421,7 +424,7 @@ impl<'a> Updater<'a> {
         }
         self.service("start")?;
         require(
-            self.healthy(&manifest.digest, 40),
+            self.healthy(&manifest.digest, STARTS_WITHIN),
             "New runtime failed health check",
         )?;
         self.status(state, manifest, extra)?;

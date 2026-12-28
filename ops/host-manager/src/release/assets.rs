@@ -535,23 +535,24 @@ impl Release<'_> {
         // as must a release published since this one was prepared that its app no longer follows.
         self.checked_source(&prepared.commit)?;
         self.app_follows()?;
-        let needs_rehearsal = !self.new_migrations(&prepared.commit)?.is_empty();
-        if needs_rehearsal {
+        if needs_backup {
             self.dev_preflight()?;
         }
         self.check_production()?;
         // Only once Production can take the release, so stopping it for the copy never
         // interrupts a collection, fills a short disk or lands on a failing updater.
         let backup = needs_backup.then(|| self.backup()).transpose()?;
-        self.rehearse(prepared)?;
         self.checked_source(&prepared.commit)?;
         self.app_follows()?;
-        self.revalidate_rehearsal(prepared)?;
-        // Both startup and the final export can take minutes. Readiness belongs after
-        // all of them; only local candidate/config/freshness validation follows it.
+        let rehearsed = !self.new_migrations(&prepared.commit)?.is_empty();
+        if rehearsed {
+            self.backup_unchanged(prepared)?;
+        }
+        // Dev's checks and hashing the backup can take minutes. Readiness belongs after all
+        // of them; only local candidate/config/freshness validation follows it.
         self.check_production()?;
         self.prepared(Some(&prepared.commit))?;
-        if needs_rehearsal {
+        if rehearsed {
             self.ready_rehearsal(prepared)?;
         }
         self.api(
@@ -575,7 +576,7 @@ impl Release<'_> {
         say(format!("Published {}", io::text(&release, "html_url")));
         Ok((release, backup))
     }
-    fn fetch(&self, origin: &str, path: &str) -> Result<Vec<u8>> {
+    pub(super) fn fetch(&self, origin: &str, path: &str) -> Result<Vec<u8>> {
         let response = self
             .system
             .request(&format!("{origin}{path}"), false, true, 20)?;

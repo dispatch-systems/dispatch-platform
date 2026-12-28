@@ -1,5 +1,6 @@
 //! Production captures a backup; only Dev restores and checks it, using the verified candidate.
 use super::*;
+use crate::updater::STARTS_WITHIN;
 
 /// Where Production is reached.
 pub(super) const PRODUCTION_HOST: &str = "dispatch-production";
@@ -8,7 +9,8 @@ const SNAPSHOT: &str = "app/tests/backend/snapshots/databases.json";
 /// How long a backup stands for the release: Production keeps changing after it.
 const BACKUP_LASTS: f64 = 6.0 * 60.0 * 60.0;
 
-/// Only format 2 binds genuine Dev verification, candidate identity and captured bytes.
+/// The receipt of a backup Dev checked: restored, its databases whole, and started on, by the
+/// candidate and then by the release Production ran. Only format 3 proves all of it.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Backup {
@@ -157,7 +159,7 @@ impl Release<'_> {
         }
         Err(format!(
             "{} brings migrations ({}). Production needs a backup that restores first{}: rerun \
-             with `--backup`, which takes it and stops Production for about a second.",
+             with `--backup`, which takes it and stops Production while it copies.",
             self.tag,
             migrations.join(", "),
             problem
@@ -170,7 +172,7 @@ impl Release<'_> {
         let backup: Backup = serde_json::from_value(io::read_json(&self.backup_path())?)
             .map_err(|_| "Old or invalid backup receipt; a genuine Dev check is required")?;
         require(
-            backup.format == 2
+            backup.format == 3
                 && backup.executor == "dispatch-dev"
                 && backup.version == self.version
                 && backup.commit == prepared.commit
@@ -202,10 +204,15 @@ impl Release<'_> {
             "Production's backup named an unexpected folder",
         )
     }
-    /// Capture only on Production, then restore/integrity verification on physical Dev.
+    /// Capture only on Production, then restore, integrity and startup verification on physical
+    /// Dev, from one copy.
     pub(super) fn backup(&self) -> Result<Value> {
         let prepared = self.prepared(None)?;
         self.dev_preflight()?;
+        // Fetched before the capture, which stops Production: nothing it needs may fail after.
+        let folder = tempfile::tempdir_in(&self.directory)?;
+        let running = folder.path().join("running");
+        let before = self.unpack_running(&running)?;
         say("Capturing Production's backup; Dev alone restores and checks it");
         let taken = reported(
             &self
@@ -215,14 +222,19 @@ impl Release<'_> {
         )?;
         let destination = io::text(&taken, "destination");
         self.backup_destination(&destination)?;
-        let proof = self.dev_copy(&destination, &prepared, local::Check::Restore)?;
+        let proof = self.dev_copy(&destination, &prepared, &running)?;
         require(
             taken["files"].as_u64() == Some(proof.files),
             "The backup didn't restore every captured file",
         )?;
         fresh(self.system.now(), proof.taken_at)?;
+        say(format!(
+            "On a copy of Production's data {} started in {} s, within the updater's {} s, and \
+             {before}, which a rollback puts back, started on it afterwards in {} s",
+            self.version, proof.upgrade["seconds"], STARTS_WITHIN, proof.rollback["seconds"]
+        ));
         let backup = Backup {
-            format: 2,
+            format: 3,
             version: self.version.clone(),
             destination,
             executor: "dispatch-dev".into(),

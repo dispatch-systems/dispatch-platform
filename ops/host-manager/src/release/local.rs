@@ -1,7 +1,8 @@
 //! Private Dev execution of restore and startup. Production only exports a captured backup.
 use super::*;
-use crate::releases::Provenance;
+use crate::{releases::Provenance, updater::STARTS_WITHIN};
 use std::{
+    collections::BTreeMap,
     fs::File,
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Component,
@@ -14,13 +15,7 @@ const TRANSPORT_BYTES: u64 = INPUT_BYTES + MEMBERS as u64 * 2048 + 10240;
 const RESERVE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const CHECK: &str = include_str!("local.py");
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Check {
-    Inventory,
-    Restore,
-    Upgrade,
-}
-
+/// What Dev found of a backup: its files, hashed, and how each release started on a copy of it.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct CopyProof {
@@ -29,7 +24,38 @@ pub(super) struct CopyProof {
     pub taken_at: f64,
     pub files: u64,
     pub databases: u64,
-    pub report: Option<Value>,
+    /// How the release started on a restored copy, bringing its migrations.
+    pub upgrade: Value,
+    /// How the release Production runs started on that copy afterwards, as a rollback would.
+    pub rollback: Value,
+}
+
+/// The digest of a backup's files, each by its path and SHA-256.
+pub(super) fn content(inventory: &BTreeMap<String, String>) -> Result<String> {
+    Ok(artifact::hash(&serde_json::to_vec(inventory)?))
+}
+
+/// Refuses `report`, how `release` started on the copy, unless it started whole and within the
+/// time Production's updater gives it.
+fn started(release: &str, report: &Value) -> Result<()> {
+    require(
+        report["stopped"].is_null(),
+        &format!("{release} stopped while starting on Dev"),
+    )?;
+    require(
+        report["carryOverFailures"]
+            .as_array()
+            .is_some_and(Vec::is_empty),
+        &format!("{release}'s startup carry-over failed on Dev"),
+    )?;
+    let seconds = report["seconds"].as_f64().ok_or("Dev timed no startup")?;
+    require(
+        seconds < STARTS_WITHIN as f64,
+        &format!(
+            "{release} took {seconds} s to start on Dev: Production's updater puts the release \
+             before back after {STARTS_WITHIN} s"
+        ),
+    )
 }
 
 impl Release<'_> {
@@ -72,12 +98,45 @@ impl Release<'_> {
         Ok(())
     }
 
-    /// Every reuse exports again, including a comparison with the current startup env.
+    /// Unpacks into `runtime` the release Production runs, which a rollback puts back, answering
+    /// its version.
+    pub(super) fn unpack_running(&self, runtime: &Path) -> Result<String> {
+        let health: Value =
+            serde_json::from_slice(&self.fetch(&self.origins.production, "/api/health")?)?;
+        let version = io::text(&health["source"], "version");
+        releases::version(&version)?;
+        let release = all_releases(self.system)?
+            .into_iter()
+            .find(|r| r["draft"] == false && r["tag_name"] == format!("v{version}"))
+            .ok_or("GitHub has no release of the version Production runs")?;
+        let folder = tempfile::tempdir()?;
+        let archive = folder.path().join("runtime.tar.gz");
+        releases::download_asset(
+            self.system,
+            &release,
+            &format!("dispatch-platform-{version}.tar.gz"),
+            &archive,
+        )?;
+        artifact::unpack(&archive, runtime)?;
+        require(
+            artifact::verify(runtime, None)?.digest == health["release"],
+            "GitHub's release differs from the one Production runs",
+        )?;
+        fs::set_permissions(
+            runtime.join("services/rust/dispatch-backend"),
+            fs::Permissions::from_mode(0o700),
+        )?;
+        Ok(version)
+    }
+
+    /// Copies the backup at `destination` to Dev, restores it and checks its databases, then on
+    /// a second restored copy starts the prepared release and after it `running`, the one
+    /// Production runs.
     pub(super) fn dev_copy(
         &self,
         destination: &str,
         prepared: &Provenance,
-        check: Check,
+        running: &Path,
     ) -> Result<CopyProof> {
         self.dev_preflight()?;
         let current = self.prepared(Some(&prepared.commit))?;
@@ -126,16 +185,6 @@ impl Release<'_> {
                 .as_millisecond() as f64
                 / 1000.0;
             backup::fresh(self.system.now(), taken_at)?;
-            if check == Check::Inventory {
-                return Ok(CopyProof {
-                    content_sha256: content,
-                    config_sha256: config,
-                    taken_at,
-                    files: manifest["files"].as_array().map_or(0, |v| v.len() as u64),
-                    databases: 0,
-                    report: None,
-                });
-            }
             let runtime = work.join("runtime");
             self.unpack_prepared(prepared, &runtime)?;
             let checker = work.join("check.py");
@@ -149,8 +198,9 @@ impl Release<'_> {
                 "/work".into(),
             ]);
             for (from, to) in [
-                (&input, "/input"),
+                (input.as_path(), "/input"),
                 (&runtime, "/runtime"),
+                (running, "/running"),
                 (&checker, "/check.py"),
             ] {
                 args.extend([
@@ -166,12 +216,6 @@ impl Release<'_> {
                 "/usr/bin/python3".into(),
                 "-I".into(),
                 "/check.py".into(),
-                if check == Check::Upgrade {
-                    "upgrade"
-                } else {
-                    "restore"
-                }
-                .into(),
             ]);
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             let output = self
@@ -189,23 +233,25 @@ impl Release<'_> {
                 found["integrity"] == true,
                 "The restored backup failed its integrity check",
             )?;
-            let report = (check == Check::Upgrade).then(|| found["upgrade"].clone());
-            if let Some(report) = &report {
-                require(report["stopped"].is_null(), "Dev startup stopped")?;
-                require(
-                    report["carryOverFailures"]
-                        .as_array()
-                        .is_some_and(Vec::is_empty),
-                    "Dev startup carry-over failed",
-                )?;
-            }
+            let (upgrade, rollback) = (found["upgrade"].clone(), found["rollback"].clone());
+            started("The release", &upgrade)?;
+            require(
+                !rollback.is_null(),
+                "The release Production runs didn't start on the data this one upgraded, so \
+                 rolling back would fail",
+            )?;
+            started(
+                "The release Production runs, on the data this one upgraded,",
+                &rollback,
+            )?;
             Ok(CopyProof {
                 content_sha256: content,
                 config_sha256: config,
                 taken_at,
                 files: found["files"].as_u64().unwrap_or(0),
                 databases,
-                report,
+                upgrade,
+                rollback,
             })
         })();
         if fs::remove_dir_all(&work).is_err() {
@@ -264,7 +310,7 @@ fn extract(archive: &Path, input: &Path) -> Result<(String, String, Value)> {
         "Backup transport exceeds its limit or is not a regular file",
     )?;
     io::private_directory(input)?;
-    let mut inventory = std::collections::BTreeMap::new();
+    let mut inventory = BTreeMap::new();
     let mut bytes = 0u64;
     let mut names = BTreeSet::new();
     for entry in tar::Archive::new(File::open(archive)?).entries()? {
@@ -356,6 +402,5 @@ fn extract(archive: &Path, input: &Path) -> Result<(String, String, Value)> {
             && input.join("data/platform/platform.key").metadata()?.len() == 32,
         "Captured platform key is missing or invalid; refusing key regeneration",
     )?;
-    let content = artifact::hash(&serde_json::to_vec(&inventory)?);
-    Ok((content, config, manifest))
+    Ok((content(&inventory)?, config, manifest))
 }
