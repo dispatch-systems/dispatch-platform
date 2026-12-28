@@ -1,4 +1,4 @@
-import { addressPoints, type AddressTile } from './address.js';
+import { addressPoints, type AddressTile } from '../../api/address.js';
 
 export type Place = {
   street: string;

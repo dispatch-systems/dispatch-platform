@@ -17,6 +17,8 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 # Core, the Cortex collector it reads and Routes, which keeps what it reads.
 [dependencies]
 axum = { workspace = true }
+rusqlite = { workspace = true }
+flate2 = { workspace = true }
 pmtiles = { workspace = true }
 jiff = { workspace = true }
 dispatch-core = { path = "../../core" }
@@ -31,7 +33,6 @@ tokio = { workspace = true }
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
 dispatch-routes-contract = { path = "../routes/contract" }
-rusqlite = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 

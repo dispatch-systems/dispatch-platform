@@ -1,5 +1,5 @@
 //! Neither live response is a cached dashboard read.
-use crate::backend::{map, numbers, overlay};
+use crate::backend::{history, lookups, map, numbers, overlay};
 use dispatch_core::{
     Result, State,
     db::Store,
@@ -7,7 +7,7 @@ use dispatch_core::{
     foundation::validate,
     server::http::{
         input::{Input, Reply},
-        route::{Dsp, Grant, Member, Route, async_get, page, read},
+        route::{Dsp, Grant, Member, PlatformOwner, Route, async_get, async_post, page, read},
     },
 };
 use std::sync::Arc;
@@ -19,6 +19,16 @@ pub fn routes() -> Vec<Route> {
         page(numbers::PATH, |state, request| {
             Box::pin(async move { numbers::tile(&state.config, request).await })
         }),
+        async_get("/api/platform/map-data", PlatformOwner, history::read),
+        read(
+            "/api/platform/map-data/lookups",
+            PlatformOwner,
+            |_, _, input| {
+                validate::fields(&input.query, &[])?;
+                Ok(lookups::totals())
+            },
+        ),
+        async_post("/api/dsp/live-routes/lookups", VIEW, lookups::report),
         read("/api/dsp/live-routes", VIEW, roster),
         read("/api/dsp/live-route-stops", VIEW, overview),
         async_get(

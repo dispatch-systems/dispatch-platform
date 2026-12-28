@@ -347,3 +347,52 @@ export async function fetchAddressTile(
   const tile = await mapRead(signal, () => picture(fleet + '/addresses/' + base + suffix, signal));
   return { x, y, data: await unzip(tile), extra: undefined };
 }
+
+const surveyPath = '/api/platform/map-data';
+export function useSurvey() {
+  return useData<import('./history.js').Survey>(surveyPath, -1);
+}
+export function useAreas(state: string, search: string, offset: number) {
+  const query = new URLSearchParams({ state, search, offset: String(offset) });
+  return useData<import('./history.js').Areas>(state ? surveyPath + '?' + query : '', -1);
+}
+export function useBlock(tile?: number) {
+  return useData<import('./history.js').Block>(
+    tile === undefined ? '' : surveyPath + '?tile=' + tile,
+    -1,
+  );
+}
+
+import { buckets, type Lookups } from './history.js';
+export function useLookups() {
+  return useData<Lookups>(surveyPath + '/lookups', -1);
+}
+// Best effort only. Drop a pending batch when leaving the map. Never delay a
+// result, retry, or send a report with the next session's credentials.
+export function lookupBatch() {
+  const controller = new AbortController();
+  const samples: { result: string; bucket: number }[] = [];
+  let timer: number | undefined;
+  return {
+    add(result: 'copy' | 'direct' | 'nearby' | 'missing' | 'failed', ms: number) {
+      if (controller.signal.aborted || samples.length >= 64) return;
+      samples.push({ result, bucket: buckets.findIndex((limit) => ms <= limit) });
+      timer ??= window.setTimeout(() => {
+        timer = undefined;
+        const body = {
+          mobile: window.matchMedia('(pointer: coarse)').matches,
+          samples: samples.splice(0),
+        };
+        void api(
+          '/api/dsp/live-routes/lookups',
+          body,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+        ).catch(() => {});
+      }, 10000);
+    },
+    cancel() {
+      controller.abort();
+      window.clearTimeout(timer);
+    },
+  };
+}
