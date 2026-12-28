@@ -58,7 +58,9 @@ export async function lookup(
   const [addresses, labels] = await Promise.all([
     Promise.all(roof.addresses.map(({ x, y }) => read(x, y))),
     Promise.all(
-      roof.numbers.map(({ x, y }) => (extra?.x === x && extra.y === y ? extra : numbers(x, y))),
+      roof.numbers.map(({ x, y }) =>
+        extra?.x === x && extra.y === y ? Promise.resolve(extra) : numbers(x, y),
+      ),
     ),
   ]);
   signal.throwIfAborted();
