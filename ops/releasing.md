@@ -68,6 +68,15 @@ growth or concurrent builds from exhausting `/data`. Insufficient capacity refus
 these bounds do not promise that every Production dataset fits. No raw backend/config output
 leaves the sandbox. Startup errors are reported as counts, without private event fields.
 
+## After it installs
+
+The release reads Production's health every ten seconds until it has run the release for ten
+minutes. A minute without a ready answer from this release, or a service that started again
+meanwhile, ends it in an error that names the rollback command; nothing rolls back by itself.
+Then it reads the warnings and errors logged since that service started, and compares their
+kinds (event, route, status and error) with the day before: new kinds are listed one by one, the
+rest only counted. None of what the log holds fails a release.
+
 ## Evidence, retry and custody
 
 Format-3 backup evidence binds executor, release version, exact commit/runtime/archive,

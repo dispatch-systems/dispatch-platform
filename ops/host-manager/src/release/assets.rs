@@ -645,16 +645,22 @@ impl Release<'_> {
             .filter(|bytes| !bytes.is_empty())
             .ok_or_else(|| format!("{origin} response empty or oversized").into())
     }
+    /// What Production's health answers once it runs the prepared release and is ready.
+    pub(super) fn installed(&self, prepared: &Provenance) -> Option<Value> {
+        let bytes = self.fetch(&self.origins.production, "/api/health").ok()?;
+        serde_json::from_slice(&bytes)
+            .ok()
+            .filter(|health: &Value| {
+                health["release"] == prepared.runtime_digest
+                    && health["status"] == "ready"
+                    && health["environment"] == "production"
+            })
+    }
     pub(super) fn verify_production(&self, prepared: &Provenance, release: &Value) -> Result<()> {
         say("Waiting for Production to install the release");
         let deadline = self.system.monotonic() + Duration::from_secs(600);
         let health = loop {
-            if let Ok(bytes) = self.fetch(&self.origins.production, "/api/health")
-                && let Ok(health) = serde_json::from_slice::<Value>(&bytes)
-                && health["release"] == prepared.runtime_digest
-                && health["status"] == "ready"
-                && health["environment"] == "production"
-            {
+            if let Some(health) = self.installed(prepared) {
                 break health;
             }
             require(
