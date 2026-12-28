@@ -8,11 +8,11 @@ start a collection. The live reader runs through core's live readers
 (`core/collection/backend/readers/`), outside the job queue.
 
 - **Switch:** `live_route_data` ("Live Routes"), off for every DSP until the platform owner switches it on. It needs
-  a route source (Cortex), which switches on with it. A development or preview DSP's demo leaves it
-  off, as it reads a provider: switch it on to try it, with a station and Cortex connected. In
-  fixture mode each read is Cortex's fixture day, its two drivers each on a work phone of their
-  own. It depends on Routes, which keeps what it reads, and on
-  Cortex, which it reads.
+  a route source (Cortex), which switches on with it. On Dev, preview servers using real providers
+  never schedule this reader because Dev shares Production's Cortex account. Maps and Address data
+  remain available with an empty live roster. The saved schedule and historical Routes collector
+  are independent of this safeguard. In fixture mode, switch it on with a station and Cortex
+  connected to try the demo day with two drivers.
 - The independent `live_route_data.map` ("Maps") switch adds the Live Routes map page. Its `live_route_data.view`
   permission ("View Maps") lets a member see the map. The separate `live_route_data.manage` permission ("Manage Live Routes") is
   for settings. Neither grants the other. Only owners hold them until a role grants them.

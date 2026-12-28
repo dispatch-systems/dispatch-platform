@@ -471,6 +471,24 @@ async fn woken(state: &State) -> bool {
     tokio::time::timeout(Duration::ZERO, woken).await.is_ok()
 }
 
+#[test]
+fn dev_with_maps_enabled_skips_live_cortex_reads_and_keeps_the_saved_schedule() {
+    use dispatch_core::foundation::config::Environment;
+
+    let (_root, mut store, dsp, _) = read_live();
+    let owner = testing::platform_owner(&store);
+    store.set_feature(&dsp, map::SWITCH, true, &owner).unwrap();
+    read_often(&store, &dsp);
+    assert_eq!(apart(&store, &dsp), 30);
+
+    store.config.development = false;
+    store.config.fixture = false;
+    assert!(READER.schedule(&store, &dsp).unwrap().is_none());
+
+    store.config.environment = Environment::Production;
+    assert_eq!(apart(&store, &dsp), 30);
+}
+
 // From the DSP's first read on, with no day kept to name its account.
 #[tokio::test]
 async fn a_dsps_reads_are_spaced_while_cortex_throttles_its_account() {
