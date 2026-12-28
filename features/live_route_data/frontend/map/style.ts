@@ -9,6 +9,7 @@ import type {
 import { interFontUrl } from './tiles.js';
 
 const SOURCE = 'streets';
+export const HOUSE_NUMBERS = 'house-numbers';
 export const MARKERS_SOURCE = 'markers';
 export const ACTIVE_MARKERS_SOURCE = 'markers-active';
 export const DELIVERY_SOURCE = 'delivery-locations';
@@ -393,12 +394,35 @@ export function emptyStyle(
   };
 }
 
+function numberLabels(source: string, dark: boolean): LayerSpecification {
+  return {
+    id: source === SOURCE ? 'housenumber' : HOUSE_NUMBERS,
+    type: 'symbol',
+    source,
+    'source-layer': 'housenumber',
+    minzoom: 17.3,
+    filter: ['has', 'housenumber'],
+    layout: {
+      'text-field': ['to-string', ['get', 'housenumber']],
+      'text-font': ['Inter'],
+      'text-size': ['interpolate', ['linear'], ['zoom'], 17.3, 10, 19, 12],
+      'text-padding': 4,
+    },
+    paint: {
+      'text-color': dark ? '#cfdae8' : '#47586e',
+      'text-halo-color': dark ? '#263449' : '#eef2f6',
+      'text-halo-width': 1,
+    },
+  };
+}
+
 export function streetStyle(
   dark: boolean,
   source: VectorSourceSpecification,
   markers: MarkerCollection = EMPTY_GEOJSON,
   active: MarkerCollection = EMPTY_GEOJSON,
   delivery: DeliveryCollection = EMPTY_DELIVERY,
+  houseNumbersVersion: string | null = null,
 ): StyleSpecification {
   const bg = dark ? '#1e2b3c' : '#eef2f6';
   const land = dark ? '#1b2535' : '#eceff3';
@@ -622,20 +646,9 @@ export function streetStyle(
         ],
       },
     },
-    {
-      id: 'housenumber',
-      type: 'symbol',
-      source: SOURCE,
-      'source-layer': 'housenumber',
-      minzoom: 17.3,
-      filter: ['has', 'housenumber'],
-      layout: {
-        'text-field': ['to-string', ['get', 'housenumber']],
-        'text-font': ['Inter'],
-        'text-size': 10,
-      },
-      paint: { 'text-color': dark ? '#aab6c6' : '#697789' },
-    },
+    // Existing basemap numbers win label collisions. Streets and route markers stay on top.
+    ...(houseNumbersVersion ? [numberLabels(HOUSE_NUMBERS, dark)] : []),
+    numberLabels(SOURCE, dark),
     {
       id: 'street-label',
       type: 'symbol',
@@ -740,6 +753,14 @@ export function streetStyle(
     'font-faces': { Inter: interFontUrl() },
     sources: {
       [SOURCE]: source,
+      ...(houseNumbersVersion && {
+        [HOUSE_NUMBERS]: {
+          type: 'vector' as const,
+          tiles: [`house-numbers://${houseNumbersVersion}/{z}/{x}/{y}.mvt`],
+          minzoom: 16,
+          maxzoom: 16,
+        },
+      }),
       [MARKERS_SOURCE]: { type: 'geojson', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
       [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },

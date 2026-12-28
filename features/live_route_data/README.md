@@ -195,7 +195,7 @@ the dashboard read cache or browser.
   current stop index. A fresh itinerary supersedes them. Confirmed tasks need
   no additional lookups. Task notes and access codes stay specific to the pickup or delivery.
 - A roster expires thirty seconds after the next expected interval or when its day stops.
-  No map data is saved to disk. The server keeps no position history or driven path, and
+  No live map data is saved to disk. The server keeps no position history or driven path, and
   records no driver, address or package details in logs.
 
 The dashboard uses MapLibre GL JS to draw OpenFreeMap streets, driver dots and stop markers on
@@ -209,3 +209,69 @@ columns 2893 through 2896 and rows 5980 through 5982. The street segments in
 are placed on them. Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
 under the Open Database License, via [OpenMapTiles](https://openmaptiles.org/) and
 [OpenFreeMap](https://openfreemap.org/).
+
+## Public house numbers
+
+At street level (zoom 17.3 and above), MapLibre can also draw numbers from a single
+server-wide US archive. The viewer requests only the visible zoom-16 tiles and reuses them
+at closer zooms. Its same-origin GETs to
+`/map-tiles/house-numbers/{version}/16/{x}/{y}.mvt` omit credentials, referrers and query
+parameters. Only these public tiles, including empty tiles, can be cached for 30 days.
+The public tiles contain numbers and positions only. No Dispatch account, route, stop or
+driver goes into either layer. Going without the archive, an uncovered street or a failed tile leaves
+the OpenFreeMap labels available.
+
+Right-click or long-press a building at street level to copy its address. The map loads the
+original zoom-14 outline, then just the intersecting number and address tiles. Address points
+are at zoom 15 in the same archive. Only the authenticated Live Routes map endpoint
+(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`, no-store) reads that layer.
+A number from either map source suffices if every label in the building agrees. A point
+within one metre of a wall blocks copying unless it is strictly inside a complete, simple
+outline, more than three metres from another building, with a matching number more than
+one metre inside. The exception requires room to check the surrounding buildings in the
+original tile and at most two labels. A point on the wall, a clipped or shared outline,
+a repeated address in one source region, a unit, missing data or conflicting points still
+prevent copying. The lookup never snaps to a neighbor.
+The match uses public datasets, which can include incorrect or outdated address information.
+
+Build outside the server and checkout, on a machine with ample temporary disk space. From the
+checkout, give the script an output directory on that disk. For all US coverage run
+
+```sh
+uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output /path/to/build
+```
+
+- The script reads the [Overture Maps](https://docs.overturemaps.org/attribution/) addresses
+  and building footprints for one release (default `2026-12-16.0`, override with `--release`).
+  A point must fall inside a single footprint with one distinct street and number. The label
+  goes on an interior point. Buildings spanning a processing region boundary are skipped.
+  Coverage varies. No street ranges are interpolated.
+- Missing postal cities use the [GeoNames US ZIP data](https://download.geonames.org/export/zip/)
+  only for a unique match on ZIP, state and locality. Pass `--geonames /path/to/US.zip` to pin
+  the file for a rebuild. GeoNames data is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- To fill regional gaps, run e.g.
+  `python3 features/live_route_data/tooling/public-addresses.py washoe --output /path/to/washoe.csv`,
+  then add `--supplement /path/to/washoe.csv` to the build. Repeat for each export. Supported
+  public point layers are Washoe County, Honolulu, Philadelphia and Allentown. The exporter
+  also accepts `--bbox`. Use current, nonoverlapping exports. Check each source's coverage,
+  terms and attribution before publishing. The CSV fields are longitude, latitude, number,
+  street, city, state, zip and has_unit (1 or 0). Incomplete and unit points block ambiguous
+  matches even though their address text is withheld. No external geocoding runs on a click.
+- The `inputs-*` directory holds intermediate Parquet files for resuming the same build.
+  Allow tens of GB for the national build. Only the final `<version>.pmtiles` goes to the server.
+  To rebuild the bundled preview sample, add
+  `--bbox -116.43310546875 43.59630591596549 -116.34521484375 43.644025847699496`
+  and use the result as `backend/numbers.pmtiles`. The fixture server uses that sample directly.
+- Install the complete file under the server root in
+  `data/production/house-numbers/` or `data/preview/house-numbers/`. Set
+  `DISPATCH_PRODUCTION_HOUSE_NUMBERS_VERSION` or `DISPATCH_DEV_HOUSE_NUMBERS_VERSION`
+  to the filename without the extension (first 16 hex digits of SHA-256). Restart the server.
+  For an update, install a new file before switching versions. Never overwrite a served
+  archive. To roll back, restore the previous setting and restart. Unset it to disable.
+- A successful tile has type `application/vnd.mapbox-vector-tile` and is gzip encoded
+  unless empty. An unknown version or invalid coordinate gives 404. An unavailable archive
+  or a full read pool gives 503. Both errors are uncached.
+
+Number tiles derived from © OpenStreetMap contributors and Overture Maps Foundation,
+[Overture sources and credits](https://docs.overturemaps.org/attribution/), available under
+the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).

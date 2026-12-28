@@ -19,9 +19,9 @@ fn table() -> Vec<Route> {
 
 type Row = (&'static str, &'static str, Access, Work, bool);
 
-// The only paths outside `/api/`: OAuth's discovery documents and endpoints, which MCP clients
-// find at fixed places and which must answer form posts from anywhere. All are public.
+// The only paths outside `/api/`. All are public.
 const OUTSIDE_THE_API: &[&str] = &[
+    // MCP clients find OAuth discovery documents and endpoints at these fixed paths.
     "/.well-known/oauth-protected-resource",
     "/.well-known/oauth-protected-resource/api/v1/mcp",
     "/.well-known/oauth-authorization-server",
@@ -43,6 +43,8 @@ const OUTSIDE_THE_API: &[&str] = &[
     // The image of someone's initials, which Slack fetches to show beside a message they sent:
     // two letters, and nothing a session or a DSP holds.
     "/communications/initials/1/{name}",
+    // The CDN caches these number-only basemap tiles across viewers.
+    "/map-tiles/house-numbers/{version}/{z}/{x}/{tile}",
 ];
 
 /// Every owner that registers routes, with the folder its `tests/api/routes.txt` is in: each

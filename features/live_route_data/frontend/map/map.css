@@ -1,5 +1,7 @@
 .lr-map {
   position: relative;
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr);
   isolation: isolate;
   overflow: hidden;
   background: #eef2f6;
@@ -309,5 +311,101 @@
   }
   .lr-credit {
     font-size: 9px;
+  }
+}
+.lr-address {
+  position: absolute;
+  z-index: 3;
+  width: 310px;
+  left: clamp(8px, var(--address-left), 100% - 318px);
+  --top: clamp(8px, var(--address-top), 100% - 122px);
+  top: var(--top);
+  max-height: calc(100% - var(--top) - 8px);
+  max-width: calc(100% - 16px);
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--lr-shadow);
+  font-size: 13px;
+}
+.lr-address-text {
+  padding-right: 28px;
+  user-select: text;
+  -webkit-user-select: text;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.lr-address-text strong {
+  display: block;
+  font-size: 14px;
+  color: var(--foreground);
+  margin-bottom: 3px;
+}
+.lr-address-text span {
+  display: none;
+}
+.lr-address button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  min-height: 32px;
+}
+.lr-address .lr-address-close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 32px;
+  color: var(--muted-foreground);
+}
+.lr-address .lr-address-copy {
+  margin-top: 9px;
+  gap: 6px;
+  padding: 0 10px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--selection);
+}
+@container lr-map (width<660px) {
+  .lr-map .lr-address {
+    position: relative;
+    grid-row: 3;
+    inset: auto;
+    max-height: 145px;
+    width: 100%;
+    max-width: none;
+    border-radius: 12px 12px 0 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 6px 10px 12px;
+  }
+  .lr-address-text,
+  .lr-address [role='status'] {
+    flex: 1;
+    padding: 0;
+  }
+  .lr-address .lr-address-copy {
+    flex: none;
+    min-height: 40px;
+    margin: 0;
+  }
+  .lr-address .lr-address-close {
+    position: static;
+    flex: none;
+    min-height: 40px;
+  }
+  .lr-map:has(.lr-address) .lr-tools {
+    position: relative;
+    grid-row: 1;
+    place-self: end;
+    bottom: 5px;
+  }
+  .lr-map:has(.lr-address) .lr-credit {
+    position: relative;
+    grid-row: 2;
+    justify-self: end;
   }
 }

@@ -214,6 +214,7 @@ function Board({ data }: { data: FleetView }) {
       </div>
       <RouteMap
         fixture={!!sample}
+        houseNumbersVersion={data.houseNumbersVersion}
         loading={detail.loading}
         drivers={visible}
         driver={driver}

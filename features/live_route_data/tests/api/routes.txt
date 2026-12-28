@@ -1,5 +1,7 @@
-# Each read needs the map's own permission.
+# Only versioned public basemap data is shared. Live reads need the map's own permission.
 GET /api/dsp/live-route-updates Dsp("live_route_data.view") Async
 GET /api/dsp/live-routes Dsp("live_route_data.view") Read
+GET /api/dsp/live-routes/addresses/{version}/{x}/{y} Dsp("live_route_data.view") Async
 GET /api/dsp/live-routes/{id} Dsp("live_route_data.view") Async
 GET /api/dsp/live-routes/{id}/stops/{stop} Dsp("live_route_data.view") Async
+GET /map-tiles/house-numbers/{version}/{z}/{x}/{tile} Public Async

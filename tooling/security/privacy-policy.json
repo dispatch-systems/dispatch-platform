@@ -148,6 +148,7 @@
     "features/games/frontend/frames/slice/cover.svg": "65642d81adc4288dfcf64e1f5ed177c0f3c5a5ed058c00e3adf8830e0a2b1ed2",
     "features/games/frontend/frames/vault/cover.svg": "74d8eb6f7fec07a7cdd0fb2353a8efa05d2ac006dcabc3eb96bd75969bf5c8ff",
     "features/games/frontend/frames/wordy/cover.svg": "d55c66a60c3be3ef0a11b3438a6e42429b954589f5f1c6e6e353c8c654245007",
+    "features/live_route_data/backend/numbers.pmtiles": "1e0fffad103d4b1811bcc50da95b843192e315f0adfcd0893d7dc8e502bcc1c3",
     "features/live_route_data/frontend/map/tiles/2893_5980.pbf": "cfc5be5ecf71c71f52266ceb3d33220b8e87b936c45bf63f7aa7913882c5a0e3",
     "features/live_route_data/frontend/map/tiles/2893_5981.pbf": "88ed034299aa7f1996f23155713d98f719f8ab9b15ab12e34d227a5bf0313431",
     "features/live_route_data/frontend/map/tiles/2893_5982.pbf": "5b66b1fae34692b6605eba26c56b1aae65ad02bc3d3d6ae3eb2cbf2c1d8d3dae",

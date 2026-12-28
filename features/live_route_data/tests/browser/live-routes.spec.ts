@@ -41,6 +41,56 @@ async function openMap(page: Page, dispatch: Dispatch) {
   return page.getByRole('region', { name: 'Route map' });
 }
 
+test.describe('copying a map address', () => {
+  test.use({ hasTouch: true });
+
+  test('only a deliberate selection offers the address of the selected house', async ({
+    page,
+    dispatch,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const map = await openMap(page, dispatch);
+    const search = page.getByRole('searchbox', { name: 'Search drivers' });
+    await search.fill('CX174');
+    await map.getByRole('button', { name: 'Fit map' }).click();
+    const card = map.getByRole('group', { name: 'Map address' });
+    const copy = card.getByRole('button', { name: 'Copy address', exact: true });
+    const canvas = map.locator('canvas');
+    await expect(canvas).toBeVisible();
+    const tile = page.waitForResponse('**/map-tiles/house-numbers/*/16/11580/23925.mvt');
+    for (let i = 0; i < 2; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+    await tile;
+    const box = (await canvas.boundingBox())!;
+    // At zoom 18, the bundled house is just northeast of the CX174 driver.
+    const x = box.x + box.width / 2 + 97,
+      y = box.y + box.height / 2 - 93;
+    const cdp = await page.context().newCDPSession(page);
+    const hold = () =>
+      cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await hold();
+    await expect(card).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+    await expect(card).toBeHidden();
+    await hold();
+    await expect(copy).toBeVisible();
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(card).toContainText('Meridian, ID 83646');
+    await page.keyboard.press('Escape');
+    await expect(card).toBeHidden();
+    await page.mouse.click(x, y, { button: 'right' });
+    await expect(card).toContainText('2102 N LARK PL');
+    // Headless Chromium denies clipboard writes by default. Limit this to the test DSP.
+    await page
+      .context()
+      .grantPermissions(['clipboard-write'], { origin: new URL(page.url()).origin });
+    await copy.click();
+    await expect(card.getByRole('button', { name: 'Copied' })).toBeVisible();
+    await search.fill('');
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect(search).toHaveValue('2102 N LARK PL, Meridian, ID 83646');
+  });
+});
+
 const driver = (name: string, longitude: number): LiveDriver => ({
   id: name,
   name,
@@ -88,6 +138,7 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
     return route.fulfill({
       json: {
         fixture: false,
+        houseNumbersVersion: null,
         cursor: first ? '1:0' : '2:0',
         updatedAt: first ? 1 : 2,
         drivers: [first ? alex : replacement],
@@ -136,6 +187,7 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
           positions: [],
           fleet: {
             fixture: false,
+            houseNumbersVersion: null,
             cursor: '2:1',
             updatedAt: 2,
             drivers: [alex],
@@ -173,6 +225,7 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const fleet: LiveRoutes = {
     fixture: false,
+    houseNumbersVersion: '0123456789abcdef',
     cursor: '',
     updatedAt: null,
     drivers: [],
@@ -196,6 +249,12 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
     }
     tiles.add(url.split('/test/')[1]!);
     return route.fulfill({ headers, body: Buffer.alloc(0) });
+  });
+  const numbers = '**/map-tiles/house-numbers/**';
+  let requests = 0;
+  await page.route(numbers, (route) => {
+    requests++;
+    return route.fulfill({ status: 503 });
   });
   const map = await openMap(page, dispatch);
   const empty = page.getByRole('region', { name: 'Drivers' }).getByText('No live routes');
@@ -307,6 +366,19 @@ test('an empty map fits the first positions and keeps the chosen zoom across an 
   await expect(map).toBeVisible();
   await refresh(drivers);
   await expect.poll(() => pinBox(openAlex, /Alex Gray/)).toEqual(zoomed);
+  // No house tiles for the overview, fit, or live refresh. A failed street-level
+  // layer must leave the map usable and never send session or page information.
+  expect(requests).toBe(0);
+  const tile = page.waitForResponse(numbers);
+  for (let i = 0; i < 5; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+  const response = await tile;
+  expect(response.url()).toMatch(/\/house-numbers\/0123456789abcdef\/16\/\d+\/\d+\.mvt$/);
+  const headers = await response.request().allHeaders();
+  expect(headers.cookie).toBeUndefined();
+  expect(headers.referer).toBeUndefined();
+  await openAlex.click();
+  await expect(stopRow).toBeVisible();
+  await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);
 });
 
 async function stopCenter(
@@ -453,6 +525,7 @@ test('a returning map checks the assignment before refreshing its open route onc
     await route.fulfill({
       json: {
         fixture: false,
+        houseNumbersVersion: null,
         cursor: '',
         updatedAt: n === 1 ? 1 : 2,
         drivers: [n < 4 ? alex : replacement],

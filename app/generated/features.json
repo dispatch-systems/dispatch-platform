@@ -1058,13 +1058,19 @@
       "on": [],
       "people": [],
       "routes": [
+        "GET /map-tiles/house-numbers/{version}/{z}/{x}/{tile}",
         "GET /api/dsp/live-routes",
+        "GET /api/dsp/live-routes/addresses/{version}/{x}/{y}",
         "GET /api/dsp/live-route-updates",
         "GET /api/dsp/live-routes/{id}",
         "GET /api/dsp/live-routes/{id}/stops/{stop}"
       ],
       "exposes": [],
-      "env": [],
+      "env": [
+        [
+          "HOUSE_NUMBERS_VERSION"
+        ]
+      ],
       "settings": [
         "live_route_data.collection"
       ]

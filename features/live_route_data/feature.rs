@@ -17,6 +17,7 @@ pub const FEATURE: Feature = Feature {
         141,
     )])],
     routes: api::routes::routes,
+    env: &[&["HOUSE_NUMBERS_VERSION"]],
     page_sources: &[page_source(
         "live_route_data.tiles",
         Loads::Calls,
