@@ -52,7 +52,8 @@ const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --r
             touches Production.
 With no version, publish makes a new release, the latest published version bumped. It sets
 aside any release never published, unless that release already holds the same commit, which
-it continues. A version publishes, or finishes publishing, exactly that release.
+it continues, or prepares again once main's checks of it are over a day old. A version
+publishes, or finishes publishing, exactly that release.
 DSP Dispatch: Relay's version goes up, by the same bump, only when the commit changed
 android/, Markdown aside, since the last released app; otherwise the release carries that app
 unchanged.
@@ -393,12 +394,15 @@ impl<'a> Release<'a> {
     }
     /// A new release takes the place of every release started after the latest published
     /// one and never published, except one pinned to the commit it releases: a rerun after a
-    /// failure, which it continues.
+    /// failure, which it continues unless what it prepared is outdated.
     fn replace_unpublished(&self, requested: Option<&str>) -> Result<()> {
         let commit = self.resolve(requested)?;
         for version in unpublished(&self.directory, &all_releases(self.system)?)? {
             let other = self.other(&version);
-            if version == self.version && other.journal()?.commit.as_deref() == Some(&commit) {
+            if version == self.version
+                && other.journal()?.commit.as_deref() == Some(&commit)
+                && !other.outdated()?
+            {
                 continue;
             }
             other.supersede()?;

@@ -150,16 +150,62 @@ fn a_release_drafts_mains_build_while_its_run_goes_on_and_publishes_only_once_it
     );
     assert_eq!(f.system.count(&["gh", "release", "create"]), 1);
     assert!(!f.system.has_call(&["gh", "workflow", "run"]));
-    // Nor is Production stopped for a backup before the run passed.
+    // Nor is Production stopped for a backup before the run passed: neither for the one
+    // `--backup` takes, nor for one taken by itself.
     let f = Fixture::migrating();
-    f.released(None);
     f.mains_run_ends("failure");
+    let prepared = f.draft_after_v0_9_0();
     let release = Release {
         take_backup: true,
         ..f.release()
     };
-    assert!(release.execute(Stage::Publish, None).is_err());
+    assert!(release.require_backup(&prepared.commit).unwrap());
+    let error = release.publish(&prepared).unwrap_err().to_string();
+    assert!(error.contains("Checks ended with failure"), "{error}");
+    f.mains_run_ends("failure");
+    let error = release
+        .execute(Stage::Backup, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Checks ended with failure"), "{error}");
     assert!(!f.system.calls.borrow().iter().any(|c| c[0] == "ssh"));
+}
+
+#[test]
+fn a_draft_of_mains_build_resumed_after_its_audit_is_prepared_again_from_its_own_checks() {
+    let f = Fixture::new();
+    assert_eq!(f.draft_after_v0_9_0().workflow_run, 5);
+    f.system.elapsed.set(Duration::from_secs(24 * 60 * 60 + 1));
+    let release = f.release();
+    let error = release
+        .execute(Stage::Publish, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("over a day ago"), "{error}");
+    assert_eq!(f.system.count(&["-F", "draft=false"]), 0);
+    // A new release takes its place, of the same commit and version.
+    fs::write(&release.notes, "Release notes\n").unwrap();
+    assert_eq!(
+        f.publish(&["--bump", "major"]).unwrap()["stage"],
+        "complete"
+    );
+    let prepared = release.prepared(None).unwrap();
+    assert_eq!(prepared.commit, f.system.commit);
+    assert_eq!(prepared.workflow_run, 6);
+    // One from the release's own checks keeps what it prepared, however old.
+    let f = Fixture::with_a_new_app();
+    let release = f.release();
+    io::private_directory(&release.directory).unwrap();
+    fs::write(&release.notes, "Release notes\n").unwrap();
+    f.system.production.borrow_mut()["free"] = json!(0);
+    assert!(release.execute(Stage::Publish, None).is_err());
+    f.system.production.borrow_mut()["free"] = json!(50u64 << 30);
+    f.system.elapsed.set(Duration::from_secs(24 * 60 * 60 + 1));
+    assert_eq!(
+        release.execute(Stage::Publish, None).unwrap()["stage"],
+        "complete"
+    );
+    assert_eq!(f.system.count(&["gh", "workflow", "run"]), 1);
 }
 
 #[test]

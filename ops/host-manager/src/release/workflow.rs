@@ -12,7 +12,7 @@ const RUN_ENDS: u64 = 1800;
 /// How long GitHub takes to list a run it was just asked for, at most.
 const RUN_APPEARS: u64 = 300;
 /// How long main's run of a commit stands for its dependencies' audit: advisories come out by
-/// the day, not by the commit. A release of an older one runs its own checks, which audit again.
+/// the day, not by the commit. A release past it runs its own checks, which audit again.
 const AUDIT_LASTS: f64 = 24.0 * 60.0 * 60.0;
 
 /// The name the checks publish the build of `commit` under.
@@ -193,12 +193,29 @@ impl Release<'_> {
         let Some(run) = self.mains_run(commit)? else {
             return Ok(None);
         };
-        let started: jiff::Timestamp = io::text(&run, "created_at").parse()?;
-        if self.system.now() - started.as_second() as f64 > AUDIT_LASTS {
+        if !self.audit_stands(&run)? {
             return Ok(None);
         }
         let build = releases::published_build(self.system, &run, &build_name(commit))?;
         Ok(build.map(|build| (run, build)))
+    }
+    /// Whether main's `run` began recently enough for its audit to stand. Running its failed jobs
+    /// again leaves when it began, as it leaves an audit that passed.
+    fn audit_stands(&self, run: &Value) -> Result<bool> {
+        let began: jiff::Timestamp = io::text(run, "created_at").parse()?;
+        Ok(self.system.now() - began.as_second() as f64 <= AUDIT_LASTS)
+    }
+    /// Whether what's prepared is main's build of its commit, and that run's audit no longer
+    /// stands.
+    pub(super) fn outdated(&self) -> Result<bool> {
+        // Nothing prepared, or a preparation that changed, which preparing it again refuses.
+        let Ok(prepared) = self.prepared(None) else {
+            return Ok(false);
+        };
+        match self.mains_run(&prepared.commit)? {
+            Some(run) if run["id"] == prepared.workflow_run => Ok(!self.audit_stands(&run)?),
+            _ => Ok(false),
+        }
     }
     /// The build of `commit` that `run`, which passed, published.
     pub(super) fn published(&self, run: &Value, commit: &str) -> Result<Value> {
@@ -228,6 +245,11 @@ impl Release<'_> {
             .ended(|| self.source_run(prepared).map(Some))?
             .filter(releases::passed)
             .ok_or("Checks have not passed for the selected commit")?;
+        require(
+            run["event"] != "push" || self.audit_stands(&run)?,
+            "Main's checks audited the commit over a day ago; publish it with no version named, \
+             which prepares it again from checks of its own",
+        )?;
         require(
             self.full_run(&run, &prepared.commit)?,
             "The build's checks skipped suites main's checks did not pass for the commit",
