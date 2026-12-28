@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
@@ -53,11 +53,14 @@ function nextSnapshot(signal: AbortSignal) {
   });
 }
 
+export type FleetView = LiveRoutes & { active: AbortSignal };
+
 export function useFleet() {
-  const [data, setData] = useState<LiveRoutes>();
+  const [data, setData] = useState<FleetView>();
   const [error, setError] = useState('');
   useEffect(() => {
     let current: LiveRoutes | undefined;
+    let active = new AbortController();
     let snapshot = true;
     let fallback = false;
     let expire: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +71,7 @@ export function useFleet() {
     };
     const poll = longPoll(
       async (signal) => {
+        const previous = current;
         if (snapshot || !current?.cursor) {
           const result = await api<LiveRoutes>(fleet, undefined, signal);
           if (signal.aborted) return;
@@ -83,7 +87,7 @@ export function useFleet() {
           current = applyPositions(current, update);
           fallback = false;
         }
-        setData(current);
+        if (current !== previous) setData({ ...current, active: active.signal });
         setError('');
         clearTimeout(expire);
         // A lost connection must not leave a frozen map on screen indefinitely.
@@ -102,21 +106,26 @@ export function useFleet() {
     );
     const resume = () => {
       poll.pause();
-      // A valid cursor can catch up across a hidden tab or a short outage.
-      snapshot = fallback || !current?.cursor;
+      // Invalidate the old detail loader before useData handles this event.
+      // The immediate snapshot checks the assignment without waiting for a GPS change.
+      active.abort();
+      if (document.hidden || !navigator.onLine) return;
+      active = new AbortController();
+      snapshot = true;
       fallback = false;
-      if (!document.hidden && navigator.onLine) void poll.listen();
+      void poll.listen();
     };
-    document.addEventListener('visibilitychange', resume);
-    window.addEventListener('online', resume);
-    window.addEventListener('offline', resume);
+    document.addEventListener('visibilitychange', resume, true);
+    window.addEventListener('online', resume, true);
+    window.addEventListener('offline', resume, true);
     resume();
     return () => {
+      active.abort();
       poll.dispose();
       clearTimeout(expire);
-      document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('online', resume);
-      window.removeEventListener('offline', resume);
+      document.removeEventListener('visibilitychange', resume, true);
+      window.removeEventListener('online', resume, true);
+      window.removeEventListener('offline', resume, true);
     };
   }, []);
   return { data, error };
@@ -146,10 +155,21 @@ export function useRoute(
   assignment: number | undefined,
   updatedAt: number | null,
   opening: number,
+  active: AbortSignal,
 ) {
   const path = id ? fleet + '/' + encodeURIComponent(id) + '?assignment=' + assignment : '';
   const scope = path + '@' + opening;
-  const load = useMemo(() => detailReader(path, id), [path, id, opening]);
+  const reader = useMemo(() => detailReader(path, id), [path, id, opening]);
+  const load = useCallback(
+    async (signal: AbortSignal) => {
+      const request = AbortSignal.any([active, signal]);
+      request.throwIfAborted();
+      const detail = await reader(request);
+      request.throwIfAborted();
+      return detail;
+    },
+    [active, reader],
+  );
   return useData<LiveRouteDetail>(path, -1, String(updatedAt), scope, false, load);
 }
 export function fetchStopDetails(

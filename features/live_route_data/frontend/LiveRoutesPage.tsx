@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Maximize, Minimize } from 'lucide-react';
 import { ErrorBox, Header, Loading } from '../../../core/shell/frontend/ui/index.js';
-import { fetchStopDetails, useFleet, useRoute } from '../api/client.js';
-import type { LiveParcelDetails, LiveRoutes, LiveStop } from '../api/index.js';
+import { fetchStopDetails, type FleetView, useFleet, useRoute } from '../api/client.js';
+import type { LiveParcelDetails, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
 import { HoverStore } from './hover.js';
@@ -10,7 +10,7 @@ import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
 import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
 
-function Board({ data }: { data: LiveRoutes }) {
+function Board({ data }: { data: FleetView }) {
   const [sample] = useState(() => (data.fixture ? demo(Date.now()) : null));
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
@@ -39,6 +39,7 @@ function Board({ data }: { data: LiveRoutes }) {
     driver?.assignmentAt,
     data.updatedAt,
     selection.opening,
+    data.active,
   );
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
