@@ -104,19 +104,13 @@ export function OverviewControls({
   const total = index ? index.completed + index.left + index.issues : undefined;
   const counts = { drivers: count, all: total, issues: index?.issues };
   const all = index && index.loaded === count;
-  const coverage = !count
-    ? 'No live routes'
-    : error
-      ? 'Route data unavailable'
-      : !index
-        ? 'Loading…'
-        : !all
-          ? index.loaded + ' of ' + count + ' routes'
-          : mode === 'issues' && !index.issues
-            ? 'No issues'
-            : !total
-              ? 'No stops'
-              : null;
+  let coverage;
+  if (!count) coverage = 'No live routes';
+  else if (error) coverage = 'Route data unavailable';
+  else if (!index) coverage = 'Loading…';
+  else if (!all) coverage = index.loaded + ' of ' + count + ' routes';
+  else if (mode === 'issues' && !index.issues) coverage = 'No issues';
+  else if (!total) coverage = 'No stops';
   return (
     <>
       {mode !== 'drivers' && (

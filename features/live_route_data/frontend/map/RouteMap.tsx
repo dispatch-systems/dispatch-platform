@@ -189,6 +189,7 @@ function setGeoJson(
 const MapTooltips = memo(function MapTooltips({
   hover,
   stop,
+  cardKey,
   groups,
   multiLocation,
   scans,
@@ -201,6 +202,7 @@ const MapTooltips = memo(function MapTooltips({
 }: {
   hover: HoverStore;
   stop?: LiveStop;
+  cardKey?: string;
   groups: StopLocationGroup[];
   multiLocation: boolean;
   scans: DeliveryScan[];
@@ -218,7 +220,7 @@ const MapTooltips = memo(function MapTooltips({
     const active = byId.get(stopId);
     if (active && active.kind === 'stop') tips.push(active);
   }
-  if (hoveredId && hoveredId !== stopId) {
+  if (hoveredId && hoveredId !== stopId && hoveredId !== cardKey) {
     const hovered = byId.get(hoveredId);
     if (hovered && hovered.kind !== 'van') tips.push(hovered);
   }
@@ -897,6 +899,7 @@ export const RouteMap = memo(function RouteMap({
       <MapTooltips
         hover={hover}
         stop={stop}
+        cardKey={selectedPoint?.key}
         groups={groups}
         multiLocation={multiLocation}
         scans={scans}
