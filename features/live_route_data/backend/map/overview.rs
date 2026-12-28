@@ -13,7 +13,9 @@ use std::{
 use tokio::time::Instant;
 
 const MAX_STOPS: usize = 65_536;
-const VIEW_LIFETIME: Duration = Duration::from_secs(9);
+// The client renews every four seconds while filling. Give an admitted
+// request its own deadline so a heartbeat never invalidates it mid-flight.
+const VIEW_LIFETIME: Duration = Duration::from_secs(6);
 const SPACING: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(20);
 const CHANGED: Duration = Duration::from_secs(30);
@@ -35,7 +37,7 @@ pub(super) struct Viewer {
 
 impl Viewer {
     pub(super) fn check(&self, db: &Store, dsp: &str) -> Result<()> {
-        if self.until <= Instant::now() || self.member.dsp.id != dsp {
+        if self.until + super::BG_STEP_DEADLINE <= Instant::now() || self.member.dsp.id != dsp {
             return Err(missing());
         }
         let member = crate::api::routes::VIEW.revalidate(db, &self.member)?;

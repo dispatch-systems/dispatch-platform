@@ -233,6 +233,8 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
       <OverviewControls
         mode={mode}
         count={drivers.length}
+        matchingPackages={counts[issueFilter]}
+        matchingStops={points.length}
         index={index}
         error={error}
         change={changeMode}

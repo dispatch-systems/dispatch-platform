@@ -34,6 +34,15 @@ fn a_marked_package_remains_visible_with_its_delivery_and_not_the_station_return
         .map(|p| p.id.as_str())
         .collect();
     assert_eq!(marked, ["a", "b", "c", "d"]);
+    use LiveIssueKind::*;
+    assert_eq!(
+        stops
+            .iter()
+            .flat_map(|s| &s.packages)
+            .filter_map(|p| p.exception)
+            .collect::<Vec<_>>(),
+        [Reattemptable, Missing, Returned, Other]
+    );
 }
 
 #[test]

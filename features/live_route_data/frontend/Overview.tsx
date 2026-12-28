@@ -158,12 +158,16 @@ export function useFleetMap(
 export function OverviewControls({
   mode,
   count,
+  matchingPackages,
+  matchingStops,
   index,
   error,
   change,
 }: {
   mode: FleetMode;
   count: number;
+  matchingPackages: number;
+  matchingStops: number;
   index?: LiveOverview;
   error: string;
   change: (mode: FleetMode) => void;
@@ -192,10 +196,14 @@ export function OverviewControls({
               </span>
             </>
           )}
+          {index && mode === 'issues' && (
+            <span>
+              Packages <b>{matchingPackages}</b>
+            </span>
+          )}
           {index && (
             <span data-state="issue">
-              {mode === 'issues' ? 'Packages' : 'Issue stops'}{' '}
-              <b>{mode === 'issues' ? index.packageIssues : index.issues}</b>
+              Issue stops <b>{mode === 'issues' ? matchingStops : index.issues}</b>
             </span>
           )}
           {coverage && <small role="status">{coverage}</small>}
@@ -253,16 +261,18 @@ export function FleetIssues({
         />
       </div>
       <div className="lr-tabs lr-issue-filters" role="group" aria-label="Package status">
-        {filters.map((kind) => (
-          <button
-            key={kind}
-            type="button"
-            aria-pressed={kind === filter}
-            onClick={() => change(kind)}
-          >
-            {categories[kind]} <b>{counts[kind]}</b>
-          </button>
-        ))}
+        {filters
+          .filter((kind) => kind !== 'other' || counts.other > 0 || filter === 'other')
+          .map((kind) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={kind === filter}
+              onClick={() => change(kind)}
+            >
+              {categories[kind]} <b>{counts[kind]}</b>
+            </button>
+          ))}
       </div>
       <div className="lr-scroll" key={filter + query}>
         {points.map((p) => (

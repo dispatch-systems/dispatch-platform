@@ -136,7 +136,7 @@ the dashboard read cache or browser.
   without coordinates. The tab counts packages and the stop legend counts stops. A plus
   and the route count indicate partial coverage. Station loadouts and station return
   tasks are excluded. Summary counts alone cannot identify an individual package.
-- A visible stop view renews demand for nine seconds. One background worker reads missing
+- A visible stop view renews demand for six seconds. One background worker reads missing
   routes first, then the oldest changed routes after 30 seconds, rechecking quiet routes
   after five minutes. It starts at most two map reads per second, one at a time, through
   the shared Cortex gate. It checks the viewer, schedule and load again at admission,
