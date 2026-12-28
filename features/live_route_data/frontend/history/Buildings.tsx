@@ -142,7 +142,7 @@ function Street({
   const [filter, show] = useState('All');
   const [index, select] = useState<number>();
   const [skip, scroll] = useState(0);
-  const [target, focus] = useState<{ key: number; initial: Frame }>({ key: 0, initial: origin });
+
   const all = useMemo(
     () =>
       block.roofs
@@ -169,12 +169,15 @@ function Street({
     visible.find((r) => r.i === index) ?? visible.find((r) => r.delta === 'Gained') ?? visible[0];
   const stats = area.series.findLast((r) => r[0] <= after);
   const split = mode === 'Before & after';
+  function centered(roof: Roof, zoom: number) {
+    return frame(origin, zoom, (0.5 - roof[1] / 4096) * zoom, (0.5 - roof[2] / 4096) * zoom);
+  }
+  const [target, focus] = useState(() => ({
+    key: 0,
+    initial: selected ? centered(selected.roof, block.roofs.length > 600 ? 6 : 3) : origin,
+  }));
   function center(roof: Roof) {
-    const zoom = 5;
-    focus({
-      key: target.key + 1,
-      initial: frame(origin, zoom, (0.5 - roof[1] / 4096) * zoom, (0.5 - roof[2] / 4096) * zoom),
-    });
+    focus({ key: target.key + 1, initial: centered(roof, block.roofs.length > 600 ? 10 : 5) });
   }
   const roads = useMemo(() => block.roads.join(''), [block]);
   function draw(old: boolean, v: Frame) {
@@ -185,6 +188,24 @@ function Street({
       <svg viewBox={[x, y, size, size].join(' ')} aria-label={area.name + ' buildings'}>
         <path d={roads} fill="none" stroke="#d1dae6" strokeWidth={36} />
         <path d={roads} fill="none" stroke="white" strokeWidth={31} />
+        {v.zoom >= 2 &&
+          block.names?.map(([name, x, y, rotation]) => (
+            <text
+              key={name}
+              x={x}
+              y={y}
+              transform={'rotate(' + rotation + ' ' + x + ' ' + y + ')'}
+              fontSize={Math.min(27, 96 / v.zoom)}
+              textAnchor="middle"
+              dominantBaseline="central"
+              fill="#516177"
+              stroke="white"
+              strokeWidth={5 / v.zoom}
+              paintOrder="stroke"
+            >
+              {name}
+            </text>
+          ))}
         {visible.map(({ i, roof: [path, cx, cy], prior, today, delta }) => {
           if (cx < x - size || cx > x + size * 2 || cy < y - size || cy > y + size * 2) return null;
           const info = old ? prior : today;
@@ -205,7 +226,7 @@ function Street({
                   {info?.[2] || info?.[1] || names[color]} · {delta}
                 </title>
               </path>
-              {(v.zoom >= 4 || active) && info?.[1] && (
+              {(v.zoom >= (block.roofs.length > 600 ? 5 : 2) || active) && info?.[1] && (
                 <text
                   x={cx}
                   y={cy}
@@ -213,7 +234,7 @@ function Street({
                   fill="#163347"
                   textAnchor="middle"
                   dominantBaseline="central"
-                  fontSize={72 / v.zoom}
+                  fontSize={95 / v.zoom}
                 >
                   {info[1]}
                 </text>
@@ -236,6 +257,7 @@ function Street({
               value={filter}
               onChange={(e) => {
                 show(e.target.value);
+                focus({ key: target.key + 1, initial: origin });
                 scroll(0);
                 select(undefined);
               }}
@@ -291,8 +313,13 @@ function Street({
                 <b className="md-chip">{selected.delta}</b>
               </div>
               <strong className="md-address">
-                {selected.today?.[2] || selected.prior?.[2] || 'Building ' + (selected.i + 1)}
+                {selected.today?.[2] || 'Building ' + (selected.i + 1)}
               </strong>
+              {selected.prior?.[2] && selected.prior[2] !== selected.today?.[2] && (
+                <small>
+                  {date(before)} · {selected.prior[2]}
+                </small>
+              )}
               <div className="md-table">
                 <table>
                   <thead>

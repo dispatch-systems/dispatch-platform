@@ -55,6 +55,43 @@ function bytes(value?: string): ArrayBuffer {
   const data = Buffer.from(value, 'base64');
   return new Uint8Array(data[0] === 31 && data[1] === 139 ? gunzipSync(data) : data).buffer;
 }
+// One anchor per named road. Keep it on a long, readable segment and
+// orient it with the line, independently of the map zoom.
+function streetNames(tile: Tile) {
+  const roads = layer(tile.data, 'transportation_name');
+  const best = new Map<string, { length: number; anchor: [number, number, number] }>();
+  if (!roads) return [];
+  const scale = 4096 / roads.extent;
+  for (let i = 0; i < roads.length; i++) {
+    const road = roads.feature(i);
+    const name = road.properties.name;
+    if (road.type !== 2 || typeof name !== 'string' || !name || name.length > 60) continue;
+    for (const line of road.loadGeometry()) {
+      for (let j = 1; j < line.length; j++) {
+        const a = line[j - 1]!,
+          b = line[j]!;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const length = Math.hypot(dx, dy) * scale;
+        const x = Math.round(((a.x + b.x) * scale) / 2),
+          y = Math.round(((a.y + b.y) * scale) / 2);
+        if (
+          length < Math.max(100, name.length * 10) ||
+          length <= (best.get(name)?.length ?? 0) ||
+          x < 0 ||
+          y < 0 ||
+          x >= 4096 ||
+          y >= 4096
+        )
+          continue;
+        const angle = Math.round((Math.atan2(dy, dx) * 180) / Math.PI);
+        best.set(name, { length, anchor: [x, y, ((angle + 270) % 180) - 90] });
+      }
+    }
+  }
+  return Array.from(best, ([name, { anchor }]) => [name, ...anchor]);
+}
+
 function survey({ x, y, streets, tiles }: Input) {
   const tile = { x, y, data: bytes(streets) };
   const children = (n: number, z: number) =>
@@ -148,7 +185,7 @@ function survey({ x, y, streets, tiles }: Input) {
   }
   for (const roof of outlines) assess(roof);
   for (const { roof, row } of additions) assess(roof, row);
-  return { roads, roofs };
+  return { roads, roofs, names: streetNames(tile) };
 }
 
 for await (const line of createInterface({ input: process.stdin })) {

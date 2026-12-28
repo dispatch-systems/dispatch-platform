@@ -11,6 +11,7 @@ test('map history is owner-only, scoped to one requested tile, and withdrawn wit
   const owner = await f.client();
   const member = await f.client('member@dispatch.test');
   const path = '/api/platform/map-data';
+  const day = '2026-12-22';
   const root = join(f.root, 'data/preview/route-maps');
   const shared = join(root, 'shared');
   mkdirSync(shared, { recursive: true });
@@ -24,7 +25,6 @@ test('map history is owner-only, scoped to one requested tile, and withdrawn wit
     db.exec(
       'CREATE TABLE days(day TEXT PRIMARY KEY,report TEXT); CREATE TABLE cells(id INTEGER PRIMARY KEY,state TEXT,name TEXT,series TEXT); CREATE TABLE details(id INTEGER PRIMARY KEY,data BLOB)',
     );
-    const day = '2026-12-22';
     db.prepare('INSERT INTO days VALUES(?,?)').run(
       day,
       JSON.stringify({ day, shared: version, base, edition: 'demo', stamp: [54321] }),

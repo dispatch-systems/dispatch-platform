@@ -42,7 +42,7 @@ export type Info = [
   numbered: boolean,
 ];
 export type Roof = [path: string, x: number, y: number, events: [string, Info | null][]];
-export type Block = { roads: string[]; roofs: Roof[] };
+export type Block = { roads: string[]; roofs: Roof[]; names?: [string, number, number, number][] };
 
 export const buckets = [25, 50, 75, 100, 150, 250, 500, 1000, 2000, Infinity];
 export type Usage = {

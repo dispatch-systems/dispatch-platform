@@ -35,7 +35,9 @@ export function MapDataPage() {
     <>
       {!data && <Header title="Map Data" />}
       <DataState data={data} error={read.error} retry={read.refresh}>
-        {(survey) => <Dashboard survey={survey} refresh={read.refresh} />}
+        {(survey) => (
+          <Dashboard key={survey.days.at(-1)?.published} survey={survey} refresh={read.refresh} />
+        )}
       </DataState>
     </>
   );

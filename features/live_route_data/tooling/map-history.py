@@ -66,7 +66,7 @@ def history(previous, result, day):
             row[3].append([day, None])
             counts[10] += 1
         roofs.append(row)
-    return counts, packed(dict(roads=result["roads"], roofs=roofs))
+    return counts, packed(dict(roads=result["roads"], names=result["names"], roofs=roofs))
 
 
 def archive_reader(file):
@@ -179,11 +179,12 @@ def publish(args, db, file, worker):
     matcher = hashlib.sha256(Path(__file__).read_bytes())
     for source in ("survey.ts", "../api/address.ts"):
         matcher.update((Path(__file__).parent / source).read_bytes())
+    states = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
     with args.areas.open(newline="", encoding="utf-8") as stream:
         for record in csv.DictReader(stream):
             x, y = int(record["x"]), int(record["y"])
             state, name = record["state"], record["name"].strip()
-            if not (0 <= x < 16384 and 0 <= y < 16384 and re.fullmatch("[A-Z]{2}", state)
+            if not (0 <= x < 16384 and 0 <= y < 16384 and state in states
                     and 0 < len(name) <= 80):
                 raise ValueError("Invalid area")
             key = x * 16384 + y

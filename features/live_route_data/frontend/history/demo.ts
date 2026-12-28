@@ -4,9 +4,26 @@ import type { Area, Block, Counts, Info, Survey } from '../../api/history.js';
 import { codes } from './model.js';
 const days = Array.from({ length: 14 }, (_, i) => '2026-12-' + (14 + i));
 const total = 240;
+const streets = [
+  'West Ave',
+  'Oak Ave',
+  'Ash St',
+  'Maple Dr',
+  'Sailor Ave',
+  'Harbor Dr',
+  'Park St',
+  'Coast Rd',
+  'East Ave',
+];
 function sample(index: number, day: number, seed: number): Info {
   const score = (index * 73 + seed * 43) % total;
-  const max = 142 + ((seed * 13) % 73) + Math.floor(day * (seed % 5 === 1 ? -0.6 : 1.3));
+  const max = Math.min(
+    220,
+    145 +
+      ((seed * 13) % 64) +
+      Math.floor(day * (seed % 5 === 1 ? -0.6 : 1.3)) +
+      (day === 13 ? (seed % 5 === 1 ? -3 : seed % 7) : 0),
+  );
   const number = score < 221;
   const status =
     score < max
@@ -19,8 +36,11 @@ function sample(index: number, day: number, seed: number): Info {
             ? 'conflict'
             : 'number';
   const label = number ? String(101 + index * 2) : '';
+  const street = streets[Math.floor((Math.floor(index / 15) + 1) / 2)]!;
   const address =
-    status === 'direct' ? label + (day >= 12 && score === 15 ? ' Elm St' : ' Oak Ave') : '';
+    status === 'direct'
+      ? label + ' ' + (day === 13 && score === 15 && seed % 4 === 0 ? 'Elm St' : street)
+      : '';
   return [status, label, address, 'Public map', number];
 }
 function series(seed: number, day: number): Counts {
@@ -94,5 +114,6 @@ export function sampleBlock(seed: number): Block {
     });
     return [shape, x, y, events];
   });
-  return { roads, roofs };
+  const names: Block['names'] = streets.map((name, i) => [name, 2048, i * 512, 0]);
+  return { roads, roofs, names };
 }
