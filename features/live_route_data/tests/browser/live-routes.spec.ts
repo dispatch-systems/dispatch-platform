@@ -433,3 +433,79 @@ test('the route map keeps same-building stops aligned across resizes, zooms and 
   await expect(devonPin).toBeInViewport();
   await expect(page.getByRole('searchbox', { name: 'Search drivers' })).toBeVisible();
 });
+
+test('a returning map checks the assignment before refreshing its open route once', async ({
+  page,
+  dispatch,
+}) => {
+  const alex = driver('Alex Gray', -116.39);
+  const replacement = { ...alex, assignmentAt: 2, name: 'Casey Lee' };
+  let snapshots = 0;
+  const reads: (string | null)[] = [];
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+  await page.route('**/api/dsp/live-routes', async (route) => {
+    const n = ++snapshots;
+    if (n === 2) await wait;
+    await route.fulfill({
+      json: {
+        fixture: false,
+        cursor: '',
+        updatedAt: n === 1 ? 1 : 2,
+        drivers: [n < 4 ? alex : replacement],
+        timezone: 'America/Denver',
+        intervalSeconds: 60,
+      } satisfies LiveRoutes,
+    });
+  });
+  await page.route('**/api/dsp/live-routes/*', (route) => {
+    reads.push(new URL(route.request().url()).searchParams.get('after'));
+    return route.fulfill({
+      json: {
+        id: alex.id,
+        cursor: 'detail-' + reads.length,
+        updatedAt: snapshots,
+        stops:
+          reads.length === 1
+            ? []
+            : [
+                {
+                  id: 'step',
+                  number: reads.length,
+                  position: alex.position,
+                  address: '200 Example St',
+                  plannedAt: null,
+                  expectedAt: null,
+                  packages: [],
+                },
+              ],
+      } satisfies LiveRouteDetail,
+    });
+  });
+  await openMap(page, dispatch);
+  await page.getByRole('button', { name: /Alex Gray/ }).click();
+  await expect(page.getByText('No stops', { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect.poll(() => snapshots).toBe(2);
+  expect(reads).toEqual([null]);
+  release();
+  const list = page.getByRole('region', { name: 'Driver stops' });
+  await expect(list.getByRole('button', { name: /^2 / })).toBeVisible();
+  expect(reads).toEqual([null, 'detail-1']);
+  // A reconnect on the same roster must revalidate too, keeping the patch cursor.
+  const reconnect = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await reconnect();
+  await expect(list.getByRole('button', { name: /^3 / })).toBeVisible();
+  expect(reads).toEqual([null, 'detail-1', 'detail-2']);
+  await reconnect();
+  await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
+  expect(reads).toEqual([null, 'detail-1', 'detail-2']);
+});

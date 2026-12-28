@@ -120,8 +120,107 @@ impl Load {
     }
 }
 
+// Track readiness independently of the retry interval. A first event can
+// arrive after the wave window opened, while both delays are five minutes.
+// Compare presence rather than changing timestamps to avoid retrying on
+// every delivery or projected finish update.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Readiness {
+    wave: Option<i64>,
+    early: bool,
+    waiting: bool,
+    departure: bool,
+    projection: bool,
+    driver_event: bool,
+    task_event: bool,
+    stop_event: bool,
+    idle: bool,
+}
+
+impl Readiness {
+    fn from(row: &Value, now: i64) -> Self {
+        let wave = stamp(&row["waveStartTime"]);
+        let progress = &row["stopProgress"];
+        Self {
+            wave,
+            early: wave.is_some_and(|at| (300_001..=86_400_000).contains(&at.saturating_sub(now))),
+            waiting: row["executionStatus"] == "NOT_DEPARTED",
+            departure: !row["transporterTimeAttributes"]["actualDepartureTime"].is_null(),
+            projection: !row["projectedCompletionTime"].is_null(),
+            driver_event: !row["lastDriverEventTime"].is_null(),
+            task_event: !row["latestTaskExecutionTime"].is_null(),
+            stop_event: !row["lastStopExecutionTime"].is_null(),
+            idle: count(&row["completedLocations"]) == Some(0)
+                && count(&progress["completed"]) == Some(0)
+                && count(&progress["inProgress"]) == Some(0)
+                && count(&row["packageSummary"]["REMAINING"]).is_some_and(|n| n > 0)
+                && row["packageSummary"].as_object().is_some_and(|packages| {
+                    packages
+                        .iter()
+                        .all(|(k, v)| k == "REMAINING" || count(v) == Some(0))
+                })
+                && row["rescueActions"].as_array().is_some_and(Vec::is_empty),
+        }
+    }
+
+    pub(super) fn quiet(self) -> bool {
+        self.early
+            && self.waiting
+            && self.idle
+            && !self.departure
+            && !self.projection
+            && !self.driver_event
+            && !self.task_event
+            && !self.stop_event
+    }
+}
+
+// Only make a prediction when the key events and counts are known. Keep
+// individual categories because a return can replace a missing package.
+fn activity(row: &Value) -> Option<Vec<Value>> {
+    for field in [
+        "latestTaskExecutionTime",
+        "lastDriverEventTime",
+        "lastStopExecutionTime",
+    ] {
+        stamp(&row[field])?;
+    }
+    for field in ["completedLocations", "totalLocations", "totalPackages"] {
+        count(&row[field])?;
+    }
+    count(&row["packageSummary"]["REMAINING"])?;
+    count(&row["stopProgress"]["completed"])?;
+    count(&row["stopProgress"]["total"])?;
+    row["executionStatus"].as_str()?;
+    Some(
+        [
+            "latestTaskExecutionTime",
+            "lastDriverEventTime",
+            "lastStopExecutionTime",
+            "lastStopExecutionType",
+            "completedLocations",
+            "completedGroupStops",
+            "executionStatus",
+            "progressStatus",
+            "packageSummary",
+            "stopProgress",
+            "routePauseStatus",
+            "routePauseEvents",
+            "sequenceEditInfo",
+            "stopsImpacted",
+            "packagesImpacted",
+            "waveStartTime",
+        ]
+        .into_iter()
+        .map(|field| row[field].clone())
+        .collect(),
+    )
+}
+
 pub(super) struct Driver {
     load: Load,
+    pub readiness: Readiness,
+    pub signals: Option<Vec<Value>>,
     pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
     vin: Option<String>,
@@ -196,6 +295,8 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
             });
             Some(Driver {
                 load: Load::from(row),
+                readiness: Readiness::from(row, lists.finished_at),
+                signals: activity(row),
                 enrichment: Arc::default(),
                 transporter,
                 vin: text(&row["vinNumber"])

@@ -230,14 +230,150 @@ fn package_changes_reopen_enrichment_but_delivery_progress_and_stop_regrouping_d
     let row = &mut lists.summaries["itinerarySummaries"][0];
     row["packageSummary"]["DELIVERED"] = json!(1);
     row["stopProgress"]["total"] = json!(1);
-    assert!(!next(&lists).enrichment.due());
+    assert!(!next(&lists).enrichment.due(shape::Readiness::default()));
     lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(3);
     let changed = next(&lists);
     original[0].enrichment.complete();
-    assert!(changed.enrichment.due());
+    assert!(changed.enrichment.due(shape::Readiness::default()));
     lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(2);
     lists.summaries["itinerarySummaries"][0]["rescueActions"] = json!([{"action":"RECEIVE"}]);
-    assert!(next(&lists).enrichment.due());
+    assert!(next(&lists).enrichment.due(shape::Readiness::default()));
     assert!(original[0].enrichment.reopen());
-    assert!(original[0].enrichment.due());
+    assert!(original[0].enrichment.due(shape::Readiness::default()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_quiet_missing_ids_wait_longer_and_readiness_wakes_them_once() {
+    use super::super::cache::ShiftCache;
+    let shift = ShiftCache::default();
+    let mut lists = lists();
+    let now = lists.finished_at;
+    let row = &mut lists.summaries["itinerarySummaries"][0];
+    row["executionStatus"] = json!("NOT_DEPARTED");
+    row["waveStartTime"] = json!(now + 60 * 60_000);
+    row["projectedCompletionTime"] = json!(null);
+    row["transporterTimeAttributes"] = json!({});
+    row["lastStopExecutionTime"] = json!(null);
+    row["lastDriverEventTime"] = json!(null);
+    row["completedLocations"] = json!(0);
+    row["stopProgress"] = json!({"total": 5,"completed":0,"inProgress":0});
+    row["rescueActions"] = json!([]);
+    row["packageSummary"] = json!({"REMAINING": 2});
+    let d = shape::drivers(&lists).0.remove(0);
+    let load = &d.enrichment;
+    let tasks = || {
+        vec![shape::StopTaskRef {
+            parcel_id: "one".into(),
+            query: Some(source::TaskDetailQuery {
+                task_type: "DROP_OFF".into(),
+                tr_id: "q".into(),
+            }),
+            tracking: None,
+            delivered: false,
+        }]
+    };
+    let due = |lists: &source::Lists| {
+        let mut fresh = shape::drivers(lists).0.remove(0);
+        fresh.inherit_enrichment(&d);
+        fresh.enrichment.due(fresh.readiness)
+    };
+    // Thirty one-minute polls, starting far enough before the wave that
+    // all polls are quiet. No provider latency in this simulation.
+    let quiet = super::super::cache::Enrichment::default();
+    let ordinary = super::super::cache::Enrichment::default();
+    let mut attempts = [0; 2];
+    for _ in 0..30 {
+        for (i, (plan, readiness)) in [
+            (&quiet, d.readiness),
+            (&ordinary, shape::Readiness::default()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if plan.due(readiness) {
+                attempts[i] += 1;
+                plan.remember(None, tasks(), readiness, &shift);
+            }
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+    }
+    assert_eq!(attempts, [3, 6]);
+
+    assert!(due(&lists));
+    load.remember(None, tasks(), d.readiness, &shift);
+    tokio::time::advance(Duration::from_secs(300)).await;
+    assert!(!due(&lists));
+    let mut early = lists.clone();
+    early.summaries["itinerarySummaries"][0]["projectedCompletionTime"] = json!(now + 60_000);
+    assert!(due(&early));
+    let mut active = lists.clone();
+    active.summaries["itinerarySummaries"][0]["latestTaskExecutionTime"] = json!(now);
+    assert!(due(&active));
+    let mut near = lists.clone();
+    near.finished_at += 55 * 60_000;
+    assert!(due(&near));
+    tokio::time::advance(Duration::from_secs(300)).await;
+    assert!(due(&lists));
+    // An unsuccessful lookup on entry into the five-minute window must
+    // not mask the next signal, even though the delay stays five minutes.
+    let missing = |lists: &source::Lists| {
+        let driver = shape::drivers(lists).0.remove(0);
+        load.remember(None, tasks(), driver.readiness, &shift);
+        assert!(!due(lists));
+    };
+    missing(&near);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let mut departed = near.clone();
+    departed.finished_at += 60_000;
+    departed.summaries["itinerarySummaries"][0]["transporterTimeAttributes"]["actualDepartureTime"] =
+        json!(departed.finished_at);
+    assert!(due(&departed));
+    missing(&departed);
+    let row = &mut departed.summaries["itinerarySummaries"][0];
+    row["latestTaskExecutionTime"] = json!(departed.finished_at);
+    assert!(due(&departed));
+    missing(&departed);
+    // Continuing activity should not turn retries into a read every poll.
+    departed.summaries["itinerarySummaries"][0]["latestTaskExecutionTime"] =
+        json!(departed.finished_at + 60_000);
+    assert!(!due(&departed));
+    departed.summaries["itinerarySummaries"][0]["waveStartTime"] =
+        json!(departed.finished_at + 60_000);
+    assert!(due(&departed));
+    missing(&departed);
+    tokio::time::advance(Duration::from_secs(300)).await;
+    assert!(due(&departed));
+    load.remember(None, tasks(), d.readiness, &shift);
+    load.remember(Some("ready".into()), tasks(), d.readiness, &shift);
+    assert!(due(&lists));
+    assert_eq!(load.remaining(&shift).unwrap().0, "ready");
+    // Actual provider failures and partial responses keep their own cooldown.
+    load.defer();
+    assert!(!due(&early));
+    tokio::time::advance(Duration::from_secs(300)).await;
+    assert!(due(&lists));
+}
+
+#[test]
+fn task_activity_and_offsetting_issues_block_a_stable_summary_prediction() {
+    let mut lists = lists();
+    let row = &mut lists.summaries["itinerarySummaries"][0];
+    row["latestTaskExecutionTime"] = json!(1_800_000_000_000_i64);
+    row["packageSummary"]["MISSING"] = json!(1);
+    let baseline = shape::drivers(&lists).0.remove(0);
+    assert!(baseline.signals.is_some());
+    for (key, value) in [
+        ("latestTaskExecutionTime", json!(1_800_000_002_000_i64)),
+        ("lastDriverEventTime", json!(null)),
+        (
+            "packageSummary",
+            json!({"DELIVERED":2, "REMAINING":0, "RETURNED":1}),
+        ),
+    ] {
+        let mut changed = lists.clone();
+        changed.summaries["itinerarySummaries"][0][key] = value;
+        let driver = shape::drivers(&changed).0.remove(0);
+        assert_eq!(baseline.shown.issues, driver.shown.issues);
+        assert_ne!(baseline.signals, driver.signals);
+    }
 }

@@ -26,7 +26,7 @@ use dispatch_cortex::{
     routes::{self, Failure, Lists, Native, Request},
 };
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap},
     sync::{
         Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicUsize, Ordering},
@@ -80,9 +80,9 @@ struct Roster {
     locations: AsyncMutex<Option<Native>>,
     shown_with_vans: Mutex<Option<Vec<crate::api::types::LiveDriver>>>,
     before: HashMap<String, updates::Baseline>,
-    cached: Mutex<VecDeque<Arc<LiveRouteDetail>>>,
+    cached: Mutex<updates::Details>,
     /// Current-poll stop membership per opened itinerary (cleared on every poll refresh).
-    route_tasks: Mutex<HashMap<String, RouteTaskIndex>>,
+    route_tasks: Mutex<HashMap<String, Arc<RouteTaskIndex>>>,
     shift: Arc<ShiftCache>,
     turn: Arc<AsyncMutex<()>>,
     interactive_waiters: Arc<AtomicUsize>,
@@ -158,7 +158,7 @@ impl Publication {
                 locations: AsyncMutex::new(native.map(Native::following)),
                 shown_with_vans: Mutex::new(None),
                 before: HashMap::new(),
-                cached: Mutex::new(VecDeque::new()),
+                cached: Mutex::default(),
                 route_tasks: Mutex::new(HashMap::new()),
                 shift: Arc::default(),
                 turn: day.turn.clone(),
@@ -355,6 +355,7 @@ pub(crate) async fn detail(
     member: Context,
     id: String,
     assignment: Option<i64>,
+    after: Option<&str>,
 ) -> Result<Arc<LiveRouteDetail>> {
     let (server, who, asked) = (state.clone(), member.clone(), id.clone());
     let mut roster = state
@@ -385,7 +386,7 @@ pub(crate) async fn detail(
         });
         let gate = attempt.clone();
         let check = move || gate.clone().revalidate();
-        let answer = timeout_at(until, roster.open(&id, &check, until))
+        let answer = timeout_at(until, roster.open(&id, &check, until, after))
             .await
             .map_err(|_| unavailable())?;
         match attempt.replacement.get() {
@@ -428,7 +429,7 @@ pub(crate) async fn stop_details(
         .read(move |db| selected(db, &server, access, &who, &asked, assignment))
         .await?;
     if !roster.has_route_index(&id) {
-        detail(state, access, member.clone(), id.clone(), assignment).await?;
+        detail(state, access, member.clone(), id.clone(), assignment, None).await?;
         let (server, who, asked) = (state.clone(), member.clone(), id.clone());
         roster = state
             .read(move |db| selected(db, &server, access, &who, &asked, assignment))
@@ -459,7 +460,7 @@ pub(crate) async fn stop_details(
         let check = move || gate.clone().revalidate();
         let answer = timeout_at(until, async {
             if !roster.has_route_index(&id) {
-                roster.open(&id, &check, until).await?;
+                roster.open(&id, &check, until, None).await?;
             }
             let (rms_route_id, tasks) =
                 roster.route_stop_tasks(&id, &stop_id).ok_or_else(missing)?;
@@ -555,7 +556,7 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
         }
         let next_route = roster.drivers.iter().find(|d| {
             let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            in_progress && d.enrichment.due()
+            in_progress && d.enrichment.due(d.readiness)
         });
         let Some(driver) = next_route else {
             return;
@@ -572,6 +573,7 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
             SnapshotOutcome::Done => {
                 driver.enrichment.complete();
             }
+            SnapshotOutcome::Recorded => {}
             SnapshotOutcome::Defer => {
                 driver.enrichment.defer();
             }
@@ -590,6 +592,7 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
 
 enum SnapshotOutcome {
     Done,
+    Recorded,
     Defer,
     Stop,
     Captcha,
@@ -720,14 +723,10 @@ async fn snapshot_one_route(
     if check().await.is_err() {
         return SnapshotOutcome::Stop;
     }
-    roster.remember_route_tasks(route_id, shaped.rms_route_id, shaped.stop_tasks);
-    roster.remember(Arc::new(shaped.detail));
+    roster.remember(shaped, updates::Read::Background);
     let Some(tasks) = driver.enrichment.remaining(&roster.shift) else {
-        return if driver.enrichment.due() {
-            SnapshotOutcome::Defer
-        } else {
-            SnapshotOutcome::Done
-        };
+        // remember recorded either completion or an ID retry.
+        return SnapshotOutcome::Recorded;
     };
     snapshot_batches(state, day, roster, driver, tasks, &check).await
 }
@@ -855,45 +854,37 @@ impl Roster {
     }
 
     fn cached(&self, id: &str) -> Option<Arc<LiveRouteDetail>> {
-        let mut cache = self.cached.lock().expect("live route cache");
-        let index = cache.iter().position(|entry| entry.id == id)?;
-        let detail = cache.remove(index)?;
-        cache.push_back(detail.clone());
-        Some(detail)
+        self.cached.lock().expect("live route cache").open(id)
     }
 
-    fn remember(&self, detail: Arc<LiveRouteDetail>) {
-        self.compare(&detail);
-        let mut cache = self.cached.lock().expect("live route cache");
-        if let Some(index) = cache.iter().position(|entry| entry.id == detail.id) {
-            cache.remove(index);
-        } else if cache.len() >= CACHED_ROUTES {
-            cache.pop_front();
-        }
-        cache.push_back(detail);
-    }
-
-    fn remember_route_tasks(
+    fn remember(
         &self,
-        itinerary_id: &str,
-        rms_route_id: Option<String>,
-        stops: HashMap<String, Vec<shape::StopTaskRef>>,
-    ) {
-        let route = RouteTaskIndex {
-            rms_route_id,
-            stops,
-        };
+        shaped: shape::ShapedDetail,
+        read: updates::Read<'_>,
+    ) -> Arc<LiveRouteDetail> {
+        let detail = Arc::new(shaped.detail);
+        let itinerary_id = &detail.id;
+        let route = Arc::new(RouteTaskIndex {
+            rms_route_id: shaped.rms_route_id,
+            stops: shaped.stop_tasks,
+        });
         self.shift.inspected(&route);
-        self.route_tasks
+        let first = self
+            .route_tasks
             .lock()
             .expect("live route tasks")
-            .insert(itinerary_id.to_owned(), route);
+            .insert(itinerary_id.clone(), route.clone())
+            .is_none();
         // The newest full read supersedes a partial plan, including equal-size rescues.
         if let Some(driver) = self.driver(itinerary_id)
             && let Some((rms, tasks)) = self.pending_tasks(itinerary_id)
         {
-            driver.enrichment.remember(rms, tasks, &self.shift);
+            driver
+                .enrichment
+                .remember(rms, tasks, driver.readiness, &self.shift);
         }
+        self.cache_detail(&detail, route, read, first);
+        detail
     }
 
     fn pending_tasks(&self, id: &str) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
@@ -941,7 +932,7 @@ impl Roster {
         let index = self.route_tasks.lock().expect("live route tasks");
         let mut cached = self.cached.lock().expect("live route cache");
         if let Some(route) = index.get(id)
-            && let Some(detail) = cached.iter_mut().find(|r| r.id == id)
+            && let Some(detail) = cached.detail_mut(id)
         {
             let detail = Arc::make_mut(detail);
             let mut changed = false;
@@ -959,7 +950,7 @@ impl Roster {
 
     fn update_cached_stop(&self, route_id: &str, stop_details: &LiveStopDetails) {
         let mut cache = self.cached.lock().expect("live route cache");
-        if let Some(entry) = cache.iter_mut().find(|entry| entry.id == route_id)
+        if let Some(entry) = cache.detail_mut(route_id)
             && let Some(stop) = Arc::make_mut(entry)
                 .stops
                 .iter_mut()
@@ -972,7 +963,7 @@ impl Roster {
     }
 
     fn clear_cache(&self) {
-        self.cached.lock().expect("live route cache").clear();
+        *self.cached.lock().expect("live route cache") = Default::default();
         self.route_tasks.lock().expect("live route tasks").clear();
         self.shift.clear();
     }
@@ -982,6 +973,7 @@ impl Roster {
         id: &str,
         check: &routes::Authority,
         until: Instant,
+        after: Option<&str>,
     ) -> Result<Arc<LiveRouteDetail>> {
         let mut selected = self.selected.lock().await;
         if let Some(detail) = self.cached(id) {
@@ -1035,10 +1027,7 @@ impl Roster {
             .await
             .map_err(|_| unavailable())??;
         check().await?;
-        self.remember_route_tasks(id, shaped.rms_route_id, shaped.stop_tasks);
-        let detail = Arc::new(shaped.detail);
-        self.remember(detail.clone());
-        Ok(detail)
+        Ok(self.remember(shaped, updates::Read::Opened(after)))
     }
 
     async fn fetch_stop_details(

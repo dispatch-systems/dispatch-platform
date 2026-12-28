@@ -14,7 +14,12 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     };
     let tasks = [task("DROP_OFF"), task("PICK_UP")];
     let load = Enrichment::default();
-    load.remember(Some("document".into()), tasks.to_vec(), &cache);
+    load.remember(
+        Some("document".into()),
+        tasks.to_vec(),
+        Readiness::default(),
+        &cache,
+    );
     let requested = cache.missing_queries(&tasks);
     assert_eq!(requested.len(), 2);
     let returned = TaskDetail {
