@@ -69,6 +69,22 @@ fn live_packets_are_scoped_minimal_and_replace_corrected_observations() {
             "90000"
         ]])
     );
+    data["addresses"][0]["address1"] = json!("123 Ring Road");
+    assert_eq!(
+        write(&data),
+        json!([[-121.0, 38.0, "123 Ring Road", "South Gate", "CA", "90000"]])
+    );
+    for (line, city) in [
+        ("123 Ring Road", "Example Meet At Back Gate"),
+        ("123 Example Road", "Example Ring Bell"),
+        ("123 Ring Bell Road", "South Gate"),
+        ("123 Example Road", "Example Front Gate"),
+        ("123 Example Road", "Example Care Of Jane Doe"),
+    ] {
+        data["addresses"][0]["address1"] = json!(line);
+        data["addresses"][0]["city"] = json!(city);
+        assert_eq!(write(&data), json!([[-121.0, 38.0, "", "", "", ""]]));
+    }
     let mut foreign = task.clone();
     foreign["transporterId"] = json!("other");
     data["itineraryDetails"]["stops"] = json!([{"tasks":null},{},{"tasks":[foreign]}]);

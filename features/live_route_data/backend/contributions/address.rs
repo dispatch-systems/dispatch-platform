@@ -44,21 +44,27 @@ fn qualifier(text: &str, building: bool) -> Option<String> {
 
 fn instructions(value: &str) -> bool {
     let upper = value.to_ascii_uppercase().replace('.', "");
-    if upper
-        .split_ascii_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .contains("CARE OF ")
-    {
+    let words = upper
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>();
+    if words.windows(2).any(|pair| {
+        matches!(
+            pair,
+            ["CARE", "OF"]
+                | ["BACK" | "FRONT" | "AT", "GATE"]
+                | ["RING", "BELL" | "DOORBELL" | "THE" | "BUZZER"]
+        )
+    }) {
         return true;
     }
-    upper.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+    words.into_iter().any(|word| {
         matches!(
             word,
             "USE"
                 | "ENTER"
                 | "ENTRANCE"
-                | "RING"
+                | "MEET"
                 | "PICKUP"
                 | "DELIVERIES"
                 | "CODE"
