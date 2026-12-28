@@ -221,10 +221,13 @@ The public tiles contain numbers and positions only. No Dispatch account, route,
 driver goes into either layer. Going without the archive, an uncovered street or a failed tile leaves
 the OpenFreeMap labels available.
 
-Right-click or long-press a building at street level to copy its address. The map loads the
+The optional **Address data** part of Live Routes adds right-click and long-press to
+copy an address for a user with View Maps. The Maps switch alone draws the numbers.
+Turning Address data off removes the gesture and blocks direct reads of both address layers. The map loads the
 original zoom-14 outline, then just the intersecting number and address tiles. Address points
-are at zoom 15 in the same archive. Only the authenticated Live Routes map endpoint
-(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`, no-store) reads that layer.
+are at zoom 15 in the same archive. Both the authenticated standalone endpoint
+(`/api/dsp/live-routes/addresses/{version}/{x}/{y}`) and the paired endpoint below
+read that layer with no-store.
 A number from either map source suffices if every label in the building agrees. A point
 within one metre of a wall blocks copying unless it is strictly inside a complete, simple
 outline, more than three metres from another building, with a matching number more than
@@ -232,7 +235,29 @@ one metre inside. The exception requires room to check the surrounding buildings
 original tile and at most two labels. A point on the wall, a clipped or shared outline,
 a repeated address in one source region, a unit, missing data or conflicting points still
 prevent copying. The lookup never snaps to a neighbor.
-The match uses public datasets, which can include incorrect or outdated address information.
+The match can still be wrong when source addresses are incorrect or outdated.
+
+### Private map additions
+
+The separate private dispatch-maps worker builds an optional, per-DSP set of additions
+offline. It installs under the environment's `route-maps/<sha256 of DSP id>/` folder.
+Only its installer writes there. It atomically replaces `current.json` after validating
+the generation and its tiles. No route processing, geocoding or database lookups for
+buildings run in the dashboard.
+
+The active map requests `/api/dsp/live-routes/map-data/current` on entry, on return
+to the tab and every five minutes while visible. The overlay requires the installed
+public archive version and the displayed street edition to match. Within the bounds,
+`map-data/{version}/14/{x}/{y}` serves number labels for the original street tile.
+Opening a building requests `map-data/{version}/15/{x}/{y}` for each intersecting
+address tile. One response contains a four-byte big-endian length of the public gzip
+tile, that tile and the private gzip tile with its corroborating labels. Either may
+be empty. This keeps both sources under one authorization and one round trip. The same geometry and conflict checks apply to additions.
+Reads require the current DSP view, use no-store and never go through the public tile
+endpoint. Without an active generation, the public layers keep working. To withdraw
+all additions, install an empty generation. The address switch is off by default.
+
+### Building the public archive
 
 Build outside the server and checkout, on a machine with ample temporary disk space. From the
 checkout, give the script an output directory on that disk. For all US coverage run

@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { MapPinned, RadioTower } from 'lucide-react';
 import { component, loads } from '../../../core/shell/frontend/runtime/code.js';
+import { hasFeature } from '../../../core/shell/frontend/runtime/features.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import type { FrontendFeature } from '../../../core/shell/frontend/runtime/slots.js';
 
@@ -27,7 +28,11 @@ export const feature: FrontendFeature = {
       fills: true,
       permission: ({ view }) => can(view, 'live_route_data.view'),
       preload: load,
-      render: ({ view }) => createElement(Page, { key: view.token }),
+      render: ({ view }) =>
+        createElement(Page, {
+          key: view.token,
+          addressData: hasFeature(view, 'live_route_data.address_data'),
+        }),
     },
   ],
   longPolls: ['/api/dsp/live-route-updates'],

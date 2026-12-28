@@ -1,8 +1,9 @@
 //! Neither live response is a cached dashboard read.
-use crate::backend::{map, numbers};
+use crate::backend::{map, numbers, overlay};
 use dispatch_core::{
     Result, State,
     db::Store,
+    ensure,
     foundation::validate,
     server::http::{
         input::{Input, Reply},
@@ -23,6 +24,16 @@ pub fn routes() -> Vec<Route> {
             "/api/dsp/live-routes/addresses/{version}/{x}/{y}",
             VIEW,
             addresses,
+        ),
+        async_get(
+            "/api/dsp/live-routes/map-data/current",
+            VIEW,
+            current_overlay,
+        ),
+        async_get(
+            "/api/dsp/live-routes/map-data/{version}/{z}/{x}/{y}",
+            VIEW,
+            overlay_tile,
         ),
         async_get("/api/dsp/live-route-updates", VIEW, updates),
         async_get("/api/dsp/live-routes/{id}", VIEW, detail),
@@ -63,20 +74,74 @@ fn assignment(input: &Input) -> Result<Option<i64>> {
 }
 
 async fn addresses(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
-    let input = state
+    let _permit = overlay::admit().await?;
+    let (member, input) = state
         .read(move |db| {
-            access.authorize(db, &input)?;
+            let member = access.authorize(db, &input)?;
+            ensure(member.has(overlay::ADDRESSES), "not_found", 404)?;
             validate::fields(&input.query, &[])?;
-            Ok(input)
+            Ok((member, input))
         })
         .await?;
-    numbers::addresses(
+    let reply = numbers::addresses(
         &state.config,
         input.param("version"),
         input.param("x"),
         input.param("y"),
     )
-    .await
+    .await?;
+    state
+        .read(move |db| {
+            let member = access.revalidate(db, &member)?;
+            ensure(member.has(overlay::ADDRESSES), "not_found", 404)
+        })
+        .await?;
+    Ok(reply)
+}
+
+async fn current_overlay(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    let _permit = overlay::admit().await?;
+    let member = state
+        .read(move |db| {
+            let member = access.authorize(db, &input)?;
+            validate::fields(&input.query, &[])?;
+            Ok(member)
+        })
+        .await?;
+    let current = overlay::current(&state.config, &member.dsp.id).await?;
+    state.read(move |db| access.revalidate(db, &member)).await?;
+    Reply::of(&current)
+}
+
+async fn overlay_tile(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {
+    let _permit = overlay::admit().await?;
+    let (member, input) = state
+        .read(move |db| {
+            let member = access.authorize(db, &input)?;
+            validate::fields(&input.query, &[])?;
+            if input.param("z") != "14" {
+                ensure(member.has(overlay::ADDRESSES), "not_found", 404)?;
+            }
+            Ok((member, input))
+        })
+        .await?;
+    let detail = input.param("z") == "15";
+    let reply = overlay::tile(
+        &state.config,
+        &member.dsp.id,
+        input.param("version"),
+        input.param("z"),
+        input.param("x"),
+        input.param("y"),
+    )
+    .await?;
+    state
+        .read(move |db| {
+            let member = access.revalidate(db, &member)?;
+            ensure(!detail || member.has(overlay::ADDRESSES), "not_found", 404)
+        })
+        .await?;
+    Ok(reply)
 }
 
 async fn detail(state: Arc<State>, input: Input, access: Dsp) -> Result<Reply> {

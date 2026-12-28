@@ -1061,6 +1061,8 @@
         "GET /map-tiles/house-numbers/{version}/{z}/{x}/{tile}",
         "GET /api/dsp/live-routes",
         "GET /api/dsp/live-routes/addresses/{version}/{x}/{y}",
+        "GET /api/dsp/live-routes/map-data/current",
+        "GET /api/dsp/live-routes/map-data/{version}/{z}/{x}/{y}",
         "GET /api/dsp/live-route-updates",
         "GET /api/dsp/live-routes/{id}",
         "GET /api/dsp/live-routes/{id}/stops/{stop}"
@@ -1079,7 +1081,8 @@
     "mandatory": false,
     "tables": {},
     "subfeatures": [
-      "live_route_data.map"
+      "live_route_data.map",
+      "live_route_data.address_data"
     ]
   },
   "routes": {

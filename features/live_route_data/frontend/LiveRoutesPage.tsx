@@ -10,7 +10,7 @@ import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
 import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
 
-function Board({ data }: { data: FleetView }) {
+function Board({ data, addressData }: { data: FleetView; addressData: boolean }) {
   const [sample] = useState(() => (data.fixture ? demo(Date.now()) : null));
   const drivers = sample?.drivers ?? data.drivers;
   const [query, setQuery] = useState('');
@@ -215,6 +215,7 @@ function Board({ data }: { data: FleetView }) {
       <RouteMap
         fixture={!!sample}
         houseNumbersVersion={data.houseNumbersVersion}
+        addressData={addressData}
         loading={detail.loading}
         drivers={visible}
         driver={driver}
@@ -232,7 +233,7 @@ function Board({ data }: { data: FleetView }) {
   );
 }
 
-export function LiveRoutesPage() {
+export function LiveRoutesPage({ addressData }: { addressData: boolean }) {
   const fleet = useFleet();
   const root = useRef<HTMLDivElement>(null);
   const [full, setFull] = useState(false);
@@ -280,7 +281,7 @@ export function LiveRoutesPage() {
         </button>
       </Header>
       {data ? (
-        <Board data={data} key={String(data.fixture)} />
+        <Board addressData={addressData} data={data} key={String(data.fixture)} />
       ) : fleet.error ? (
         <ErrorBox message={fleet.error} />
       ) : (

@@ -11,6 +11,7 @@ import type {
   LiveRoutes,
   LiveUpdates,
   LiveStopDetails,
+  MapOverlay,
 } from './index.js';
 
 const fleet = '/api/dsp/live-routes';
@@ -182,9 +183,74 @@ export function fetchStopDetails(
   return api<LiveStopDetails>(path + '?assignment=' + assignment, undefined, signal);
 }
 
-// The binary response uses the same active DSP view and session as the roster.
-export async function fetchAddressTile(version: string, x: number, y: number, signal: AbortSignal) {
-  const file = await picture(fleet + '/addresses/' + version + '/' + x + '/' + y, signal);
+const additions = fleet + '/map-data/';
+
+// Retry short bursts of read contention with jitter. A pan, view change or
+// dismissed card aborts the wait and cannot start a request in the next view.
+async function mapRead<T>(signal: AbortSignal, read: () => Promise<T>) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await read();
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.status !== 503 || attempt >= 2) throw error;
+      signal.throwIfAborted();
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          signal.removeEventListener('abort', done);
+          resolve();
+        };
+        const timer = setTimeout(done, (25 + Math.random() * 50) * (attempt + 1));
+        signal.addEventListener('abort', done, { once: true });
+      });
+    }
+  }
+}
+
+async function unzip(file: Blob) {
   if (!file.size) return new ArrayBuffer(0);
   return new Response(file.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+}
+
+export function currentOverlay(signal: AbortSignal) {
+  return mapRead(signal, () => api<MapOverlay | null>(additions + 'current', undefined, signal));
+}
+
+export async function overlayTile(version: string, x: number, y: number, signal: AbortSignal) {
+  return unzip(
+    await mapRead(signal, () => picture(additions + version + '/14/' + x + '/' + y, signal)),
+  );
+}
+
+export async function fetchAddressTile(
+  base: string,
+  x: number,
+  y: number,
+  signal: AbortSignal,
+  version?: string,
+) {
+  const suffix = '/' + x + '/' + y;
+  if (version) {
+    try {
+      const file = await mapRead(signal, () =>
+        picture(additions + version + '/15' + suffix, signal),
+      );
+      // The length counts compressed bytes in the first member. DecompressionStream
+      // takes a single gzip stream, so feed it each member separately.
+      const split = 4 + new DataView(await file.slice(0, 4).arrayBuffer()).getUint32(0);
+      if (split > file.size) throw new Error('Truncated address tile');
+      const [data, extra] = await Promise.all([
+        unzip(file.slice(4, split)),
+        unzip(file.slice(split)),
+      ]);
+      return { x, y, data, extra };
+    } catch (error) {
+      signal.throwIfAborted();
+      // An installed generation may change between the catalog read and this selection.
+      if (!(error instanceof ApiError) || error.status !== 404) throw error;
+    }
+  }
+  const tile = await mapRead(signal, () => picture(fleet + '/addresses/' + base + suffix, signal));
+  return { x, y, data: await unzip(tile), extra: undefined };
 }

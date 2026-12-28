@@ -159,10 +159,21 @@ export function buildings(tile: Tile) {
     return {
       addresses: tiles(2),
       numbers: tiles(4),
-      resolve(addresses: Tile[], numbers: Tile[]) {
+      resolve(addresses: (Tile & { extra?: ArrayBuffer | undefined })[], numbers: Tile[]) {
+        // A roof can cross a tile edge during an edition switch. Keep private
+        // points only if the *whole* selection came from the pinned version.
+        // An empty buffer is a known empty tile. An absent one is public-only.
+        const extra: Tile[] = [];
+        for (const { x, y, extra: data } of addresses) {
+          if (!data) {
+            extra.length = 0;
+            break;
+          }
+          if (data.byteLength) extra.push({ x, y, data });
+        }
         const candidates: PointFeature[] = [];
         let needsInteriorLabel = false;
-        for (const q of details(addresses, 2, 'address')) {
+        for (const q of details([...addresses, ...extra], 2, 'address')) {
           if (!inBounds(building.box, q, margin)) continue;
           const near = nearWall(q, building.shape, margin);
           if (!contains(building, q)) {
@@ -184,9 +195,11 @@ export function buildings(tile: Tile) {
           candidates.push(q);
         }
         if (!candidates.length) return;
-        const labels = [...base, ...details(numbers, 4, 'housenumber')].filter((q) =>
-          contains(building, q),
-        );
+        const labels = [
+          ...base,
+          ...details(numbers, 4, 'housenumber'),
+          ...details(extra, 2, 'housenumber'),
+        ].filter((q) => contains(building, q));
         if (!labels.length || labels.some((q) => !clearOfNeighbors(q))) return;
         const { number, street, city, state, zip } = candidates[0]!.properties;
         if (!number || !street || !city || !state || !zip) return;

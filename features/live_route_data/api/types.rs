@@ -1,6 +1,20 @@
 //! Only what the dispatcher's map shows. Times are epoch milliseconds.
 use serde::Serialize;
 
+/// Active private labels for this map edition. Bounds are inclusive zoom-14 tile indexes.
+#[derive(serde::Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+pub struct MapOverlay {
+    pub base: String,
+    pub edition: String,
+    pub version: String,
+    pub bounds: Vec<u32>,
+}
+
 #[derive(Clone, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(

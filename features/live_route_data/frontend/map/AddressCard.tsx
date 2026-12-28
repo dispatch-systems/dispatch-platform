@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { Map as Scene, MapMouseEvent, VectorSourceSpecification } from 'maplibre-gl';
+import type { MapOverlay } from '../../api/index.js';
 import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.js';
 
 type Place = { street: string; locality: string };
@@ -10,10 +11,12 @@ export function AddressCard({
   map,
   source,
   version,
+  addition,
 }: {
   map: RefObject<Scene | null>;
   source: RefObject<VectorSourceSpecification | null>;
   version: string;
+  addition: MapOverlay | null;
 }) {
   const [selection, setSelection] = useState<Selection>();
   const card = useRef<HTMLDivElement>(null);
@@ -73,7 +76,9 @@ export function AddressCard({
       setSelection({ ...position, status: 'Looking up…' });
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
       void import('./lookup.js')
-        .then(({ lookup }) => lookup(template, version, event.lngLat.lng, event.lngLat.lat, signal))
+        .then(({ lookup }) =>
+          lookup(template, version, event.lngLat.lng, event.lngLat.lat, signal, addition),
+        )
         .then((place) => {
           if (!controller.signal.aborted)
             setSelection({ ...position, place, status: place ? undefined : 'No address' });
@@ -106,7 +111,7 @@ export function AddressCard({
       document.removeEventListener('click', outside, true);
       document.removeEventListener('keydown', escape, true);
     };
-  }, [map, source, version]);
+  }, [map, source, version, addition]);
   if (!selection) return null;
   const { place, status, x, y } = selection;
   async function copy() {
