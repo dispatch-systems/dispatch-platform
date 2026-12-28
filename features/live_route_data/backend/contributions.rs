@@ -97,36 +97,8 @@ impl Batch {
     }
 }
 
-fn eligible(a: &Value, t: &Value) -> bool {
-    let kinds = t["addressTypeInfo"]
-        .as_str()
-        .unwrap_or("")
-        .split(',')
-        .collect::<Vec<_>>();
-    kinds.contains(&"STREET_DELIVERY")
-        && kinds.contains(&"RESIDENTIAL")
-        && kinds
-            .iter()
-            .all(|s| matches!(*s, "STREET_DELIVERY" | "RESIDENTIAL" | "HAS_CORRECTION"))
-        && ["address2", "address3"]
-            .iter()
-            .all(|k| a[k].is_null() || a[k] == "")
-        && [
-            "deliverToStoreTaskFlag",
-            "deliverToHubTaskFlag",
-            "customerReturnTaskFlag",
-            "lockerPickupTaskFlag",
-        ]
-        .iter()
-        .all(|k| t[k].is_null() || t[k] == false)
-        && ["address1", "city", "state", "postalCode"].iter().all(|k| {
-            a[k].as_str().is_some_and(|v| {
-                v.len() <= 160
-                    && v.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || " .'-".contains(c))
-            })
-        })
-}
+mod address;
+use address::{Row, address};
 
 fn list(value: &Value) -> io::Result<&[Value]> {
     match value {
@@ -197,12 +169,7 @@ fn project(body: &Value, transporter: &str) -> io::Result<Vec<u8>> {
                 continue;
             };
             // Retain an unsupported delivery as a veto, without any text.
-            let cols = if eligible(a, task) {
-                ["address1", "city", "state", "postalCode"].map(|k| a[k].as_str().unwrap_or(""))
-            } else {
-                [""; 4]
-            };
-            rows.push((x, y, cols[0], cols[1], cols[2], cols[3]));
+            rows.push(address(x, y, a, task).unwrap_or(Row::Plain(x, y, "", "", "", "")));
         }
     }
     Ok(serde_json::to_vec(&rows)?)
