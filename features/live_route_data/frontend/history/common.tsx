@@ -75,14 +75,14 @@ export function Metrics({ stats: s, changes = false }: { stats: Comparison; chan
             title="Gained"
             value={amount(s.gained)}
             color="md-up"
-            detail="Direct matches"
+            detail="Existing buildings"
             icon={Plus}
           />
           <Metric
             title="Lost"
             value={amount(s.lost)}
             color="md-down"
-            detail="Direct matches"
+            detail="Existing buildings"
             icon={Minus}
           />
           <Metric

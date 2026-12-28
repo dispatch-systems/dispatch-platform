@@ -74,7 +74,16 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
     <>
       <Header title="Map Data">
         <div className="md-controls">
-          {survey.fixture && <span className="md-chip">Sample data</span>}
+          {survey.fixture ? (
+            <span className="md-chip">Sample data</span>
+          ) : (
+            days[end] && (
+              <span className="md-chip">
+                {days[end]!.cells.toLocaleString('en-US')}{' '}
+                {survey.sample ? 'sample areas' : 'measured areas'}
+              </span>
+            )
+          )}
           {dates && (
             <>
               <select

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { frame, origin } from '../../frontend/history/frame.js';
+import { frame, fit, origin } from '../../frontend/history/frame.js';
 import { compare, at, change } from '../../frontend/history/model.js';
 import type { Day, Roof } from '../../api/history.js';
 
@@ -15,6 +15,9 @@ test('zoom and pan stay within the survey and reset to the same extent', () => {
       assert(offset - view.zoom / 2 <= -0.5 + 1e-9);
       assert(offset + view.zoom / 2 >= 0.5 - 1e-9);
     }
+    const width = 1 + 2 * random(),
+      fitted = fit(view, width, 1);
+    assert(Math.abs(fitted.x) <= Math.max(0, (view.zoom - width) / 2));
     const reset = frame(view, 1);
     assert(reset.x === 0 && reset.y === 0 && reset.zoom === 1);
   }

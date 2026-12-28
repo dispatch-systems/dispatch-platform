@@ -131,7 +131,7 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             }
             days.reverse();
             let size = file.metadata().map_err(|_| unavailable())?.len();
-            Reply::json(json!({"days":days,"size":size,"base":base}))
+            Reply::json(json!({"days":days,"size":size,"base":base,"sample":fixture}))
         }
         View::Clusters(day) => {
             let data: Vec<u8> = tx

@@ -14,7 +14,7 @@ import {
 import { Bar, Metrics, Rows, Segments } from './common.js';
 import { Progress } from './Progress.js';
 import { Viewport } from './Viewport.js';
-import type { Frame } from './frame.js';
+import { frame, origin, type Frame } from './frame.js';
 import type { Area } from '../../api/history.js';
 import { useAreas, useClusters } from '../../api/client.js';
 import { sampleArea } from './demo.js';
@@ -97,6 +97,12 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
     .filter((k) => (rank === 'Gains' ? index[k]!.net > 0 : index[k]!.net < 0))
     .sort((a, b) => (index[b]!.net - index[a]!.net) * (rank === 'Gains' ? 1 : -1))
     .slice(0, 5);
+  function areaView() {
+    if (!areas || !code) return origin;
+    const [x, y] = states[code]![2];
+    const zoom = ['TX', 'CA', 'AK'].includes(code) ? 3 : 5;
+    return frame(origin, zoom, ((490 - x) * zoom) / 1080, ((307 - y) * zoom) / 635);
+  }
   function draw(old: boolean, view: Frame, points: Area[]) {
     const map = codes.map((k) => {
       const s = index[k]!,
@@ -233,6 +239,8 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
             {(data) => (
               <>
                 <Viewport
+                  key={areas ? code : 'national'}
+                  initial={areaView()}
                   draw={(old, v) => draw(old, v, data.areas)}
                   split={split}
                   before={days[start]!.day}
@@ -361,6 +369,7 @@ export function Deltas({ stats: s }: { stats: Comparison }) {
         ['Lost', <span className="md-down">{signed(-s.lost)}</span>],
         ['Corrections', amount(s.corrected)],
         ['New buildings', amount(s.added)],
+        ['Net from outline changes', signed(s.net - s.gained + s.lost)],
         ['Removed buildings', amount(s.removed)],
       ]}
     />

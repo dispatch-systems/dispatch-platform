@@ -26,7 +26,13 @@ export type Day = {
   published: string;
   seconds: number;
 };
-export type Survey = { days: Day[]; size: number; base: string | null; fixture?: boolean };
+export type Survey = {
+  days: Day[];
+  size: number;
+  base: string | null;
+  sample?: boolean;
+  fixture?: boolean;
+};
 export type Area = {
   state?: string;
   id: number;

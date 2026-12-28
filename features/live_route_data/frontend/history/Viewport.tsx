@@ -1,6 +1,6 @@
-import { useState, useRef, type ReactNode, type PointerEvent } from 'react';
+import { useState, useRef, useLayoutEffect, type ReactNode, type PointerEvent } from 'react';
 import { Plus, Minus, Maximize, ChevronsLeftRight } from 'lucide-react';
-import { frame, origin, type Frame } from './frame.js';
+import { frame, fit, origin, type Frame } from './frame.js';
 import { date } from './model.js';
 
 export function Viewport({
@@ -13,7 +13,7 @@ export function Viewport({
 }: {
   before: string;
   after: string;
-  draw: (old: boolean, view: Frame) => ReactNode;
+  draw: (old: boolean, view: Frame, scale: number) => ReactNode;
   split: boolean;
   initial?: Frame;
   street?: boolean;
@@ -24,10 +24,25 @@ export function Viewport({
     undefined,
   );
   const ignore = useRef(false);
+  const surface = useRef<HTMLDivElement>(null);
+  const [box, measure] = useState({ width: 1, height: 1 });
+  useLayoutEffect(() => {
+    const element = surface.current!;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width && entry.contentRect.height) measure(entry.contentRect);
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const aspect = street ? 1 : 1080 / 635;
+  const height = Math.min(box.height, box.width / aspect);
+  const current = fit(view, box.width / (height * aspect), box.height / height);
+  const scale = Math.min(160, Math.max(72, (4096 * 12) / height));
+
   function down(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || e.button !== 0) return;
     ignore.current = false;
-    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, origin: view, moving: false };
+    drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, origin: current, moving: false };
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const hit = drag.current;
@@ -36,8 +51,6 @@ export function Viewport({
       dy = e.clientY - hit.y;
     if (!hit.moving && Math.hypot(dx, dy) < 5) return;
     if (!hit.moving) e.currentTarget.setPointerCapture(hit.id);
-    const aspect = street ? 1 : 1080 / 635;
-    const height = Math.min(e.currentTarget.clientHeight, e.currentTarget.clientWidth / aspect);
     hit.moving = ignore.current = true;
     set(frame(hit.origin, hit.origin.zoom, dx / (height * aspect), dy / height));
   }
@@ -47,6 +60,7 @@ export function Viewport({
   return (
     <div className={'md-map' + (street ? ' md-street' : '')}>
       <div
+        ref={surface}
         className="md-surface"
         style={{
           touchAction: view.zoom > 1 ? 'none' : 'pan-y',
@@ -61,10 +75,10 @@ export function Viewport({
           if (ignore.current && e.detail) e.stopPropagation();
         }}
       >
-        {draw(false, view)}
+        {draw(false, current, scale)}
         {split && (
           <div className="md-before" style={{ clipPath: 'inset(0 ' + (100 - cut) + '% 0 0)' }}>
-            {draw(true, view)}
+            {draw(true, current, scale)}
           </div>
         )}
       </div>
@@ -90,7 +104,7 @@ export function Viewport({
         <button
           aria-label="Zoom in"
           disabled={view.zoom === 16}
-          onClick={() => set(frame(view, view.zoom * 1.6))}
+          onClick={() => set(frame(current, view.zoom * 1.6))}
         >
           <Plus size={17} />
         </button>
@@ -100,7 +114,7 @@ export function Viewport({
         <button
           aria-label="Zoom out"
           disabled={view.zoom === 1}
-          onClick={() => set(frame(view, view.zoom / 1.6))}
+          onClick={() => set(frame(current, view.zoom / 1.6))}
         >
           <Minus size={17} />
         </button>

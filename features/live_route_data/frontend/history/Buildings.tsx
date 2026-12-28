@@ -166,7 +166,11 @@ function Street({
     [all, filter],
   );
   const selected =
-    visible.find((r) => r.i === index) ?? visible.find((r) => r.delta === 'Gained') ?? visible[0];
+    visible.find((r) => r.i === index) ??
+    visible.find((r) => r.delta === 'Gained') ??
+    visible.find((r) => r.delta === 'New building' && r.today?.[0] === 'direct') ??
+    visible.find((r) => r.today?.[0] === 'direct') ??
+    visible[0];
   const stats = area.series.findLast((r) => r[0] <= after);
   const split = mode === 'Before & after';
   function centered(roof: Roof, zoom: number) {
@@ -180,7 +184,7 @@ function Street({
     focus({ key: target.key + 1, initial: centered(roof, block.roofs.length > 600 ? 10 : 5) });
   }
   const roads = useMemo(() => block.roads.join(''), [block]);
-  function draw(old: boolean, v: Frame) {
+  function draw(old: boolean, v: Frame, scale: number) {
     const x = 2048 - (2048 + 4096 * v.x) / v.zoom,
       y = 2048 - (2048 + 4096 * v.y) / v.zoom;
     const size = 4096 / v.zoom;
@@ -195,7 +199,7 @@ function Street({
               x={x}
               y={y}
               transform={'rotate(' + rotation + ' ' + x + ' ' + y + ')'}
-              fontSize={Math.min(27, 96 / v.zoom)}
+              fontSize={Math.min(29, scale / v.zoom)}
               textAnchor="middle"
               dominantBaseline="central"
               fill="#516177"
@@ -234,7 +238,7 @@ function Street({
                   fill="#163347"
                   textAnchor="middle"
                   dominantBaseline="central"
-                  fontSize={95 / v.zoom}
+                  fontSize={scale / v.zoom}
                 >
                   {info[1]}
                 </text>
