@@ -31,8 +31,9 @@ const UNWELL: Duration = Duration::from_secs(60);
 /// How long before the release its log tells the kinds of warning it always logs, in seconds.
 const KNOWN_FROM: i64 = 24 * 60 * 60;
 /// Puts the release before back on Production, run there.
-const ROLLBACK: &str = "~/dispatch-platform/public/management/dispatch-host host production --root \
-                        ~/dispatch-platform/public --rollback";
+const ROLLBACK: &str = "systemd-run --user --wait --collect \
+                        ~/dispatch-platform/public/management/dispatch-host host production \
+                        --root ~/dispatch-platform/public --rollback";
 /// Prints when the service Production runs now started: `@` and seconds since the epoch.
 const SERVICE_STARTED: &str = "systemctl --user show dispatch-production.service \
                                --timestamp=unix -P ExecMainStartTimestamp";
