@@ -357,8 +357,37 @@ export function useAreas(state: string, search: string, offset: number) {
   const query = new URLSearchParams({ state, search, offset: String(offset) });
   return useData<Areas>(state ? surveyPath + '?' + query.toString() : '', -1);
 }
+export function useClusters(day: string) {
+  const path = day ? surveyPath + '?day=' + day : '';
+  return useData<Areas>(path, -1, undefined, path, false, async (signal) => {
+    const bytes = await unzip(await picture(path, signal));
+    signal.throwIfAborted();
+    const rows = JSON.parse(new TextDecoder().decode(bytes)) as [
+      string,
+      number,
+      number,
+      number,
+      number,
+    ][];
+    return {
+      areas: rows.map(([state, id, n, c, h]) => ({
+        state,
+        name: state,
+        id,
+        series: [[day, n, c, h]],
+      })),
+      more: false,
+    };
+  });
+}
 export function useBlock(tile?: number) {
-  return useData<Block>(tile === undefined ? '' : surveyPath + '?tile=' + tile, -1);
+  const path = tile === undefined ? '' : surveyPath + '?tile=' + tile;
+  return useData<Block>(path, -1, undefined, path, false, async (signal) => {
+    const file = await picture(path, signal);
+    const bytes = await unzip(file);
+    signal.throwIfAborted();
+    return JSON.parse(new TextDecoder().decode(bytes)) as Block;
+  });
 }
 
 export function useLookups() {

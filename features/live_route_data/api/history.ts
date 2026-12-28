@@ -27,7 +27,12 @@ export type Day = {
   seconds: number;
 };
 export type Survey = { days: Day[]; size: number; base: string | null; fixture?: boolean };
-export type Area = { id: number; name: string; series: [string, number, number, number][] };
+export type Area = {
+  state?: string;
+  id: number;
+  name: string;
+  series: [string, number, number, number][];
+};
 export type Areas = { areas: Area[]; more: boolean };
 export type Info = [
   status: 'direct' | 'number' | 'missing' | 'boundary' | 'conflict',

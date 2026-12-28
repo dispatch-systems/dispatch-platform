@@ -1267,7 +1267,6 @@ dependencies = [
  "dispatch-routes",
  "dispatch-routes-contract",
  "dispatch-vans-contract",
- "flate2",
  "jiff 1.1.1",
  "pmtiles",
  "rusqlite",

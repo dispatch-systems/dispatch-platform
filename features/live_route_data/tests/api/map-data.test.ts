@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { fixture } from '../../../../core/shell/tests/support/support.js';
 
 test('map history is owner-only, scoped to one requested tile, and withdrawn with the shared generation', async (t) => {
@@ -49,7 +49,11 @@ test('map history is owner-only, scoped to one requested tile, and withdrawn wit
   assert.equal(summary.value.days[0].day, day);
   assert.equal((await owner.read(path + '?state=CA&search=sample')).areas[0].id, 12);
   assert.deepEqual((await owner.read(path + '?state=OR')).areas, []);
-  assert.deepEqual((await owner.read(path + '?tile=12')).roofs, ['selected']);
+  const tile = await f.raw(path + '?tile=12', undefined, owner.headers);
+  assert.equal(tile.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(JSON.parse(gunzipSync(await tile.arrayBuffer()).toString()), {
+    roofs: ['selected'],
+  });
   assert.equal((await owner.get(path + '?tile=-1')).status, 400);
   assert.equal((await owner.get(path + '?tile=14')).status, 404);
   publish([]);

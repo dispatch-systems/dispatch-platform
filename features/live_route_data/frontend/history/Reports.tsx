@@ -359,7 +359,7 @@ export function Diagnostics({ survey }: { survey: Survey }) {
 export function Storage({ survey }: { survey: Survey }) {
   const last = survey.days.at(-1)!;
   const [pace, set] = useState(10000);
-  // Extrapolate from the measured index, excluding the immutable base archive.
+  // A separate planning estimate from the compression experiment, not the measured bytes above.
   const outlook = [
     ['1 month', 31],
     ['3 months', 90],

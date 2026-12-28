@@ -18,7 +18,6 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 [dependencies]
 axum = { workspace = true }
 rusqlite = { workspace = true }
-flate2 = { workspace = true }
 pmtiles = { workspace = true }
 jiff = { workspace = true }
 dispatch-core = { path = "../../core" }

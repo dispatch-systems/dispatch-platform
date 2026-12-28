@@ -16,7 +16,7 @@ import { Progress } from './Progress.js';
 import { Viewport } from './Viewport.js';
 import type { Frame } from './frame.js';
 import type { Area } from '../../api/history.js';
-import { useAreas } from '../../api/client.js';
+import { useAreas, useClusters } from '../../api/client.js';
 import { sampleArea } from './demo.js';
 import { DataState } from '../../../../core/shell/frontend/ui/index.js';
 
@@ -90,8 +90,9 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
     [days, start, end],
   );
   const stats = code ? index[code]! : compare(days, '', start, end);
-  const state = code || codes.find((k) => index[k]!.n) || '';
-  const list = useAreas(areas && !fixture ? state : '', '', 0);
+  const regional = useAreas(areas && !fixture ? code : '', '', 0);
+  const clusters = useClusters(areas && !fixture && !code ? days[end]!.day : '');
+  const list = code ? regional : clusters;
   const ranked = codes
     .filter((k) => (rank === 'Gains' ? index[k]!.net > 0 : index[k]!.net < 0))
     .sort((a, b) => (index[b]!.net - index[a]!.net) * (rank === 'Gains' ? 1 : -1))
@@ -138,38 +139,33 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
               </title>
             </path>
           ))}
-          {map.map(({ k, x, y, lx, ly, fill, ink }) => (
-            <g key={k} className="md-label" onClick={() => choose(k)}>
-              {lx && ly && (
-                <>
-                  <path d={'M' + x + ' ' + y + 'L' + lx + ' ' + ly} stroke="#83919d" />
-                  <rect
-                    x={lx - 21}
-                    y={ly - 12}
-                    width="42"
-                    height="24"
-                    rx="5"
-                    fill={areas ? '#dfe6ee' : fill}
-                  />
-                </>
-              )}
-              <text
-                x={lx ?? x}
-                y={(ly ?? y) + 5}
-                textAnchor="middle"
-                fontSize="15"
-                fontWeight="700"
-                fill={areas ? '#4f6176' : ink}
-              >
-                {k}
-              </text>
-            </g>
-          ))}
+          {!areas &&
+            map.map(({ k, x, y, lx, ly, fill, ink }) => (
+              <g key={k} className="md-label" onClick={() => choose(k)}>
+                {lx && ly && (
+                  <>
+                    <path d={'M' + x + ' ' + y + 'L' + lx + ' ' + ly} stroke="#83919d" />
+                    <rect x={lx - 21} y={ly - 12} width="42" height="24" rx="5" fill={fill} />
+                  </>
+                )}
+                <text
+                  x={lx ?? x}
+                  y={(ly ?? y) + 5}
+                  textAnchor="middle"
+                  fontSize="15"
+                  fontWeight="700"
+                  fill={ink}
+                >
+                  {k}
+                </text>
+              </g>
+            ))}
           {areas &&
             points.map((area) => {
               const entry = area.series.findLast((s) => s[0] <= days[end]!.day);
               if (!entry) return null;
               const [, n, c, h] = entry;
+              const state = area.state ?? code;
               const [x, y] = fixture ? states[state]![2] : pin(state, area.id);
               return (
                 <circle
@@ -180,7 +176,7 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
                   stroke="#263f59"
                   fill={swatch(metric, rate(metric, n, c, h))[0]}
                   className="md-land"
-                  onClick={() => open('buildings', area.id)}
+                  onClick={() => (code ? open('buildings', area.id) : choose(state))}
                 >
                   <title>
                     {area.name} · {percent(c, n)}
@@ -213,7 +209,6 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
               options={changes ? ['Net change', 'Before & after'] : ['States', 'Areas']}
               value={mode}
               choose={(v) => {
-                if (v === 'Areas' && !code) choose(index.CA?.n ? 'CA' : state);
                 setMode(v);
               }}
             />
@@ -223,7 +218,13 @@ export function Atlas({ period, changes, fixture, choose, open }: Props) {
               !areas
                 ? { areas: [], more: false }
                 : fixture
-                  ? { areas: [sampleArea(state, days)], more: false }
+                  ? {
+                      areas: (code ? [code] : codes).map((state) => ({
+                        ...sampleArea(state, days),
+                        state,
+                      })),
+                      more: false,
+                    }
                   : list.data
             }
             error={list.error}

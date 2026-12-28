@@ -112,14 +112,6 @@ export function Progress({
                 {[start, end].includes(p.index) && (
                   <path d={'M' + x(i) + ' 0v120'} stroke="var(--primary)" strokeDasharray="4 4" />
                 )}
-                <circle
-                  cx={x(i)}
-                  cy={y(p.value)}
-                  r={p.index === end ? 5 : 3.5}
-                  fill={p.index === start ? 'var(--card)' : 'var(--primary)'}
-                  stroke="var(--primary)"
-                  strokeWidth={2}
-                />
               </g>
             ) : null,
           )}
@@ -141,6 +133,14 @@ export function Progress({
                   select(Math.max(0, p.index - 1), p.index);
                 }}
               >
+                {!bars && !!p.n && (
+                  <i
+                    className="md-point"
+                    data-selected={p.index === end}
+                    data-from={p.index === start}
+                    style={{ top: y(p.value) }}
+                  />
+                )}
                 <span>{p.date}</span>
               </button>
             );

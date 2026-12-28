@@ -9,7 +9,6 @@ use dispatch_core::{
         route::{Grant, PlatformOwner},
     },
 };
-use flate2::read::GzDecoder;
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Value, json};
 use std::{io::Read, path::Path, sync::Arc};
@@ -25,11 +24,18 @@ fn unavailable() -> Error {
 
 enum View {
     Summary,
+    Clusters(String),
     Areas(String, String, usize),
     Buildings(usize),
 }
 
 fn request(q: &Value) -> Result<View> {
+    if q.get("day").is_some() {
+        validate::fields(q, &["day"])?;
+        let day = validate::text(q, "day", 10, 10)?;
+        dispatch_core::foundation::clock::date(day)?;
+        return Ok(View::Clusters(day.into()));
+    }
     if q.get("tile").is_some() {
         validate::fields(q, &["tile"])?;
         return Ok(View::Buildings(query_number(q, "tile", 0, 0, MAX_TILE)?));
@@ -127,6 +133,22 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             let size = file.metadata().map_err(|_| unavailable())?.len();
             Reply::json(json!({"days":days,"size":size,"base":base}))
         }
+        View::Clusters(day) => {
+            let data: Vec<u8> = tx
+                .query_row(
+                    "SELECT data FROM clusters WHERE day<=?1 ORDER BY day DESC LIMIT 1",
+                    [day],
+                    |r| r.get(0),
+                )
+                .map_err(|_| unavailable())?;
+            ensure(data.len() <= 1_000_000, "map_history_unavailable", 503)?;
+            Reply::download(
+                "application/gzip",
+                "areas.json.gz",
+                Some(data.len() as u64),
+                data.into(),
+            )
+        }
         View::Areas(state, search, offset) => {
             let mut query = tx.prepare(
                 "SELECT id,name,series FROM cells WHERE state=?1 AND instr(lower(name),lower(?2))>0
@@ -162,13 +184,14 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
                 .optional()
                 .map_err(|_| unavailable())?
                 .ok_or_else(|| Error::new("not_found", 404))?;
-            let mut output = Vec::new();
-            GzDecoder::new(data.as_slice())
-                .take(16_000_001)
-                .read_to_end(&mut output)
-                .map_err(|_| unavailable())?;
-            ensure(output.len() <= 16_000_000, "map_history_unavailable", 503)?;
-            Reply::encoded(output.into())
+            // Already compressed offline. Leave the bytes intact through
+            // the authenticated transfer and decompress only the selected tile.
+            Reply::download(
+                "application/gzip",
+                "buildings.json.gz",
+                Some(data.len() as u64),
+                data.into(),
+            )
         }
     };
     // Don't surface withdrawn shared history, including during a generation switch.

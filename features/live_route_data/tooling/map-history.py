@@ -149,6 +149,7 @@ def publish(args, db, file, worker):
         );
         CREATE INDEX IF NOT EXISTS by_state ON cells(state, name, id);
         CREATE TABLE IF NOT EXISTS details(id INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE IF NOT EXISTS clusters(day TEXT PRIMARY KEY, data BLOB);
         CREATE TEMP TABLE included(id INTEGER PRIMARY KEY);
         BEGIN IMMEDIATE;
     """)
@@ -170,6 +171,9 @@ def publish(args, db, file, worker):
     version = descriptor(args.shared, base, args.edition)
     if bool(version) != bool(last.get("shared")) and latest:
         raise ValueError("Use a separate index when changing the measurement scope")
+    # Keep the national areas layer small even with a complete street extract.
+    # Each point represents measured tiles in one state and one zoom-8 cell.
+    clusters = {}
     totals = defaultdict(lambda: [0] * 11)
     updated = size = count = 0
     matcher = hashlib.sha256(Path(__file__).read_bytes())
@@ -217,11 +221,21 @@ def publish(args, db, file, worker):
                 updated += 1
             for i, value in enumerate(counts):
                 totals[state][i] += value
+            if counts[0]:
+                group = (state, x // 64, y // 64)
+                bucket = clusters.setdefault(group, [state, key, 0, 0, 0])
+                bucket[1] = min(key, bucket[1])
+                for i in range(3):
+                    bucket[i + 2] += counts[i]
             count += 1
     if not count or db.execute("SELECT id FROM cells EXCEPT SELECT id FROM included LIMIT 1").fetchone():
         raise ValueError("Incomplete area inventory")
     if descriptor(args.shared, base, args.edition) != version:
         raise ValueError("Shared generation changed")
+    dots = packed([clusters[k] for k in sorted(clusters)])
+    prior = db.execute("SELECT data FROM clusters ORDER BY day DESC LIMIT 1").fetchone()
+    if not prior or prior[0] != dots:
+        db.execute("INSERT INTO clusters VALUES(?,?)", (args.day, dots))
     report = dict(day=args.day, states=totals, base=base, edition=args.edition, shared=version,
                   stamp=stamp, archive=stat.st_size, cells=count, updated=updated, written=size, seconds=round(time.monotonic()-start, 2),
                   published=datetime.datetime.now(datetime.timezone.utc).isoformat())
