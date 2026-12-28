@@ -5,7 +5,10 @@
 //! minimal RAM (interned `Arc<str>` tote labels, empty-zero `Option<Arc<[String]>>` notes,
 //! bounded entry count) and zero disk growth. Multiple dashboard viewers read concurrently
 //! through an `RwLock` without blocking behind Cortex fetches.
-use super::{shape::StopTaskRef, updates::Comparison};
+use super::{
+    shape::{Readiness, StopTaskRef},
+    updates::Comparison,
+};
 use crate::api::types::{LiveParcelDetails, LiveStop, LiveStopDetails};
 use dispatch_cortex::routes::{TaskDetail, TaskDetailQuery};
 use std::{
@@ -445,7 +448,7 @@ enum Progress {
     Pending,
     Deferred(Instant),
     MissingId {
-        wave: Option<i64>,
+        readiness: Readiness,
         retry: Instant,
     },
     Complete,
@@ -456,7 +459,7 @@ impl Enrichment {
         &self,
         rms: Option<String>,
         mut pending: Vec<StopTaskRef>,
-        quiet_wave: Option<i64>,
+        readiness: Readiness,
         shift: &ShiftCache,
     ) {
         shift.retain_unanswered(&mut pending);
@@ -472,9 +475,9 @@ impl Enrichment {
             // An interactive read may have found the missing ID before the timer.
             self.reopen();
         } else {
-            let seconds = if quiet_wave.is_some() { 600 } else { 300 };
+            let seconds = if readiness.quiet() { 600 } else { 300 };
             *self.progress.lock().expect("route enrichment") = Progress::MissingId {
-                wave: quiet_wave,
+                readiness,
                 retry: Instant::now() + Duration::from_secs(seconds),
             };
         }
@@ -487,13 +490,16 @@ impl Enrichment {
         work.clone()
     }
 
-    pub(super) fn due(&self, quiet_wave: Option<i64>) -> bool {
+    pub(super) fn due(&self, readiness: Readiness) -> bool {
         match *self.progress.lock().expect("route enrichment") {
             Progress::Pending => true,
             Progress::Deferred(at) => Instant::now() >= at,
             // The new poll supplies its own signals even when the previous
             // background read was still completing at publication.
-            Progress::MissingId { wave, retry } => wave != quiet_wave || Instant::now() >= retry,
+            Progress::MissingId {
+                readiness: previous,
+                retry,
+            } => previous != readiness || Instant::now() >= retry,
             Progress::Complete => false,
         }
     }

@@ -179,7 +179,9 @@ impl Comparison {
                 || a.number != b.number
                 || a.address != b.address
                 || a.position != b.position;
-            self.eta |= a.expected_at != b.expected_at;
+            // The stop list falls back to the planned time without an estimate.
+            self.eta |= a.expected_at != b.expected_at
+                || (a.expected_at.is_none() && a.planned_at != b.planned_at);
         }
         // Match by task, not position. A rescue can move an otherwise
         // unchanged package while another delivery completes.
@@ -194,8 +196,9 @@ impl Comparison {
                 self.routing = true;
                 continue;
             };
-            self.routing |=
-                a.address_id != b.address_id || a.planned_position != b.planned_position;
+            self.routing |= a.address_id != b.address_id
+                || a.address != b.address
+                || a.planned_position != b.planned_position;
             self.delivery |= (a.status == "delivered") != (b.status == "delivered");
             self.issue |= (a.status == "issue") != (b.status == "issue")
                 || (b.status == "issue" && a.reason != b.reason);

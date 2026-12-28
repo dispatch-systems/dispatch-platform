@@ -120,28 +120,59 @@ impl Load {
     }
 }
 
-// Missing document IDs before departure are common. Only lengthen the retry
-// while the lists positively identify a quiet route well before its wave.
-fn quiet_wave(row: &Value, now: i64) -> Option<i64> {
-    let wave = stamp(&row["waveStartTime"])?;
-    let progress = &row["stopProgress"];
-    let packages = row["packageSummary"].as_object()?;
-    (row["executionStatus"] == "NOT_DEPARTED"
-        && (300_001..=86_400_000).contains(&wave.saturating_sub(now))
-        && row["projectedCompletionTime"].is_null()
-        && row["transporterTimeAttributes"]["actualDepartureTime"].is_null()
-        && row["latestTaskExecutionTime"].is_null()
-        && row["lastDriverEventTime"].is_null()
-        && row["lastStopExecutionTime"].is_null()
-        && count(&row["completedLocations"]) == Some(0)
-        && count(&progress["completed"]) == Some(0)
-        && count(&progress["inProgress"]) == Some(0)
-        && count(&row["packageSummary"]["REMAINING"])? > 0
-        && packages
-            .iter()
-            .all(|(k, v)| k == "REMAINING" || count(v) == Some(0))
-        && row["rescueActions"].as_array().is_some_and(Vec::is_empty))
-    .then_some(wave)
+// Track readiness independently of the retry interval. A first event can
+// arrive after the wave window opened, while both delays are five minutes.
+// Compare presence rather than changing timestamps to avoid retrying on
+// every delivery or projected finish update.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) struct Readiness {
+    wave: Option<i64>,
+    early: bool,
+    waiting: bool,
+    departure: bool,
+    projection: bool,
+    driver_event: bool,
+    task_event: bool,
+    stop_event: bool,
+    idle: bool,
+}
+
+impl Readiness {
+    fn from(row: &Value, now: i64) -> Self {
+        let wave = stamp(&row["waveStartTime"]);
+        let progress = &row["stopProgress"];
+        Self {
+            wave,
+            early: wave.is_some_and(|at| (300_001..=86_400_000).contains(&at.saturating_sub(now))),
+            waiting: row["executionStatus"] == "NOT_DEPARTED",
+            departure: !row["transporterTimeAttributes"]["actualDepartureTime"].is_null(),
+            projection: !row["projectedCompletionTime"].is_null(),
+            driver_event: !row["lastDriverEventTime"].is_null(),
+            task_event: !row["latestTaskExecutionTime"].is_null(),
+            stop_event: !row["lastStopExecutionTime"].is_null(),
+            idle: count(&row["completedLocations"]) == Some(0)
+                && count(&progress["completed"]) == Some(0)
+                && count(&progress["inProgress"]) == Some(0)
+                && count(&row["packageSummary"]["REMAINING"]).is_some_and(|n| n > 0)
+                && row["packageSummary"].as_object().is_some_and(|packages| {
+                    packages
+                        .iter()
+                        .all(|(k, v)| k == "REMAINING" || count(v) == Some(0))
+                })
+                && row["rescueActions"].as_array().is_some_and(Vec::is_empty),
+        }
+    }
+
+    pub(super) fn quiet(self) -> bool {
+        self.early
+            && self.waiting
+            && self.idle
+            && !self.departure
+            && !self.projection
+            && !self.driver_event
+            && !self.task_event
+            && !self.stop_event
+    }
 }
 
 // Only make a prediction when the key events and counts are known. Keep
@@ -188,7 +219,7 @@ fn activity(row: &Value) -> Option<Vec<Value>> {
 
 pub(super) struct Driver {
     load: Load,
-    pub quiet_wave: Option<i64>,
+    pub readiness: Readiness,
     pub signals: Option<Vec<Value>>,
     pub enrichment: Arc<super::cache::Enrichment>,
     pub transporter: String,
@@ -264,7 +295,7 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
             });
             Some(Driver {
                 load: Load::from(row),
-                quiet_wave: quiet_wave(row, lists.finished_at),
+                readiness: Readiness::from(row, lists.finished_at),
                 signals: activity(row),
                 enrichment: Arc::default(),
                 transporter,

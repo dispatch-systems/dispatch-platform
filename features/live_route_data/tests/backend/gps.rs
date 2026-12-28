@@ -230,16 +230,16 @@ fn package_changes_reopen_enrichment_but_delivery_progress_and_stop_regrouping_d
     let row = &mut lists.summaries["itinerarySummaries"][0];
     row["packageSummary"]["DELIVERED"] = json!(1);
     row["stopProgress"]["total"] = json!(1);
-    assert!(!next(&lists).enrichment.due(None));
+    assert!(!next(&lists).enrichment.due(shape::Readiness::default()));
     lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(3);
     let changed = next(&lists);
     original[0].enrichment.complete();
-    assert!(changed.enrichment.due(None));
+    assert!(changed.enrichment.due(shape::Readiness::default()));
     lists.summaries["itinerarySummaries"][0]["totalPackages"] = json!(2);
     lists.summaries["itinerarySummaries"][0]["rescueActions"] = json!([{"action":"RECEIVE"}]);
-    assert!(next(&lists).enrichment.due(None));
+    assert!(next(&lists).enrichment.due(shape::Readiness::default()));
     assert!(original[0].enrichment.reopen());
-    assert!(original[0].enrichment.due(None));
+    assert!(original[0].enrichment.due(shape::Readiness::default()));
 }
 
 #[tokio::test(start_paused = true)]
@@ -275,7 +275,7 @@ async fn only_quiet_missing_ids_wait_longer_and_readiness_wakes_them_once() {
     let due = |lists: &source::Lists| {
         let mut fresh = shape::drivers(lists).0.remove(0);
         fresh.inherit_enrichment(&d);
-        fresh.enrichment.due(fresh.quiet_wave)
+        fresh.enrichment.due(fresh.readiness)
     };
     // Thirty one-minute polls, starting far enough before the wave that
     // all polls are quiet. No provider latency in this simulation.
@@ -283,13 +283,16 @@ async fn only_quiet_missing_ids_wait_longer_and_readiness_wakes_them_once() {
     let ordinary = super::super::cache::Enrichment::default();
     let mut attempts = [0; 2];
     for _ in 0..30 {
-        for (i, (plan, wave)) in [(&quiet, d.quiet_wave), (&ordinary, None)]
-            .into_iter()
-            .enumerate()
+        for (i, (plan, readiness)) in [
+            (&quiet, d.readiness),
+            (&ordinary, shape::Readiness::default()),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            if plan.due(wave) {
+            if plan.due(readiness) {
                 attempts[i] += 1;
-                plan.remember(None, tasks(), wave, &shift);
+                plan.remember(None, tasks(), readiness, &shift);
             }
         }
         tokio::time::advance(Duration::from_secs(60)).await;
@@ -297,7 +300,7 @@ async fn only_quiet_missing_ids_wait_longer_and_readiness_wakes_them_once() {
     assert_eq!(attempts, [3, 6]);
 
     assert!(due(&lists));
-    load.remember(None, tasks(), d.quiet_wave, &shift);
+    load.remember(None, tasks(), d.readiness, &shift);
     tokio::time::advance(Duration::from_secs(300)).await;
     assert!(!due(&lists));
     let mut early = lists.clone();
@@ -311,13 +314,37 @@ async fn only_quiet_missing_ids_wait_longer_and_readiness_wakes_them_once() {
     assert!(due(&near));
     tokio::time::advance(Duration::from_secs(300)).await;
     assert!(due(&lists));
-    // An ID still missing after departure gets ordinary backoff, never a tight loop.
-    load.remember(None, tasks(), None, &shift);
-    assert!(!due(&early));
+    // An unsuccessful lookup on entry into the five-minute window must
+    // not mask the next signal, even though the delay stays five minutes.
+    let missing = |lists: &source::Lists| {
+        let driver = shape::drivers(lists).0.remove(0);
+        load.remember(None, tasks(), driver.readiness, &shift);
+        assert!(!due(lists));
+    };
+    missing(&near);
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let mut departed = near.clone();
+    departed.finished_at += 60_000;
+    departed.summaries["itinerarySummaries"][0]["transporterTimeAttributes"]["actualDepartureTime"] =
+        json!(departed.finished_at);
+    assert!(due(&departed));
+    missing(&departed);
+    let row = &mut departed.summaries["itinerarySummaries"][0];
+    row["latestTaskExecutionTime"] = json!(departed.finished_at);
+    assert!(due(&departed));
+    missing(&departed);
+    // Continuing activity should not turn retries into a read every poll.
+    departed.summaries["itinerarySummaries"][0]["latestTaskExecutionTime"] =
+        json!(departed.finished_at + 60_000);
+    assert!(!due(&departed));
+    departed.summaries["itinerarySummaries"][0]["waveStartTime"] =
+        json!(departed.finished_at + 60_000);
+    assert!(due(&departed));
+    missing(&departed);
     tokio::time::advance(Duration::from_secs(300)).await;
-    assert!(due(&early));
-    load.remember(None, tasks(), d.quiet_wave, &shift);
-    load.remember(Some("ready".into()), tasks(), d.quiet_wave, &shift);
+    assert!(due(&departed));
+    load.remember(None, tasks(), d.readiness, &shift);
+    load.remember(Some("ready".into()), tasks(), d.readiness, &shift);
     assert!(due(&lists));
     assert_eq!(load.remaining(&shift).unwrap().0, "ready");
     // Actual provider failures and partial responses keep their own cooldown.

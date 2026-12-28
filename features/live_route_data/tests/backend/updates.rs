@@ -130,3 +130,66 @@ fn a_replaced_task_reference_counts_even_when_stop_counts_and_labels_match() {
     assert!(index("a").same_membership(&index("a")));
     assert!(!index("a").same_membership(&index("b")));
 }
+
+fn grouped_stop() -> Baseline {
+    let mut previous = snapshot(1, true);
+    Arc::make_mut(&mut previous.detail).stops.push(LiveStop {
+        id: "group".into(),
+        number: 1,
+        address: Some("Station".into()),
+        position: None,
+        planned_at: Some(10),
+        expected_at: None,
+        packages: ["A", "B"]
+            .into_iter()
+            .map(|id| crate::api::types::LiveParcel {
+                id: id.into(),
+                tracking: None,
+                address_id: Some(id.into()),
+                address: Some(format!("Unit {id}")),
+                planned_position: None,
+                driver_aid: None,
+                tote: None,
+                notes: vec![],
+                access_codes: vec![],
+                animal: false,
+                details_loaded: false,
+                status: "left",
+                reason: None,
+                start_at: None,
+                end_at: None,
+                executed_at: None,
+                position: None,
+                task: None,
+            })
+            .collect(),
+    });
+    Baseline {
+        previous,
+        candidate: true,
+        expanded: true,
+    }
+}
+
+#[test]
+fn a_changed_planned_time_counts_when_the_estimate_is_missing() {
+    let mut base = grouped_stop();
+    let mut next = base.previous.clone();
+    Arc::make_mut(&mut next.detail).stops[0].planned_at = Some(11);
+    let read = Read::Opened(Some("version-1"));
+    let result = base.compare(read, &next);
+    assert!(result.skip && result.eta && !result.routing);
+    // With an unchanged estimate, the plan is no longer the arrival time.
+    Arc::make_mut(&mut base.previous.detail).stops[0].expected_at = Some(15);
+    Arc::make_mut(&mut next.detail).stops[0].expected_at = Some(15);
+    assert!(!base.compare(read, &next).eta);
+}
+
+#[test]
+fn a_corrected_unit_at_the_same_grouped_stop_counts_as_a_routing_change() {
+    let base = grouped_stop();
+    let mut next = base.previous.clone();
+    Arc::make_mut(&mut next.detail).stops[0].packages[1].address = Some("Unit C".into());
+    let result = base.compare(Read::Opened(Some("version-1")), &next);
+    assert!(result.skip && result.routing && !result.eta);
+}

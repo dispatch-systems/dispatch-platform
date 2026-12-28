@@ -556,7 +556,7 @@ async fn snapshot_day_totes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
         }
         let next_route = roster.drivers.iter().find(|d| {
             let in_progress = d.shown.total > 0 && d.shown.completed < d.shown.total;
-            in_progress && d.enrichment.due(d.quiet_wave)
+            in_progress && d.enrichment.due(d.readiness)
         });
         let Some(driver) = next_route else {
             return;
@@ -881,7 +881,7 @@ impl Roster {
         {
             driver
                 .enrichment
-                .remember(rms, tasks, driver.quiet_wave, &self.shift);
+                .remember(rms, tasks, driver.readiness, &self.shift);
         }
         self.cache_detail(&detail, route, read, first);
         detail
