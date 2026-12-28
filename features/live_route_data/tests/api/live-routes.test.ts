@@ -170,7 +170,11 @@ test('the live map and a selected route require the separate part and permission
     404,
   );
   assert.deepEqual(
-    detail.stops[1]!.packages.map((p) => p.status),
+    detail.stops.map((s) => [s.id, s.number]),
+    [['stop-2-2', 1]],
+  );
+  assert.deepEqual(
+    detail.stops[0]!.packages.map((p) => p.status),
     ['delivered', 'issue'],
   );
   assert.equal((await owner.get(`${path}/unknown`)).status, 404);

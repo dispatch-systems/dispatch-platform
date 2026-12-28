@@ -122,6 +122,26 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
+  const prepare = useCallback(
+    (id: string) => {
+      if (sample || driver) return;
+      const target = visible.find((d) => d.id === id);
+      if (target) detail.prepare(target);
+    },
+    [sample, driver, visible, detail.prepare],
+  );
+  useEffect(() => {
+    if (sample || driver) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = hover.subscribe((id) => {
+      clearTimeout(timer);
+      if (id) timer = setTimeout(() => prepare(id), 250);
+    });
+    return () => {
+      clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [sample, driver, hover, prepare]);
   const state: StopTab = tab ?? 'all';
 
   const filter = useCallback(
@@ -183,6 +203,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
             search={query}
             onSearch={setQuery}
             hover={hover}
+            prepare={prepare}
             choose={chooseDriver}
           />
         </section>
@@ -225,6 +246,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         onHoverLoc={setHoverLoc}
         onToggleLoc={toggleLoc}
         hover={hover}
+        prepare={prepare}
         chooseDriver={chooseDriver}
         chooseStop={fromMap}
         legend={legend}

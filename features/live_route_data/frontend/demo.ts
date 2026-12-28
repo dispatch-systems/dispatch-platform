@@ -135,12 +135,12 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         address: addr,
         plannedPosition: locPlanned,
         driverAid: String(100 + ((number * 3 + k) % 899)).padStart(3, '0'),
-        tote,
+        tote: number === 103 ? 'NA_HA-DB-3318_GRN' : tote,
         notes,
         accessCodes,
         animal: number % 17 === 0 || number === 40,
         detailsLoaded: true,
-        status: failed ? 'issue' : rank < 0 ? 'delivered' : 'left',
+        status: failed ? 'issue' : rank < 0 ? 'delivered' : rank === 0 ? 'picked_up' : 'left',
         reason: failed
           ? number === 69
             ? 'BUSINESS_CLOSED'

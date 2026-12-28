@@ -101,6 +101,8 @@ pub(super) struct StopRow {
     pub(super) sequence: Option<i64>,
     pub(super) address_id: Option<String>,
     pub(super) stop_type: Option<String>,
+    #[serde(skip)]
+    pub(super) dispatch_stop: Option<bool>,
     pub(super) planned_start_at: Option<i64>,
     pub(super) planned_end_at: Option<i64>,
     #[serde(skip)]
@@ -333,6 +335,7 @@ pub(super) fn stop_rows<'a, S: StopFields + 'a>(
             sequence: integer(stop.field("sequenceNumber")),
             address_id: text(stop.field("addressId")),
             stop_type: text(stop.field("itineraryStopType")),
+            dispatch_stop: stop.field("dispatchStopFlag").as_bool(),
             planned_start_at: stamp(stop.field("plannedStartTime")),
             planned_end_at: stamp(stop.field("plannedEndTime")),
             expected_start_at: stamp(stop.field("expectedStartTime")),

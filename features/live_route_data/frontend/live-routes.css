@@ -593,7 +593,8 @@
   color: white;
 }
 .lr-stop-row .lr-face[data-next='true'] {
-  background: #2563eb;
+  outline: 2px solid #2563eb;
+  outline-offset: 1px;
 }
 .lr-stop-row b {
   font-weight: 550;

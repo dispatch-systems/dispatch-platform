@@ -667,6 +667,8 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let mut detail: serde_json::Value =
         serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
     let stops = detail["itineraryDetails"]["stops"].as_array_mut().unwrap();
+    // An explicit customer pickup remains visible even when it comes first.
+    stops[0]["dispatchStopFlag"] = json!(false);
     let mut reassigned = stops[1].clone();
     reassigned["stopId"] = json!("taken-over");
     reassigned["sequenceNumber"] = json!(3);
@@ -978,6 +980,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     let mut first_json: serde_json::Value =
         serde_json::from_str(&capture.itineraries[0].detail.text().unwrap()).unwrap();
     first_json["itineraryDetails"]["rmsRouteId"] = json!("18308530-64");
+    first_json["itineraryDetails"]["stops"][0]["dispatchStopFlag"] = json!(false);
     let tr_id = first_json["itineraryDetails"]["stops"][0]["tasks"][0]["domainMap"]["trId"]
         .as_str()
         .unwrap()

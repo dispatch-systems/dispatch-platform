@@ -35,6 +35,7 @@ import {
 } from '../model.js';
 import { AddressCard } from './AddressCard.js';
 import { focus, moveCamera, reveal, type CameraTarget } from './camera.js';
+import { installMarkerIcons } from './marker-icon.js';
 import {
   ACTIVE_MARKERS_SOURCE,
   DELIVERY_SOURCE,
@@ -82,6 +83,7 @@ type Props = {
   onHoverLoc: (key?: string) => void;
   onToggleLoc: (key: string) => void;
   hover: HoverStore;
+  prepare: (id: string) => void;
   chooseDriver: (id?: string) => void;
   chooseStop: (stop: LiveStop) => void;
   legend: ReactNode;
@@ -100,7 +102,6 @@ const STATE_COLORS: Record<StopState, string> = {
   issue: '#d42f42',
   completed: '#687280',
 };
-const NEXT_STOP_COLOR = '#2563eb';
 
 const darkTheme = () => document.documentElement.dataset.theme === 'dark';
 
@@ -343,6 +344,7 @@ export const RouteMap = memo(function RouteMap({
   onHoverLoc,
   onToggleLoc,
   hover,
+  prepare,
   chooseDriver,
   chooseStop,
   legend,
@@ -402,7 +404,7 @@ export const RouteMap = memo(function RouteMap({
           id: s.id,
           kind: 'stop',
           label: String(s.number),
-          color: isNext ? NEXT_STOP_COLOR : STATE_COLORS[state],
+          color: STATE_COLORS[state],
           textColor: '#ffffff',
           priority: isNext ? 5 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
           next: isNext || undefined,
@@ -433,7 +435,10 @@ export const RouteMap = memo(function RouteMap({
     [driver, drivers, stops],
   );
 
-  const locInfo = useMemo(() => (stop ? stopLocations(stop) : null), [stop]);
+  const locInfo = useMemo(
+    () => (stop && stopState(stop) === 'completed' ? stopLocations(stop) : null),
+    [stop],
+  );
   const groups = useMemo(() => locInfo?.groups ?? [], [locInfo]);
   const multiLocation = locInfo?.multiLocation ?? false;
   const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
@@ -456,6 +461,8 @@ export const RouteMap = memo(function RouteMap({
   const hoverRef = useRef(hover);
   hoverRef.current = hover;
   const chooseDriverRef = useRef(chooseDriver);
+  const prepareRef = useRef(prepare);
+  prepareRef.current = prepare;
   chooseDriverRef.current = chooseDriver;
   const chooseStopRef = useRef(chooseStop);
   chooseStopRef.current = chooseStop;
@@ -479,6 +486,7 @@ export const RouteMap = memo(function RouteMap({
       pitchWithRotate: false,
       touchPitch: false,
       renderWorldCopies: false,
+      fadeDuration: 0,
       minZoom: 1,
       maxZoom: 20,
       maxBounds: fixture ? sampleBounds : undefined,
@@ -486,6 +494,7 @@ export const RouteMap = memo(function RouteMap({
       zoom: fixture ? 13 : 1,
       transformRequest: transformTileRequest,
     });
+    installMarkerIcons(scene);
     scene.touchZoomRotate.disableRotation();
     map.current = scene;
     const canvasContainer = scene.getCanvasContainer();
@@ -639,7 +648,12 @@ export const RouteMap = memo(function RouteMap({
       dragging = false;
     });
     scene.on('wheel', cancelPending);
-    scene.on('touchstart', cancelPending);
+    scene.on('touchstart', (event) => {
+      cancelPending();
+      if (event.points.length !== 1) return;
+      const record = hitAt(event.point);
+      if (record?.kind === 'driver') prepareRef.current(record.id);
+    });
     scene.on('mousemove', (e) => {
       if (dragging) return;
       const record = hitAt(e.point);
@@ -819,7 +833,16 @@ export const RouteMap = memo(function RouteMap({
       };
       fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    pendingCamera.current = focus(scene, fitted, last.current !== undefined);
+    // Open on the delivery area even when the van is still at the station.
+    // Fit map remains the explicit way to include the van and later pickups.
+    const deliveries = driver
+      ? stops.filter((s) => s.packages.some((p) => p.task !== 'PICK_UP')).map((s) => s.position)
+      : [];
+    pendingCamera.current = focus(
+      scene,
+      deliveries.some(valid) ? deliveries : fitted,
+      last.current !== undefined,
+    );
     last.current = hasPoints ? key : 'overview';
   }, [drivers.length, driver, stops, fitted, loading]);
 

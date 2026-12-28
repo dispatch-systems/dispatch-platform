@@ -609,8 +609,15 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await list.getByRole('button', { name: /^103 / }).click();
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
+  await expect(list.getByText('GRN 3318').first()).toBeVisible();
+  await expect(list.getByText('Picked up')).toHaveCount(0);
+  await expect(map.getByText(/^Actual · /)).toHaveCount(0);
   await list.getByRole('button', { name: 'Next stop' }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
+  await stopSearch.fill('#39');
+  await list.getByRole('button', { name: /^39 / }).click();
+  await expect(map.getByText('Planned', { exact: true })).toBeVisible();
+  await expect(map.getByText(/^Actual · /).first()).toBeVisible();
   await map.getByRole('button', { name: 'Fit map' }).click();
   await stopSearch.fill('#40');
   let issuePoint = { x: NaN, y: NaN };
@@ -631,13 +638,97 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
     'true',
   );
   await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
-  await expect(map.getByText('Planned', { exact: true })).toBeVisible();
-  await expect(map.getByText(/^Actual · /).first()).toBeVisible();
+  await expect(map.getByText('Planned', { exact: true })).toHaveCount(0);
+  await expect(map.getByText(/^Actual · /)).toHaveCount(0);
   await expect(list.getByText('Customer unavailable')).toBeVisible();
   await expect(list.getByText('Animal present')).toBeVisible();
   await expect(list.getByText(/^TBA/).first()).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+});
+
+test('a driver click takes over the early read and frames deliveries without the distant van or pickup', async ({
+  page,
+  dispatch,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const alex = driver('Alex Gray', -116.6);
+  const fleet: LiveRoutes = {
+    fixture: false,
+    houseNumbersVersion: null,
+    cursor: '',
+    updatedAt: 1,
+    drivers: [alex],
+    timezone: 'America/Denver',
+    intervalSeconds: 60,
+  };
+  await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+  await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const reads: string[] = [];
+  await page.route('**/api/dsp/live-routes/*', async (route) => {
+    reads.push(new URL(route.request().url()).search);
+    await wait;
+    await route.fulfill({
+      json: {
+        id: alex.id,
+        cursor: 'detail',
+        updatedAt: 1,
+        stops: Array.from({ length: 138 }, (_, i) => ({
+          id: String(i),
+          number: i + 1,
+          address: 'Example St',
+          plannedAt: null,
+          expectedAt: null,
+          position: { latitude: 43.62, longitude: i === 137 ? -116.1 : -116.39 + i * 0.0001 },
+          packages: [
+            {
+              id: String(i),
+              tracking: null,
+              addressId: null,
+              address: null,
+              plannedPosition: null,
+              driverAid: null,
+              tote: null,
+              notes: [],
+              accessCodes: [],
+              animal: false,
+              detailsLoaded: true,
+              status: i === 137 ? 'left' : 'picked_up',
+              task: i === 137 ? 'PICK_UP' : 'DROP_OFF',
+              reason: null,
+              startAt: null,
+              endAt: null,
+              executedAt: null,
+              position: alex.position,
+            },
+          ],
+        })),
+      } satisfies LiveRouteDetail,
+    });
+  });
+  const map = await openMap(page, dispatch);
+  const row = page.getByRole('button', { name: /Alex Gray/ });
+  await row.hover();
+  await expect.poll(() => reads).toEqual(['?assignment=1']);
+  await row.click();
+  const list = page.getByRole('region', { name: 'Driver stops' });
+  await expect(list).toBeVisible();
+  release();
+  await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
+  await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
+  expect(reads).toEqual(['?assignment=1']);
+  const span = async () =>
+    (await stopCenter(list, map, 137)).x - (await stopCenter(list, map, 1)).x;
+  const width = (await map.boundingBox())!.width;
+  await expect.poll(span).toBeGreaterThan(width / 2);
+  await map.getByRole('button', { name: 'Fit map' }).click();
+  await expect.poll(span).toBeLessThan(width / 10);
+  await stopCenter(list, map, 138);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^138 ·/ })).toBeInViewport();
 });
 
 test('the route map keeps same-building stops aligned across resizes, zooms and a cancelled drag', async ({

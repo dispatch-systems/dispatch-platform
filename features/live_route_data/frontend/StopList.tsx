@@ -47,16 +47,18 @@ function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
           </span>
         )}
       </div>
-      <div className="lr-pkg-meta">
-        {code && <span className="lr-issue-tag">{code}</span>}
-        <b data-state={p.status}>{outcome}</b>
-        {when && <span>· {when}</span>}
-        {p.status === 'left' && p.startAt != null && p.endAt != null && (
-          <span>
-            · {time(p.startAt)} – {time(p.endAt)}
-          </span>
-        )}
-      </div>
+      {(p.status !== 'picked_up' || p.task === 'PICK_UP') && (
+        <div className="lr-pkg-meta">
+          {code && <span className="lr-issue-tag">{code}</span>}
+          <b data-state={p.status}>{outcome}</b>
+          {when && <span>· {when}</span>}
+          {p.status === 'left' && p.startAt != null && p.endAt != null && (
+            <span>
+              · {time(p.startAt)} – {time(p.endAt)}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -112,7 +114,9 @@ const StopRow = memo(function StopRow({
   const at =
     state === 'left'
       ? (s.expectedAt ?? s.plannedAt)
-      : s.packages.find((p) => p.executedAt != null)?.executedAt;
+      : s.packages.find(
+          (p) => p.executedAt != null && (p.status !== 'picked_up' || p.task === 'PICK_UP'),
+        )?.executedAt;
   const heading =
     (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
   const ref = useRef<HTMLDivElement>(null);
@@ -177,96 +181,100 @@ const StopRow = memo(function StopRow({
       </button>
       <div className="lr-disclosure" inert={!active} aria-hidden={!active}>
         <div>
-          <div className="lr-stop-panel">
-            {(loc.multiLocation || loc.animal) && (
-              <div className="lr-flags">
-                {loc.multiLocation && <span className="lr-flag lr-flag-multi">Multi-location</span>}
-                {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
-              </div>
-            )}
-            <div className="lr-times">
-              {s.expectedAt != null && (
-                <span>
-                  Expected <b>{time(s.expectedAt)}</b>
-                </span>
+          {active && (
+            <div className="lr-stop-panel">
+              {(loc.multiLocation || loc.animal) && (
+                <div className="lr-flags">
+                  {loc.multiLocation && (
+                    <span className="lr-flag lr-flag-multi">Multi-location</span>
+                  )}
+                  {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
+                </div>
               )}
-              <span>
-                Planned <b>{time(s.plannedAt)}</b>
-              </span>
-              <span className="lr-stop-nav">
-                <button
-                  disabled={!previous}
-                  aria-label="Previous stop"
-                  onClick={() => select(previous)}
-                >
-                  <ChevronLeft size={14} />
-                </button>
-                <button
-                  disabled={!following}
-                  aria-label="Next stop"
-                  onClick={() => select(following)}
-                >
-                  <ChevronRight size={14} />
-                </button>
-              </span>
-            </div>
-            {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
-            <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
-              {loc.groups.map((group) => {
-                const interactive = loc.multiLocation;
-                const hot = interactive && focusLoc === group.key;
-                const dim = interactive && !!focusLoc && focusLoc !== group.key;
-                return (
-                  <div
-                    key={group.key}
-                    className="lr-loc-card"
-                    data-interactive={interactive || undefined}
-                    data-hot={hot || undefined}
-                    data-dim={dim || undefined}
-                    onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
-                    onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
-                    onClick={interactive ? () => onToggleLoc(group.key) : undefined}
+              <div className="lr-times">
+                {s.expectedAt != null && (
+                  <span>
+                    Expected <b>{time(s.expectedAt)}</b>
+                  </span>
+                )}
+                <span>
+                  Planned <b>{time(s.plannedAt)}</b>
+                </span>
+                <span className="lr-stop-nav">
+                  <button
+                    disabled={!previous}
+                    aria-label="Previous stop"
+                    onClick={() => select(previous)}
                   >
-                    {loc.multiLocation && (
-                      <div className="lr-loc-head">
-                        <span className="lr-loc-num">{group.index}</span>
-                        <span className="lr-loc-addr">{group.address}</span>
-                        {group.maxFeet != null && (
-                          <span className="lr-loc-dist" data-far={group.far || undefined}>
-                            {formatDistance(group.maxFeet)}
-                          </span>
-                        )}
-                        <small>
-                          {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
-                        </small>
-                      </div>
-                    )}
-                    {(group.accessCodes.length > 0 || group.notes.length > 0) && (
-                      <div className="lr-note-box">
-                        {group.accessCodes.length > 0 && (
-                          <div className="lr-access-codes">
-                            {group.accessCodes.map((code) => (
-                              <span key={code} className="lr-code-chip">
-                                Code {code}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        {group.notes.length > 0 && (
-                          <p>
-                            <b>Notes:</b> {group.notes.join(' · ')}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                    {group.packages.map((p) => (
-                      <ParcelRow key={p.id} parcel={p} time={time} />
-                    ))}
-                  </div>
-                );
-              })}
+                    <ChevronLeft size={14} />
+                  </button>
+                  <button
+                    disabled={!following}
+                    aria-label="Next stop"
+                    onClick={() => select(following)}
+                  >
+                    <ChevronRight size={14} />
+                  </button>
+                </span>
+              </div>
+              {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
+              <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
+                {loc.groups.map((group) => {
+                  const interactive = loc.multiLocation;
+                  const hot = interactive && focusLoc === group.key;
+                  const dim = interactive && !!focusLoc && focusLoc !== group.key;
+                  return (
+                    <div
+                      key={group.key}
+                      className="lr-loc-card"
+                      data-interactive={interactive || undefined}
+                      data-hot={hot || undefined}
+                      data-dim={dim || undefined}
+                      onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
+                      onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
+                      onClick={interactive ? () => onToggleLoc(group.key) : undefined}
+                    >
+                      {loc.multiLocation && (
+                        <div className="lr-loc-head">
+                          <span className="lr-loc-num">{group.index}</span>
+                          <span className="lr-loc-addr">{group.address}</span>
+                          {state === 'completed' && group.maxFeet != null && (
+                            <span className="lr-loc-dist" data-far={group.far || undefined}>
+                              {formatDistance(group.maxFeet)}
+                            </span>
+                          )}
+                          <small>
+                            {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
+                          </small>
+                        </div>
+                      )}
+                      {(group.accessCodes.length > 0 || group.notes.length > 0) && (
+                        <div className="lr-note-box">
+                          {group.accessCodes.length > 0 && (
+                            <div className="lr-access-codes">
+                              {group.accessCodes.map((code) => (
+                                <span key={code} className="lr-code-chip">
+                                  Code {code}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {group.notes.length > 0 && (
+                            <p>
+                              <b>Notes:</b> {group.notes.join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {group.packages.map((p) => (
+                        <ParcelRow key={p.id} parcel={p} time={time} />
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

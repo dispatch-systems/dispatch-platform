@@ -119,6 +119,35 @@ test('a partially delivered stop stays in Issues and either tracking number find
     assert.deepEqual(visibleStops(stops, 'left', query), [partial]);
 });
 
+test('loadout scans on delivery tasks are still Left and never point back to the station', () => {
+  const bag = 'NA_HA-DB-3318_GRN';
+  const loaded: LiveParcel = {
+    ...baseParcel,
+    status: 'picked_up',
+    task: 'DROP_OFF',
+    tote: bag,
+    position: { latitude: 34, longitude: -119 },
+    executedAt: 1,
+  };
+  const stop: LiveStop = {
+    id: 'a',
+    number: 1,
+    address: null,
+    position: null,
+    plannedAt: null,
+    expectedAt: null,
+    packages: [loaded],
+  };
+  const mixed = { ...stop, id: 'b', number: 2, packages: [loaded, { ...baseParcel, id: '2' }] };
+  assert.deepEqual(visibleStops([stop, mixed], 'completed', ''), []);
+  assert.deepEqual(visibleStops([stop, mixed], 'left', ''), [stop, mixed]);
+  assert.equal(nextStop([mixed, stop]), stop);
+  assert.deepEqual(deliveryScans(stop), []);
+  assert.deepEqual(visibleStops([stop], 'all', 'grn 3318'), [stop]);
+  assert.deepEqual(parseTote(bag), { color: '#10b981', label: 'GRN 3318' });
+  assert.deepEqual(parseTote('NA_HA-DB-0071_BLU'), { color: '#3b82f6', label: 'BLU 0071' });
+});
+
 test('deliveryScans clusters nearby scan points and flags far or issue scans', () => {
   const planned = { latitude: 43.62, longitude: -116.39 };
   const closeA = { latitude: 43.6201, longitude: -116.39 };

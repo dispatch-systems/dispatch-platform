@@ -159,6 +159,15 @@ the dashboard read cache or browser.
   Waiting and reading together have a twelve-second limit. Throttling slows the account's reads.
   A person challenge leaves the connection to its owner as on a list read. No browser opens for a
   selection.
+  A 250 ms hover or touch-down on a driver can start that same read early. Each map
+  allows one speculative read at a time, at most once in five seconds within a roster.
+  A click can take over the in-flight read for that assignment. Completed reads are
+  reused only through the server's current roster cache.
+  The map omits an initial pickup-only dispatch and numbers the remaining stops from
+  one. When the dispatch flag is absent, at least two distinct packages must also
+  have delivery tasks. Customer pickups remain on the itinerary. The map opens on
+  deliveries and Fit map includes the van and pickups. Loaded deliveries remain Left.
+  Only completed stops show lines to delivery scans.
   The map sends the assignment timestamp on detail and stop requests. A changed
   assignment returns 404. With an `after` cursor, the server can send changed stops
   and compact estimated-time updates against that exact version. It holds one

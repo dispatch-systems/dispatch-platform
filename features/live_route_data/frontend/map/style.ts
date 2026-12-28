@@ -1,5 +1,4 @@
 import type {
-  DataDrivenPropertyValueSpecification,
   ExpressionSpecification,
   FilterSpecification,
   LayerSpecification,
@@ -86,19 +85,28 @@ const MINOR_ROADS = ['minor', 'residential', 'unclassified'];
 const parkFilter: FilterSpecification = ['in', ['get', 'class'], ['literal', PARK_CLASSES]];
 const nonParkFilter: FilterSpecification = ['!', parkFilter];
 
-const dotRadius: ExpressionSpecification = [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  12.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 10, 8.5], 15],
-  14.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 12, 10.5], 15],
-  16.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 14, 12.5], 15],
-  18,
-  ['case', ['==', ['get', 'kind'], 'stop'], ['case', ['==', ['get', 'next'], true], 15, 13.5], 15],
-];
+// The icon's colored disc has a radius of 15 CSS pixels at full size.
+function dotRadius(unit = 1): ExpressionSpecification {
+  const radius = (stop: number): ExpressionSpecification => [
+    'case',
+    ['==', ['get', 'kind'], 'stop'],
+    ['case', ['==', ['get', 'next'], true], (stop + 1.5) / unit, stop / unit],
+    15 / unit,
+  ];
+  return [
+    'interpolate',
+    ['linear'],
+    ['zoom'],
+    12.5,
+    radius(8.5),
+    14.5,
+    radius(10.5),
+    16.5,
+    radius(12.5),
+    18,
+    radius(13.5),
+  ];
+}
 
 const ringRadius: ExpressionSpecification = [
   'interpolate',
@@ -162,20 +170,6 @@ const nextRingRadius: ExpressionSpecification = [
   18,
 ];
 
-const labelSize: DataDrivenPropertyValueSpecification<number> = [
-  'interpolate',
-  ['linear'],
-  ['zoom'],
-  12.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 9, 13],
-  14.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 10, 13],
-  16.5,
-  ['case', ['==', ['get', 'kind'], 'stop'], 11, 13],
-  18,
-  ['case', ['==', ['get', 'kind'], 'stop'], 12, 13],
-];
-
 function markerBand(
   prefix: string,
   source: string,
@@ -193,7 +187,7 @@ function markerBand(
       source,
       ...base,
       paint: {
-        'circle-radius': dotRadius,
+        'circle-radius': dotRadius(),
         'circle-color': '#10182745',
         'circle-blur': 0.45,
         'circle-translate': [0, 1.5],
@@ -259,39 +253,29 @@ function markerBand(
       },
     });
   }
-  const prominent = highlighted || prefix === 'markers-next' || prefix === 'markers-van';
-  layers.push(
-    {
-      id: `${prefix}-circle`,
-      type: 'circle',
-      source,
-      ...base,
-      paint: {
-        'circle-radius': dotRadius,
-        'circle-color': ['get', 'color'],
-        'circle-stroke-color': card,
-        'circle-stroke-width': prominent ? 2.1 : 1.7,
-        'circle-pitch-alignment': 'viewport',
-      },
+  // A single symbol keeps the top bubble opaque over every part of lower labels.
+  layers.push({
+    id: `${prefix}-circle`,
+    type: 'symbol',
+    source,
+    ...base,
+    layout: {
+      'icon-image': [
+        'concat',
+        `route:${card}:`,
+        ['get', 'color'],
+        ':',
+        ['get', 'textColor'],
+        ':',
+        ['get', 'label'],
+      ],
+      'icon-size': dotRadius(15),
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'icon-padding': 0,
+      'symbol-z-order': 'source',
     },
-    {
-      id: `${prefix}-label`,
-      type: 'symbol',
-      source,
-      ...base,
-      layout: {
-        'text-field': ['get', 'label'],
-        'text-font': ['Inter'],
-        'text-size': labelSize,
-        'text-allow-overlap': prominent,
-        'text-ignore-placement': prominent,
-        'text-padding': 0,
-      },
-      paint: {
-        'text-color': ['get', 'textColor'],
-      },
-    },
-  );
+  });
   return layers;
 }
 
