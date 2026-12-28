@@ -23,7 +23,7 @@ pub fn run(args: &[String]) -> Result<()> {
     }
     if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
         println!(
-            "Dispatch host management: capabilities | release --help | artifact <inventory|write|verify|unpack> ... | <dev|production> --root PATH [--verify|--verify-management|--install-management] | production --root PATH --rollback | dev --root PATH --wait COMMIT [--timeout SECONDS]"
+            "Dispatch host management: capabilities | release --help | artifact <inventory|write|verify|unpack> ... | <dev|production> --root PATH [--verify|--verify-management|--install-management] | production --root PATH [--release VERSION|--rollback] | dev --root PATH --wait COMMIT [--timeout SECONDS]"
         );
         return Ok(());
     }
@@ -54,7 +54,7 @@ pub fn run(args: &[String]) -> Result<()> {
             };
             let mut root = None;
             let mut mode = "update";
-            let (mut commit, mut timeout) = (None, None);
+            let (mut commit, mut timeout, mut release) = (None, None, None);
             let mut iter = rest.iter();
             while let Some(arg) = iter.next() {
                 match *arg {
@@ -70,6 +70,11 @@ pub fn run(args: &[String]) -> Result<()> {
                         require(mode == "update", "Choose one operation")?;
                         mode = arg;
                         commit = Some(*iter.next().ok_or("Commit required")?);
+                    }
+                    "--release" => {
+                        require(mode == "update", "Choose one operation")?;
+                        mode = arg;
+                        release = Some(*iter.next().ok_or("Version required")?);
                     }
                     "--timeout" => {
                         require(timeout.is_none(), "Duplicate timeout")?;
@@ -90,6 +95,10 @@ pub fn run(args: &[String]) -> Result<()> {
             match mode {
                 "--wait" => updater.wait(commit.unwrap_or(""), timeout.unwrap_or(900))?,
                 "--rollback" => updater.rollback()?,
+                "--release" => {
+                    updater.install_release(release.unwrap_or(""))?;
+                    Value::Null
+                }
                 "--verify" => {
                     updater.verify()?;
                     Value::Null

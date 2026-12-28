@@ -430,6 +430,10 @@ impl System for Fake {
                 report["slackManifest"] = self.slack.borrow().0.clone();
                 report["startupConfigSha256"] = json!(artifact::file_hash(&self.snapshot.join("config/platform.env"))?);
                 report.to_string()
+            } else if script.contains(" --release 1.0.0") {
+                self.maybe_fail("tell")?;
+                assert_eq!(self.listed.borrow()[0]["draft"], false);
+                return Ok(vec![]);
             } else {
                 assert!(script.contains("journalctl --user -u dispatch-production.service"));
                 self.maybe_fail("log")?;

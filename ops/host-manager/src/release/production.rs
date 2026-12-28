@@ -1,7 +1,8 @@
-//! Production is checked over ssh before a release publishes, and its log after it installs.
-//! Both read and never change anything. A problem before publishing refuses it, naming what to
-//! fix, and a rerun picks up there; what the log shows afterwards is reported, as the release
-//! is already published. A Slack app that changed with the release is saved to paste into Slack.
+//! Production is checked over ssh before a release publishes, told to install it once it's
+//! published, and its log read after it installs. Only telling it changes anything there. A
+//! problem before publishing refuses it, naming what to fix, and a rerun picks up there; what the
+//! log shows afterwards is reported, as the release is already published. A Slack app that changed
+//! with the release is saved to paste into Slack.
 use super::*;
 
 /// The least free space Production's disk keeps for an install. An install downloads the
@@ -17,6 +18,8 @@ pub(super) const CHECKED: &str = "production-check.json";
 const COLLECTIONS_WAIT: Duration = Duration::from_secs(10 * 60);
 /// How often Production is checked again while collections run there.
 const COLLECTIONS_POLL: Duration = Duration::from_secs(30);
+/// How long Production's updater may take to install the release it's told of, in seconds.
+const INSTALL_TAKES: u64 = 600;
 /// The event a migration that failed logs.
 const MIGRATION_FAILED: &str = "storage.migration_failed";
 
@@ -49,6 +52,16 @@ print(json.dumps({{"failure":json.loads(failure.read_text()) if failure.exists()
 "timer":state("dispatch-production-update.timer"),"health":health,
 "free":shutil.disk_usage(public).free,"running":running,"slackManifest":json.loads(sys.argv[2]),
 "startupConfigSha256":hashlib.sha256((public/"config/platform.env").read_bytes()).hexdigest()}}))' "$public" "$manifest""#
+    )
+}
+/// Has Production's own updater install the release `version`, in a unit of its own, so a dropped
+/// connection never interrupts it. It verifies all of it, as when it finds a release by itself.
+fn install_script(version: &str) -> String {
+    format!(
+        r#"set -eu
+public=$HOME/dispatch-platform/public
+systemd-run --user --wait --collect --quiet --property=UMask=0077 --property=RuntimeMaxSec=10min \
+ "$public/management/dispatch-host" host production --root "$public" --release {version}"#
     )
 }
 /// Reads the warnings and errors Production's service logged since `since`, seconds since the
@@ -196,6 +209,18 @@ impl Release<'_> {
             gigabytes(free)
         ));
         Ok(())
+    }
+    /// Tells Production to install the published release at once: its updater's own checks see it
+    /// as GitHub's latest only a minute or two later. Those install it when this doesn't, so
+    /// `verify_production` judges the install either way.
+    pub(super) fn tell_production(&self) {
+        say("Telling Production to install the release");
+        if let Err(error) = self.on_production(&install_script(&self.version), INSTALL_TAKES) {
+            say(format!(
+                "Production didn't install it when told ({error}); its updater's own checks will. \
+                 `journalctl --user` there says why"
+            ));
+        }
     }
     /// After Production installs the release: the warnings and errors its service logged since
     /// the release was published, so from before the new runtime's first start, and where the
