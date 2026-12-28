@@ -233,7 +233,7 @@ within one metre of a wall blocks copying unless it is strictly inside a complet
 outline, more than three metres from another building, with a matching number more than
 one metre inside. The exception requires room to check the surrounding buildings in the
 original tile and at most two labels. A point on the wall, a clipped or shared outline,
-a repeated address in one source region, a unit, missing data or conflicting points still
+a repeated address in one source region, an unverified unit, missing data or conflicting points still
 prevent copying. Direct selection of such a building never substitutes its neighbor.
 
 Only when the selection is outside all building outlines can a nearby result be shown.
@@ -244,8 +244,12 @@ suggestion, independent of the building match. Conflicts or missing details at t
 point suppress that candidate. The search requests the selected zoom-15 tile first, then
 only neighboring tiles within the remaining search radius (at most four tiles total).
 The viewer retains no address index between selections. Moving the map cancels a pending
-lookup. Copy address includes only the street, city, state and ZIP. Source addresses can
-be incorrect or outdated. Keep direct and nearby success rates separate.
+lookup. Copy address includes the street line, city, state and ZIP. The street line can
+include a verified mobile-home space. For both direct and Nearby results, the park
+address with SPC takes priority only when the protected layer ties it to the exact
+public point and private-road address. All sources must agree at that point. The map
+keeps its original number. Never infer a unit from a shared building or entrance.
+Source addresses can be incorrect or outdated. Keep direct and nearby success rates separate.
 
 ### Private map additions
 

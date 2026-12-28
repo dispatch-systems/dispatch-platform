@@ -29,13 +29,20 @@ export async function nearby(
     ty = Math.floor(y / extent);
   signal.throwIfAborted();
   const first = await read(tx, ty);
-  type Candidate = { street: string; locality: string; x: number; y: number; d: number };
+  type Candidate = {
+    parkLine: string | undefined;
+    street: string;
+    locality: string;
+    x: number;
+    y: number;
+    d: number;
+  };
   const candidates = new Map<number, Candidate | null>();
   let slice = performance.now();
   let count = 0;
-  async function collect(tile: AddressTile, data: ArrayBuffer) {
+  async function collect(tile: AddressTile, shared: boolean) {
     signal.throwIfAborted();
-    for (const p of addressPoints(data)) {
+    for (const p of addressPoints(tile, shared)) {
       // Give a pan or another press a chance to cancel unusually dense tiles.
       if (++count % 512 === 0 && performance.now() - slice >= 6) {
         await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -62,7 +69,14 @@ export async function nearby(
         key,
         other && (other.street !== line || other.locality !== locality)
           ? null
-          : { street: line, locality, x: px, y: py, d },
+          : {
+              parkLine: other && other.parkLine !== p.parkLine ? undefined : p.parkLine,
+              street: line,
+              locality,
+              x: px,
+              y: py,
+              d,
+            },
       );
     }
   }
@@ -79,8 +93,7 @@ export async function nearby(
     }
     return best;
   }
-  await collect(first, first.data);
-  if (first.extra?.byteLength) await collect(first, first.extra);
+  await collect(first, true);
   const local = closest();
   // Only cross an edge if the neighboring tile can beat the current answer.
   // Quantization can put two source records on the same tile edge. A veto
@@ -102,19 +115,16 @@ export async function nearby(
   const adjacent = await Promise.all(jobs);
   // Never mix private additions with a partial publication if a tile fell back
   // to public data while the user was making the selection.
-  const shared = first.extra && adjacent.every((tile) => tile.extra);
+  const shared = !!first.extra && adjacent.every((tile) => tile.extra);
   if (!shared && first.extra?.byteLength) {
     candidates.clear();
-    await collect(first, first.data);
+    await collect(first, false);
   }
-  for (const tile of adjacent) {
-    await collect(tile, tile.data);
-    if (shared && tile.extra?.byteLength) await collect(tile, tile.extra);
-  }
+  for (const tile of adjacent) await collect(tile, shared);
   const best = jobs.length ? closest() : local;
   if (!best) return;
   return {
-    street: best.street,
+    street: best.parkLine ?? best.street,
     locality: best.locality,
     nearby: {
       feet: Math.round(Math.sqrt(best.d) * feet),

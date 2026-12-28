@@ -3,7 +3,10 @@ import { PbfReader } from 'pbf';
 
 type Point = { x: number; y: number };
 type Outline = Point[][];
-type PointFeature = Point & { properties: Record<string, string | number | boolean> };
+type PointFeature = Point & {
+  parkLine?: string;
+  properties: Record<string, string | number | boolean>;
+};
 export type Tile = { x: number; y: number; data: ArrayBuffer };
 
 // Everything is measured in the original 4096-unit street tile. Do not use
@@ -65,8 +68,56 @@ function* points(source: VectorTileLayer | undefined, offsetX = 0, offsetY = 0, 
 
 export type AddressTile = Tile & { extra?: ArrayBuffer | undefined };
 
-export function* addressPoints(data: ArrayBuffer) {
-  yield* points(layer(data, 'address'));
+// A park entry can change only the copy text of its matching public point.
+// Keep the original street and number for all conflict and roof checks.
+function parkLine(road: PointFeature['properties'], pair: PointFeature['properties']) {
+  const clean = (value: unknown) =>
+    String(value).trim().toUpperCase().replaceAll('.', '').replace(/ +/g, ' ');
+  const { number, street, city, state, zip, parkNumber, parkStreet } = pair;
+  if (
+    typeof number === 'string' &&
+    /^[1-9][0-9]{0,4}[A-Z]?$/.test(number) &&
+    number === String(road.number).toUpperCase() &&
+    street === clean(road.street) &&
+    city === clean(road.city) &&
+    state === clean(road.state) &&
+    zip === road.zip &&
+    typeof parkNumber === 'string' &&
+    /^[1-9][0-9]{0,7}[A-Z]?$/.test(parkNumber) &&
+    typeof parkStreet === 'string' &&
+    /^[A-Z0-9][A-Z0-9 '—-]{0,74}[A-Z0-9]$/.test(parkStreet) &&
+    parkStreet !== street
+  )
+    return parkNumber + ' ' + parkStreet + ' SPC ' + number;
+}
+
+export function* addressPoints(
+  row: AddressTile,
+  shared: boolean,
+  dx = 0,
+  dy = 0,
+  scale = 1,
+): Generator<PointFeature> {
+  const extra =
+    shared && row.extra?.byteLength
+      ? new VectorTile(new PbfReader(new Uint8Array(row.extra))).layers
+      : undefined;
+  const base = points(layer(row.data, 'address'), dx, dy, scale);
+  if (extra?.park) {
+    // At zoom 14 both axes can be half-integers from a zoom-15 point.
+    const key = (p: Point) => p.x * extent * 4 + p.y;
+    const pairs = new Map<number, PointFeature['properties'] | null>();
+    for (const p of points(extra.park, dx, dy, scale)) {
+      const k = key(p);
+      pairs.set(k, pairs.has(k) ? null : p.properties);
+    }
+    for (const p of base) {
+      const pair = pairs.get(key(p));
+      const line = pair && parkLine(p.properties, pair);
+      yield line ? { ...p, parkLine: line } : p;
+    }
+  } else yield* base;
+  yield* points(extra?.address, dx, dy, scale);
 }
 
 export function streetTile(lng: number, lat: number) {
@@ -182,6 +233,10 @@ export function buildings(tile: Tile) {
       for (const row of rows)
         yield* points(layer(row.data, name), row.x - tile.x * scale, row.y - tile.y * scale, scale);
     }
+    function* lookup(rows: AddressTile[], shared: boolean) {
+      for (const row of rows)
+        yield* addressPoints(row, shared, row.x - tile.x * 2, row.y - tile.y * 2, 2);
+    }
     return {
       addresses: tiles(2),
       numbers: tiles(4),
@@ -199,7 +254,7 @@ export function buildings(tile: Tile) {
         }
         const candidates: PointFeature[] = [];
         let needsInteriorLabel = false;
-        for (const q of details([...addresses, ...extra], 2, 'address')) {
+        for (const q of lookup(addresses, extra.length > 0)) {
           if (!inBounds(building.box, q, margin)) continue;
           const near = nearWall(q, building.shape, margin);
           if (!contains(building, q)) {
@@ -256,7 +311,13 @@ export function buildings(tile: Tile) {
             ))
         )
           return;
-        return { street: number + ' ' + street, locality: city + ', ' + state + ' ' + zip };
+        const { x, y, parkLine } = candidates[0]!;
+        const preferred =
+          parkLine && candidates.every((q) => q.x === x && q.y === y && q.parkLine === parkLine);
+        return {
+          street: preferred ? parkLine : number + ' ' + street,
+          locality: city + ', ' + state + ' ' + zip,
+        };
       },
     };
   };
