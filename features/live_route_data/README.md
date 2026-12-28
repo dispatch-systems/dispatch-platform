@@ -171,9 +171,11 @@ the dashboard read cache or browser.
   allows one speculative read at a time, at most once in five seconds within a roster.
   A click can take over the in-flight read for that assignment. Completed reads are
   reused only through the server's current roster cache.
-  The map omits an initial pickup-only dispatch and numbers the remaining stops from
-  one. When the dispatch flag is absent, at least two distinct packages must also
-  have delivery tasks. Customer pickups remain on the itinerary. The map opens on
+  The map omits the opening station pickup before numbering stops and indexing
+  issues. The itinerary's station address ID takes precedence over the dispatch
+  flag. Without either signal, at least two distinct pickup packages must also
+  have delivery tasks. Customer returns and mixed delivery stops stay visible.
+  Empty UNKNOWN tasks alongside station pickups are ignored. The map opens on
   deliveries and Fit map includes the van and pickups. Loaded deliveries remain Left.
   Only completed stops show lines to delivery scans.
   The map sends the assignment timestamp on detail and stop requests. A changed
@@ -191,6 +193,8 @@ the dashboard read cache or browser.
   A rejected session stops detail work until the next successful list publication.
 - `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
   for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.
+  Scanned tote labels use the number immediately before the color suffix, preserving
+  leading zeros (for example, `YLO 019`). The driver aid stays separate.
   Captured totes and notes live in a bounded, interned in-memory shift cache (`RwLock`) shared
   across viewers for the day; once a tote label is captured before delivery it stays sticky for
   the shift even after Cortex clears `bagName` upon delivery, and resets on a new day or
