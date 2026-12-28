@@ -3,12 +3,13 @@ name: Platform checks
 # push to main: the squash commit the PR became. The `platform` gate is the one required check: it
 # only judges. Outside a PR the build is attested, and `publish` publishes it once every suite but
 # the browser one passed: Dev installs main's then, and the browser suite, the last to end, still
-# decides the run. A manual run publishes the build of the commit it ran on the same way, as each
-# release dispatches its own, which it stamps once the whole run passed. Outside a PR the build
-# of main or a release's branch carries DSP Dispatch: Relay, signed here: Dev's app, and
-# Production's in a release's run (android/README.md#releases). A release's run that names main's
-# passed push run of its commit (`tested-run`) skips the suites that tested the commit's source
-# there, and builds, checks and smoke-tests the package it publishes.
+# decides the run. A release ships that same build once the whole run passed, stamped with its
+# version. Outside a PR the build of main or a release's branch carries DSP Dispatch: Relay: Dev's
+# app, signed here, and the Production app last released (android/README.md#releases). A release
+# with a new Production app dispatches a run of its own, which signs it, and which publishes the
+# build of its commit the same way. That run names main's passed push run of the commit
+# (`tested-run`), skips the suites that tested the commit's source there, and builds, checks and
+# smoke-tests the package it publishes.
 on:
   pull_request:
   push:
@@ -230,8 +231,9 @@ jobs:
         run: rm -f "$RUNNER_TEMP/relay.p12"
   # Packages the runtime: the backend, built or from the exact-input
   # cache when its sources are unchanged, and the dashboard from Vite, with the relay apps
-  # signed above, or in a release's run without a new Production app, the one the latest release
-  # carries. Everything that tests the runtime downloads this package instead of building again.
+  # signed above, and without a new Production app, the one the latest release carries, so a
+  # release can ship main's own build. Everything that tests the runtime downloads this package
+  # instead of building again.
   # A PR's package carries the debug backend, which compiles in a fifth of the release
   # one's time: it only feeds the PR's own tests, which main's run of the merged commit repeats on
   # the release build Dev installs. It compiles it beside the debug job rather than wait for
@@ -275,7 +277,7 @@ jobs:
           name: relay-production-apps
           path: ${{ runner.temp }}/relay-apps
       - name: Carry the released Production relay app
-        if: github.event_name == 'workflow_dispatch' && inputs.relay-version == ''
+        if: github.event_name != 'pull_request' && needs.relay-production.result == 'skipped'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tooling/ci/relay.py carry "$RUNNER_TEMP/relay-apps"
@@ -826,9 +828,9 @@ jobs:
   # among them, which verified that it carries the run's own commit and a complete inventory. A
   # PR publishes nothing, so it runs outside one only. Dev installs main's from here, about a
   # minute and a half before the browser suite ends, so it can serve a commit whose browser tests
-  # then fail; a release stamps its own run's only once the whole run passed. A suite the change
-  # can't reach, or one a release's run leaves to main's, skips, and `platform` judges whether it
-  # may; here none may have failed.
+  # then fail; a release prepares from it meanwhile, and publishes only once the whole run passed.
+  # A suite the change can't reach, or one a release's run leaves to main's, skips, and `platform`
+  # judges whether it may; here none may have failed.
   publish:
     needs:
       - changes

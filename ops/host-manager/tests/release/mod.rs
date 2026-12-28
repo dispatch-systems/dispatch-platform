@@ -28,6 +28,11 @@ mod release;
 mod workflow;
 
 const WORKFLOW: &str = ".github/workflows/checks.yml";
+/// When a release starts, on its clock, and main's run of its commit did.
+const NOW: i64 = 1_794_326_400;
+/// GitHub's IDs of the builds main's run of the commit published, and the release's own.
+const MAINS: u64 = 30;
+const OWN: u64 = 31;
 
 // Only remote services, smoke execution and time are faked. Release directories,
 // manifests, tar/ZIP packages, Git history and journal durability use real I/O.
@@ -39,9 +44,8 @@ struct Fake {
     runs: RefCell<Value>,
     /// What main's run, still going, comes to while the release waits on it.
     ending: RefCell<Option<Value>>,
-    /// The build the release's own checks publish, and its bytes.
-    artifact: RefCell<Value>,
-    download: RefCell<Vec<u8>>,
+    /// The builds the checks published, by GitHub's ID of each: its record and its bytes.
+    builds: RefCell<BTreeMap<u64, (Value, Vec<u8>)>>,
     commit: String,
     /// The digest of that build stamped with the release's version, which Production reports.
     digest: RefCell<String>,
@@ -49,8 +53,9 @@ struct Fake {
     elapsed: Cell<Duration>,
     unhealthy: Cell<bool>,
     health_error: Cell<bool>,
-    /// The commit Dev reports serving.
+    /// The commit Dev reports serving, and the runtime.
     dev: RefCell<String>,
+    dev_release: RefCell<String>,
     /// Files published releases attach, by their download address.
     attached: RefCell<BTreeMap<String, Vec<u8>>>,
     /// The PRs GitHub serves, their title and body, by number.
@@ -197,27 +202,26 @@ impl System for Fake {
                 .strip_prefix("actions/runs/")
                 .and_then(|s| s.strip_suffix("/artifacts?per_page=100"))
             {
-                // Every full run publishes its build: main's push run one without Production's
-                // app, which is never downloaded, and the release's own run the one it stamps.
-                if run == "5" {
-                    json!({"artifacts":[{"id":30,"name":format!("dispatch-main-{}", self.commit),
-                        "expired":false,"size_in_bytes":1,"digest":"sha256:main"}]})
-                } else {
-                    json!({"artifacts":[self.artifact.borrow().clone()]})
-                }
-            } else if endpoint == "actions/artifacts/31/zip" {
+                // Every full run publishes its build.
+                let build = if run == "5" { MAINS } else { OWN };
+                json!({"artifacts":[self.builds.borrow()[&build].0]})
+            } else if let Some(build) = endpoint
+                .strip_prefix("actions/artifacts/")
+                .and_then(|s| s.strip_suffix("/zip"))
+            {
                 fs::write(
                     output.ok_or("Expected download file")?,
-                    &*self.download.borrow(),
+                    &self.builds.borrow()[&build.parse()?].1,
                 )?;
                 self.maybe_fail("download")?;
                 return Ok(vec![]);
-            } else if let Some(run) = endpoint
+            } else if let Some((run, _)) = endpoint
                 .strip_prefix("actions/runs/")
-                .and_then(|s| s.strip_suffix("/jobs?filter=latest&per_page=100"))
+                .and_then(|s| s.split_once("/jobs?"))
             {
                 let partial = self.partial.borrow().contains(&run.parse()?);
                 json!({"jobs":[{"name":"build","conclusion":"success"},
+                    {"name":"publish","conclusion":"success"},
                     {"name":"platform","conclusion":"success"},
                     {"name":"core","conclusion":if partial { "skipped" } else { "success" }}]})
             } else if endpoint.starts_with("git/matching-refs/tags/") {
@@ -447,7 +451,8 @@ impl System for Fake {
             (
                 200,
                 serde_json::to_vec(&json!({"status":"ready","environment":"preview",
-                "release":"0".repeat(64),"source":{"version":null,"commit":*self.dev.borrow()}}))?,
+                "release":*self.dev_release.borrow(),
+                "source":{"version":null,"commit":*self.dev.borrow()}}))?,
             )
         } else if url == "http://127.0.0.1:5180/api/health" {
             (
@@ -486,7 +491,7 @@ impl System for Fake {
         })
     }
     fn now(&self) -> f64 {
-        1_794_326_400.0 + self.elapsed.get().as_secs_f64()
+        NOW as f64 + self.elapsed.get().as_secs_f64()
     }
     fn monotonic(&self) -> Duration {
         self.elapsed.get()
@@ -716,7 +721,8 @@ impl Fixture {
         };
         let slack = json!({"display_information":{"name":"Dispatch"},
             "oauth_config":{"scopes":{"bot":["chat:write"]}}});
-        let run = json!({"id":5,"run_attempt":1,"head_sha":commit,"event":"push","head_branch":"main",
+        let run = json!({"id":5,"run_attempt":1,"created_at":jiff::Timestamp::from_second(NOW).unwrap().to_string(),
+            "head_sha":commit,"event":"push","head_branch":"main",
             "status":"completed","conclusion":"success","path":WORKFLOW,
             "head_repository":{"full_name":REPOSITORY},"html_url":"https://example.invalid/run/5"});
         let system = Fake {
@@ -725,8 +731,7 @@ impl Fixture {
             latest: RefCell::new(None),
             runs: RefCell::new(json!([run])),
             ending: RefCell::new(None),
-            artifact: RefCell::new(Value::Null),
-            download: RefCell::new(vec![]),
+            builds: RefCell::new(BTreeMap::new()),
             commit: commit.clone(),
             digest: RefCell::new(String::new()),
             failure: RefCell::new(None),
@@ -734,6 +739,7 @@ impl Fixture {
             unhealthy: Cell::new(false),
             health_error: Cell::new(false),
             dev: RefCell::new(commit),
+            dev_release: RefCell::new(String::new()),
             attached: RefCell::new(BTreeMap::new()),
             pulls: RefCell::new(BTreeMap::new()),
             asset_error: Cell::new(false),
@@ -762,10 +768,15 @@ impl Fixture {
         fixture.build(None);
         fixture
     }
-    /// Makes the build the release's own checks publish: the runtime, with Dev's relay app
-    /// packed and `production`, Production's, beside it. Answers what CI built: the version
-    /// main's source names, before the release stamps its own.
+    /// Makes the build main's checks publish, which Dev runs, and the release's own alike: the
+    /// runtime, with Dev's relay app packed and `production`, Production's, beside it. Answers
+    /// what CI built: the version main's source names, before the release stamps its own.
     fn build(&self, production: Option<&Apk>) -> artifact::Manifest {
+        self.publishes(OWN, production);
+        self.publishes(MAINS, production)
+    }
+    /// Makes the build GitHub knows by `id`, main's or the release's own, as `build` does.
+    fn publishes(&self, id: u64, production: Option<&Apk>) -> artifact::Manifest {
         let candidate = tempfile::tempdir_in(self.temp.path()).unwrap();
         let candidate = candidate.path();
         let commit = &self.system.commit;
@@ -815,12 +826,32 @@ impl Fixture {
         self.system
             .digest
             .replace(artifact::stamp(candidate, commit, "1.0.0").unwrap().digest);
-        self.system.artifact.replace(
-            json!({"id":31,"name":format!("dispatch-main-{commit}"),"expired":false,
-            "size_in_bytes":download.len(),"digest":format!("sha256:{}",artifact::hash(&download))}),
-        );
-        self.system.download.replace(download);
+        if id == MAINS {
+            self.system.dev_release.replace(built.digest.clone());
+        }
+        let record = json!({"id":id,"name":format!("dispatch-main-{commit}"),"expired":false,
+            "size_in_bytes":download.len(),"digest":format!("sha256:{}",artifact::hash(&download))});
+        self.system
+            .builds
+            .borrow_mut()
+            .insert(id, (record, download));
         built
+    }
+    /// Main's run of the commit, which passed, is still going: its browser suite, after which
+    /// it comes to `ending` while the release waits.
+    fn mains_run_ends(&self, ending: &str) {
+        let mut runs = self.system.runs.borrow_mut();
+        runs[0]["status"] = json!("in_progress");
+        runs[0]["conclusion"] = Value::Null;
+        self.system.ending.replace(Some(json!(ending)));
+    }
+    /// A commit that changed the app since 0.0.1, the last released: its release runs its own
+    /// checks, which build 0.0.2.
+    fn with_a_new_app() -> Self {
+        let fixture = Self::with_app(App::Changed);
+        fixture.released(Some(&Apk::production("0.0.1", &fixture.previous())));
+        fixture.build(Some(&Apk::production("0.0.2", &fixture.system.commit)));
+        fixture
     }
     /// Publishes v0.9.0 at the commit before the release's, GitHub's latest release, attaching
     /// `app` as Production's relay app once it's given.

@@ -30,6 +30,48 @@ pub(crate) struct Provenance {
 }
 
 pub use dispatch_shared::runs::{latest_run, passed};
+/// The build `name` that `run`, a push run of the checks, published, none before it did. Its
+/// `publish` job publishes it once every suite but the browser one passed, so while that suite
+/// still runs; a failed run's build stays where it is.
+pub fn published_build(system: &dyn System, run: &Value, name: &str) -> Result<Option<Value>> {
+    let passed = passed(run);
+    // A run going again still holds the build of the attempt before it, the one that may
+    // have failed: only once it passed is that build its own.
+    let first = run["status"] != "completed" && run["run_attempt"].as_u64().unwrap_or(1) == 1;
+    if !passed && !first {
+        return Ok(None);
+    }
+    let record = build(system, run, name)?;
+    // In a run still going the build's name says nothing of who uploaded it. Its publish
+    // job's success does: the job fails when another took the name first.
+    if record.is_some() && !passed && !job_passed(system, run, "publish")? {
+        return Ok(None);
+    }
+    Ok(record)
+}
+/// Whether the job `name` of `run` ended in success.
+fn job_passed(system: &dyn System, run: &Value, name: &str) -> Result<bool> {
+    let id = run["id"].as_u64().ok_or("Invalid workflow id")?;
+    let jobs = io::github(system, &format!("actions/runs/{id}/jobs?per_page=100"))?;
+    Ok(jobs["jobs"]
+        .as_array()
+        .ok_or("Missing jobs")?
+        .iter()
+        .any(|job| job["name"] == name && job["conclusion"] == "success"))
+}
+/// The unexpired build `name` that `run` holds.
+pub fn build(system: &dyn System, run: &Value, name: &str) -> Result<Option<Value>> {
+    let id = run["id"].as_u64().ok_or("Invalid workflow id")?;
+    let artifacts = io::github(system, &format!("actions/runs/{id}/artifacts?per_page=100"))?;
+    let matches: Vec<_> = artifacts["artifacts"]
+        .as_array()
+        .ok_or("Missing artifacts")?
+        .iter()
+        .filter(|a| a["name"] == name && a["expired"] == false)
+        .collect();
+    require(matches.len() <= 1, "The run's build is ambiguous")?;
+    Ok(matches.first().map(|record| (*record).clone()))
+}
 /// Downloads the build `record` names into `directory`, its package as `build.tar.gz` there,
 /// and unpacks it as `candidate` once GitHub attests to the package: the build of `commit`,
 /// whole by its own inventory.

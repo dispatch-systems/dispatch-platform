@@ -53,13 +53,21 @@ fn a_release_without_app_changes_carries_the_last_released_app() {
         release.execute(Stage::Publish, None).unwrap()["stage"],
         "complete"
     );
-    assert!(f.system.has_call(&["-f", "relay-version="]));
+    assert!(!f.system.has_call(&["gh", "workflow", "run"]));
     let names = attached(&f);
     assert!(names.contains(&"relay.json".into()) && names.contains(&last.asset()));
     let notes = fs::read_to_string(release.output.join("notes.md")).unwrap();
     assert!(!notes.contains("DSP Dispatch: Relay"), "{notes}");
-    // A build carrying anything but exactly the last released app is refused, and nothing is
-    // prepared from it.
+    // Main's build carries another when an app was released since main built it: the release's
+    // own checks carry the last released one.
+    let f = Fixture::with_app(App::Unchanged);
+    let last = Apk::production("0.0.2", &f.previous());
+    f.released(Some(&last));
+    f.publishes(MAINS, Some(&Apk::production("0.0.1", &f.previous())));
+    f.publishes(OWN, Some(&last));
+    assert_eq!(f.prepare().workflow_run, 6);
+    assert!(f.system.has_call(&["-f", "relay-version="]));
+    // A build of theirs carrying anything but exactly it is refused, and nothing is prepared.
     for carried in ["none", "another version", "another build"] {
         let f = Fixture::with_app(App::Unchanged);
         let last = Apk::production("0.0.1", &f.previous());
@@ -91,7 +99,6 @@ fn the_last_released_app_is_githubs_latest_release_not_the_highest_version() {
     f.build(Some(&latest));
     let release = f.release();
     release.prepare(&f.system.commit).unwrap();
-    assert!(f.system.has_call(&["-f", "relay-version="]));
     assert_eq!(
         release.app_assets(&release.output).unwrap(),
         ["relay.json".to_owned(), latest.asset()]
@@ -253,6 +260,7 @@ fn the_app_version_is_decided_once_for_its_commit_and_never_at_or_below_the_last
     let mut journal = release.journal().unwrap();
     journal.relay_version = Some("0.0.1".into());
     release.save(&journal).unwrap();
+    f.system.dev.replace(later.clone());
     let error = release.prepare(&later).unwrap_err().to_string();
     assert!(error.contains("not above 0.0.1"), "{error}");
     assert!(!f.system.has_call(&["gh", "workflow", "run"]));
