@@ -53,7 +53,7 @@ export function Progress({
           className="md-action"
           disabled={days.length < 2}
           onClick={() => {
-            if (!playing && end === days.length - 1) select(0, 1);
+            if (!playing && end === days.length - 1) select(0, 0);
             play(!playing);
           }}
         >
@@ -150,6 +150,7 @@ export function Progress({
       <div className="md-line">
         <span>
           {date(days[start]!.day)} – {date(days[end]!.day)}
+          {' · '}
           <strong>
             {percent(a[key], a.n)} → {percent(b[key], b.n)}
           </strong>

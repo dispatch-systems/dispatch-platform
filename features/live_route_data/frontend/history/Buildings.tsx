@@ -18,6 +18,25 @@ function category(info: Info | null | undefined) {
 function eventColor(delta: string) {
   return delta === 'Gained' ? 4 : delta === 'Lost' ? 5 : delta === 'Unchanged' ? 3 : 6;
 }
+// Reserve the selected number first. Suppress collisions without moving any label off its roof.
+function labelGrid(font: number) {
+  const occupied = new Set<number>();
+  const stride = Math.ceil(8192 / font) + 64;
+  return (cx: number, cy: number, text: string) => {
+    const x = (2 * cx) / font,
+      y = (2 * cy) / font;
+    const width = text.length * 0.69;
+    const left = Math.floor(x - width),
+      right = Math.floor(x + width);
+    const top = Math.floor(y - 1),
+      bottom = Math.floor(y + 1);
+    for (let row = top; row <= bottom; row++)
+      for (let col = left; col <= right; col++) if (occupied.has(row * stride + col)) return false;
+    for (let row = top; row <= bottom; row++)
+      for (let col = left; col <= right; col++) occupied.add(row * stride + col);
+    return true;
+  };
+}
 type Location = { period: Period; fixture: boolean; initial?: number; changes: boolean };
 export function Buildings(props: Location) {
   const {
@@ -178,16 +197,20 @@ function Street({
   }
   const [target, focus] = useState(() => ({
     key: 0,
-    initial: selected ? centered(selected.roof, block.roofs.length > 600 ? 6 : 3) : origin,
+    initial: selected ? centered(selected.roof, block.roofs.length > 600 ? 9 : 3) : origin,
   }));
   function center(roof: Roof) {
-    focus({ key: target.key + 1, initial: centered(roof, block.roofs.length > 600 ? 10 : 5) });
+    focus({ key: target.key + 1, initial: centered(roof, block.roofs.length > 600 ? 14 : 5) });
   }
   const roads = useMemo(() => block.roads.join(''), [block]);
   function draw(old: boolean, v: Frame, scale: number) {
     const x = 2048 - (2048 + 4096 * v.x) / v.zoom,
       y = 2048 - (2048 + 4096 * v.y) / v.zoom;
     const size = 4096 / v.zoom;
+    const font = (scale * 0.94) / v.zoom;
+    const reserve = labelGrid(font);
+    const label = (old ? selected?.prior : selected?.today)?.[1];
+    if (selected && label) reserve(selected.roof[1], selected.roof[2], label);
     return (
       <svg viewBox={[x, y, size, size].join(' ')} aria-label={area.name + ' buildings'}>
         <path d={roads} fill="none" stroke="#d1dae6" strokeWidth={36} />
@@ -230,19 +253,21 @@ function Street({
                   {info?.[2] || info?.[1] || names[color]} · {delta}
                 </title>
               </path>
-              {(v.zoom >= (block.roofs.length > 600 ? 5 : 2) || active) && info?.[1] && (
-                <text
-                  x={cx}
-                  y={cy}
-                  fontWeight="650"
-                  fill="#163347"
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={scale / v.zoom}
-                >
-                  {info[1]}
-                </text>
-              )}
+              {info?.[1] &&
+                (active ||
+                  (v.zoom >= (block.roofs.length > 600 ? 5 : 2) && reserve(cx, cy, info[1]))) && (
+                  <text
+                    x={cx}
+                    y={cy}
+                    fontWeight="650"
+                    fill="#163347"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={font}
+                  >
+                    {info[1]}
+                  </text>
+                )}
             </g>
           );
         })}

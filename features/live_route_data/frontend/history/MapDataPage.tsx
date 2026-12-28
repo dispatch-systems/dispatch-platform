@@ -56,7 +56,8 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
   function update(change: Partial<typeof place>) {
     const next = { ...place, ...change };
     go(next);
-    replaceHashQuery(Object.fromEntries(Object.entries(next).filter(([, v]) => v)));
+    const { code: state, ...params } = next;
+    replaceHashQuery(Object.fromEntries(Object.entries({ ...params, state }).filter(([, v]) => v)));
   }
   function open(next: string, id?: number) {
     if (next === 'buildings') set({ id, changes: tab === 'changes' });

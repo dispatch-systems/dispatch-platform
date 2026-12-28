@@ -23,7 +23,7 @@ export const labels = {
   conflict: 'Unresolved match',
 };
 export const amount = (n: number) => n.toLocaleString('en-US');
-export const signed = (n: number) => (n > 0 ? '+' : '') + amount(n);
+export const signed = (n: number) => (n === 0 ? '0' : (n > 0 ? '+' : '') + amount(n));
 export const percent = (n: number, d: number) => (d ? ((100 * n) / d).toFixed(1) + '%' : '—');
 export const date = (day: string) =>
   new Date(day + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });

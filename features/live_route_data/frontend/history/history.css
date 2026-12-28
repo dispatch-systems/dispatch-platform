@@ -542,7 +542,8 @@
   .md-progress .md-options {
     order: 3;
   }
-  .md-hits button:not(:nth-child(4n + 1)) span {
+  .md-hits button:not(:nth-child(4n + 1)):not(:last-child) span,
+  .md-hits button:nth-last-child(-n + 3):not(:first-child):not(:last-child) span {
     display: none;
   }
   .md-hits span {
