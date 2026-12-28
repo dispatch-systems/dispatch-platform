@@ -79,7 +79,7 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
           ) : (
             days[end] && (
               <span className="md-chip">
-                {days[end]!.cells.toLocaleString('en-US')}{' '}
+                {days[end].cells.toLocaleString('en-US')}{' '}
                 {survey.sample ? 'sample areas' : 'measured areas'}
               </span>
             )
