@@ -59,6 +59,7 @@ fn instructions(value: &str, street_line: bool) -> bool {
                 | ["DO", "NOT"]
                 | ["IN" | "AT" | "TO", "FRONT" | "BACK"]
                 | ["BACK" | "FRONT" | "AT", "GATE"]
+                | ["BACK" | "FRONT", "LEFT" | "RIGHT"]
                 | ["RING", "BELL" | "DOORBELL" | "THE" | "BUZZER"]
         )
     }) {
