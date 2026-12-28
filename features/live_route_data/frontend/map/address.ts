@@ -133,14 +133,9 @@ export function buildings(tile: Tile) {
   // Only empty space (undefined) permits a nearby lookup. An ambiguous or
   // clipped building (null) must never turn into a different person's address.
   return (p: Point, supplement?: Tile) => {
-    const added = supplement
-      ? polygons(
-          layer(supplement.data, 'footprint'),
-          supplement.x - tile.x * 4,
-          supplement.y - tile.y * 4,
-          4,
-        )
-      : [];
+    const gaps = (row: Tile) =>
+      polygons(layer(row.data, 'footprint'), row.x - tile.x * 4, row.y - tile.y * 4, 4);
+    const added = supplement ? gaps(supplement) : [];
     const outlines = added.length ? streets.concat(added) : streets;
     const hits = outlines.filter(
       (b) =>
@@ -152,14 +147,10 @@ export function buildings(tile: Tile) {
     const building = hits[0]!;
     const { left, top, right, bottom } = building.box;
     // Street editions can move ahead of a published gap layer.
-    if (
-      added.includes(building) &&
-      streets.some(
-        ({ box }) =>
-          box.left <= right && box.right >= left && box.top <= bottom && box.bottom >= top,
-      )
-    )
-      return null;
+    const overlaps = ({ box }: Building) =>
+      box.left <= right && box.right >= left && box.top <= bottom && box.bottom >= top;
+    const gap = added.includes(building);
+    if (gap && streets.some(overlaps)) return null;
     // Never decide from a clipped outline or an incomplete ring of nearby points.
     if (left <= margin || top <= margin || right >= extent - margin || bottom >= extent - margin)
       return null;
@@ -230,6 +221,9 @@ export function buildings(tile: Tile) {
           candidates.push(q);
         }
         if (!candidates.length) return;
+        // Street hits fetch the gap layer alongside addresses. Check every
+        // intersecting tile before accepting a roof from the newer edition.
+        if (!gap && numbers.some((row) => gaps(row).some(overlaps))) return;
         const labels = [
           ...base,
           ...details(numbers, 4, 'housenumber'),

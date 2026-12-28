@@ -162,6 +162,8 @@ test('a public gap selects the same number as a street building and a stale over
     '12 Example St',
   );
   assert.equal(select(p, missing), null);
+  const streetHit = select(p)!;
+  assert.equal(streetHit.resolve([addresses(at(address))], [labels('12'), missing]), undefined);
   assert.equal(select({ x: 200, y: 150 })?.resolve([addresses()], [labels('12')]), undefined);
 });
 

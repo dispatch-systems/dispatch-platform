@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import type { Map as Scene, MapMouseEvent, VectorSourceSpecification } from 'maplibre-gl';
 import type { MapOverlay } from '../../api/index.js';
@@ -10,7 +17,6 @@ type Selection = {
   y: number;
   place?: Place;
   status?: string;
-  pin?: { x: number; y: number };
 };
 
 export function AddressCard({
@@ -26,6 +32,26 @@ export function AddressCard({
 }) {
   const [selection, setSelection] = useState<Selection>();
   const card = useRef<HTMLDivElement>(null);
+  const marker = useRef<HTMLSpanElement>(null);
+  const nearby = selection?.place?.nearby;
+  useLayoutEffect(() => {
+    const scene = map.current;
+    const pin = marker.current;
+    const panel = card.current;
+    if (!scene || !nearby || !pin || !panel) return;
+    const canvas = scene.getCanvasContainer();
+    const bottom = panel.offsetWidth === canvas.clientWidth ? panel.offsetTop : canvas.clientHeight;
+    const projected = scene.project(nearby);
+    const overflow = (value: number, limit: number) =>
+      value - Math.max(16, Math.min(value, limit - 16));
+    const dx = overflow(projected.x, canvas.clientWidth);
+    const dy = overflow(projected.y, bottom);
+    // Keep the marker at its true location, including under the mobile bar.
+    if (dx || dy) scene.panBy([dx, dy], { animate: false }, { revealAddress: true });
+    const point = scene.project(nearby);
+    pin.style.left = point.x + 'px';
+    pin.style.top = point.y + 'px';
+  }, [map, nearby, selection?.status]);
   const pending = useRef<AbortController | null>(null);
   function dismiss() {
     pending.current?.abort();
@@ -94,7 +120,7 @@ export function AddressCard({
           if (pin && pin.x > x && x >= 322) position.x = x - 322;
           if (pin && pin.x > position.x && pin.x < position.x + 310)
             position.y = y > 162 ? Math.min(y, pin.y) - 154 : Math.max(y, pin.y) + 14;
-          setSelection({ ...position, place, pin, status: place ? undefined : 'No address' });
+          setSelection({ ...position, place, status: place ? undefined : 'No address' });
         })
         .catch(() => {
           if (!controller.signal.aborted)
@@ -102,8 +128,11 @@ export function AddressCard({
         })
         .finally(() => clearTimeout(busy));
     };
+    const moving = (event: object) => {
+      if (!('revealAddress' in event)) dismiss();
+    };
     scene.on('contextmenu', select);
-    scene.on('movestart', dismiss);
+    scene.on('movestart', moving);
     scene.on('resize', dismiss);
     scene.on('dblclick', double);
     canvas.addEventListener('pointerdown', reset, true);
@@ -115,7 +144,7 @@ export function AddressCard({
     return () => {
       pending.current?.abort();
       scene.off('contextmenu', select);
-      scene.off('movestart', dismiss);
+      scene.off('movestart', moving);
       scene.off('resize', dismiss);
       scene.off('dblclick', double);
       canvas.removeEventListener('pointerdown', reset, true);
@@ -128,7 +157,7 @@ export function AddressCard({
   }, [map, source, version, addition]);
   if (!selection) return null;
   const current = selection;
-  const { place, status, x, y, pin } = current;
+  const { place, status, x, y } = current;
   async function copy() {
     const request = pending.current;
     if (!place || !request) return;
@@ -145,9 +174,7 @@ export function AddressCard({
   }
   return (
     <>
-      {pin && (
-        <span aria-hidden="true" className="lr-address-pin" style={{ left: pin.x, top: pin.y }} />
-      )}
+      {nearby && <span aria-hidden="true" className="lr-address-pin" ref={marker} />}
       <div
         className="lr-address"
         ref={card}
