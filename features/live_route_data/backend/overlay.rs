@@ -1,4 +1,4 @@
-//! A DSP's private additions are precomputed off the request path. The installer
+//! Authenticated private and shared building additions are precomputed off the request path. The installer
 //! publishes immutable generations by atomically replacing one small descriptor.
 use super::numbers;
 use crate::api::types::MapOverlay;
@@ -66,11 +66,11 @@ async fn bytes(path: &Path, limit: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(data))
 }
 
-pub(crate) async fn current(config: &Config, dsp: &str) -> Result<Option<MapOverlay>> {
+async fn descriptor(config: &Config, file: &Path) -> Result<Option<MapOverlay>> {
     let Some(base) = numbers::version(config) else {
         return Ok(None);
     };
-    let Some(data) = bytes(&root(config, dsp).join("current.json"), 1024).await? else {
+    let Some(data) = bytes(file, 1024).await? else {
         return Ok(None);
     };
     let catalog: MapOverlay = serde_json::from_slice(&data).map_err(|_| unavailable())?;
@@ -101,6 +101,70 @@ pub(crate) async fn current(config: &Config, dsp: &str) -> Result<Option<MapOver
     Ok(Some(catalog))
 }
 
+// The shared layer has its own installation root. No caller-supplied DSP or
+// region string ever becomes a path. One window covers a zoom-10 block and
+// its eight neighbors. Windows have independent, content-derived versions.
+fn block(key: &str) -> Result<(u32, u32)> {
+    if key.len() != 8
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(missing());
+    }
+    let n = u32::from_str_radix(key, 16).map_err(|_| missing())?;
+    let (x, y) = (n >> 16, n & 0xffff);
+    if x >= 1024 || y >= 1024 {
+        return Err(missing());
+    }
+    Ok((x, y))
+}
+
+async fn resolve(
+    config: &Config,
+    dsp: &str,
+    window: Option<&str>,
+) -> Result<Option<(MapOverlay, PathBuf)>> {
+    if let Some(key) = window {
+        let (x, y) = block(key)?;
+        let shared = config.environment_root().join("route-maps/shared");
+        if let Some(active) = descriptor(config, &shared.join("current.json")).await? {
+            let folder = shared.join(active.version);
+            let Some(view) =
+                descriptor(config, &folder.join(format!("{x:04x}{y:04x}.json"))).await?
+            else {
+                return Ok(None);
+            };
+            if !view.version.starts_with(key)
+                || view.edition != active.edition
+                || view
+                    .bounds
+                    .iter()
+                    .enumerate()
+                    .any(|(i, n)| (n / 16).abs_diff(if i % 2 == 0 { x } else { y }) > 1)
+            {
+                return Err(unavailable());
+            }
+            return Ok(Some((view, folder)));
+        }
+    }
+    let folder = root(config, dsp);
+    Ok(descriptor(config, &folder.join("current.json"))
+        .await?
+        .map(|view| {
+            let dir = folder.join(&view.version);
+            (view, dir)
+        }))
+}
+
+pub(crate) async fn current(
+    config: &Config,
+    dsp: &str,
+    window: Option<&str>,
+) -> Result<Option<MapOverlay>> {
+    Ok(resolve(config, dsp, window).await?.map(|(view, _)| view))
+}
+
 fn coordinate(text: &str, z: u8) -> Result<u32> {
     let n: u32 = text.parse().map_err(|_| missing())?;
     if n >= 1 << z || n.to_string() != text {
@@ -124,15 +188,20 @@ pub(crate) async fn tile(
     };
     let col = coordinate(x, z)?;
     let row = coordinate(y, z)?;
-    let catalog = current(config, dsp).await?.ok_or_else(missing)?;
-    if version != catalog.version {
+    let window = version.get(..8).filter(|key| block(key).is_ok());
+    let (catalog, folder) = resolve(config, dsp, window).await?.ok_or_else(missing)?;
+    let (x14, y14) = (col >> (z - 14), row >> (z - 14));
+    if version != catalog.version
+        || x14 < catalog.bounds[0]
+        || y14 < catalog.bounds[1]
+        || x14 > catalog.bounds[2]
+        || y14 > catalog.bounds[3]
+    {
         return Err(missing());
     }
     // Only the validated, installed identifier and canonical numeric coordinates
     // reach a path. No public cache, cross-tenant fallback, or old generation.
-    let path = root(config, dsp)
-        .join(catalog.version)
-        .join(format!("{z}-{col}-{row}.gz"));
+    let path = folder.join(format!("{z}-{col}-{row}.gz"));
     let private = bytes(&path, 1024 * 1024);
     let data = if z == 15 {
         // One authenticated round trip. A four-byte big-endian length separates

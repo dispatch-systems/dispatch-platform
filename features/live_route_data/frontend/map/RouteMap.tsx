@@ -350,7 +350,7 @@ export const RouteMap = memo(function RouteMap({
   const target = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const sourceRef = useRef<VectorSourceSpecification | null>(null);
-  const addition = useMapOverlay(houseNumbersVersion);
+  const addition = useMapOverlay(houseNumbersVersion, map);
   const versionRef = useRef({ houseNumbersVersion, addition });
   versionRef.current = { houseNumbersVersion, addition };
   const [overlay] = useState(() => {

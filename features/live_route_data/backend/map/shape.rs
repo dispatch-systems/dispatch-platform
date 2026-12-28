@@ -382,6 +382,7 @@ pub(super) struct StopTaskRef {
 }
 
 pub(super) struct ShapedDetail {
+    pub capture: ItineraryCapture,
     pub detail: LiveRouteDetail,
     pub rms_route_id: Option<String>,
     pub stop_tasks: HashMap<String, Vec<StopTaskRef>>,
@@ -525,10 +526,11 @@ pub(super) fn detail(
     Ok(ShapedDetail {
         detail: LiveRouteDetail {
             cursor: dispatch_core::foundation::crypto::id("route")?,
-            id: capture.id,
+            id: capture.id.clone(),
             updated_at: Some(at),
             stops,
         },
+        capture,
         rms_route_id: itinerary.rms_route_id,
         stop_tasks,
     })
