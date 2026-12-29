@@ -1059,6 +1059,9 @@
       "people": [],
       "routes": [
         "GET /map-tiles/house-numbers/{version}/{z}/{x}/{tile}",
+        "GET /api/platform/map-data",
+        "GET /api/platform/map-data/lookups",
+        "POST /api/dsp/live-routes/lookups",
         "GET /api/dsp/live-routes",
         "GET /api/dsp/live-route-stops",
         "GET /api/dsp/live-routes/addresses/{version}/{x}/{y}",
