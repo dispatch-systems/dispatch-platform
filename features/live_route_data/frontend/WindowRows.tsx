@@ -123,20 +123,30 @@ export function WindowRows<T>({
         return next;
       });
     });
-    // Stops disable native scroll anchoring for their disclosures. When a gap
-    // above the viewport becomes real rows, absorb the height difference before
-    // paint so the row at the pointer stays put. Issues use native anchoring.
+    // Stops disable native anchoring during disclosure transitions. Keep the
+    // first previously visible row still, including a jump to the last rows
+    // where even part of the visible window used to be a gap.
     const previous = mounted.current;
     const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
-    const top = scroller.getBoundingClientRect().top;
+    const viewport = scroller.getBoundingClientRect();
     let correction = 0;
+    let delta = 0;
+    let seeking = !!listRef && previous.size > 0;
     for (const node of list.children) {
       const id = (node as HTMLElement).dataset.row;
       if (id === undefined) continue;
       observer.observe(node);
-      if (!listRef || !previous.size || previous.has(id)) continue;
+      if (!seeking) continue;
       const box = node.getBoundingClientRect();
-      if (box.bottom <= top) correction += box.height - estimates.get(id)!;
+      if (previous.has(id)) {
+        if (box.bottom - delta > viewport.top) {
+          if (box.top - delta < viewport.bottom) correction = delta;
+          seeking = false;
+        }
+      } else {
+        delta += box.height - estimates.get(id)!;
+        if (box.bottom - delta <= viewport.top) correction = delta;
+      }
     }
     mounted.current = new Set(estimates.keys());
     if (Math.abs(correction) >= 0.5)
