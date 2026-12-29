@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { survey } from '../../tooling/survey.js';
 import { nearby } from '../../frontend/map/nearby.js';
 import { PbfWriter } from 'pbf';
 import { buildings, streetTile } from '../../api/address.js';
@@ -342,4 +343,34 @@ test('nearby keeps the public distance, honors vetoes and drops park text on a p
   assert.equal(result?.nearby?.feet, 10);
   assert.equal((await lookup(false))?.street, '12 Example St');
   assert.equal(await lookup(true, true), undefined);
+});
+
+test('the survey keeps wall vetoes and competing buildings across spatial bins', () => {
+  const encoded = (row: { data: ArrayBuffer }) => Buffer.from(row.data).toString('base64');
+  const square = (left: number) => ({
+    geometry: [9, left * 2, 200, 26, 182, 0, 0, 200, 181, 0, 15],
+  });
+  const check = (neighbor: number, edge: number) => {
+    // The first house ends at 191. A second point at 192 is in a different bin
+    // but is still within a metre. Other points exercise indexed queries.
+    const others = Array.from({ length: 24 }, (_, i) => at(address, 500 + 3 * i));
+    return survey({
+      x: 0,
+      y: 8192,
+      streets: encoded(tile('building', [square(100), square(neighbor)])),
+      tiles: {
+        '16-0-32768': encoded(labels('12')),
+        '15-0-16384': encoded(addresses(at(address, 190), at({ local: false }, edge), ...others)),
+      },
+    }).roofs[0]![3];
+  };
+  assert.deepEqual(check(196, 193), [
+    'direct',
+    '12',
+    '12 Example St, Test, OR 97000',
+    'Public map',
+    true,
+  ]);
+  assert.equal(check(194, 193)[0], 'conflict');
+  assert.equal(check(196, 192)[0], 'conflict');
 });

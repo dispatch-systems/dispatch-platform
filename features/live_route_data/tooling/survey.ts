@@ -7,11 +7,13 @@ import {
   buildings,
   contains,
   layer,
+  metre,
   points,
   polygons,
   type Point,
   type Tile,
 } from '../api/address.ts';
+import { pointIndex, roofIndex } from './survey-index.ts';
 
 type Roof = ReturnType<typeof polygons>[number];
 type Input = { x: number; y: number; streets: string; tiles: Record<string, string> };
@@ -92,7 +94,7 @@ function streetNames(tile: Tile) {
   return Array.from(best, ([name, { anchor }]) => [name, ...anchor]);
 }
 
-function survey({ x, y, streets, tiles }: Input) {
+export function survey({ x, y, streets, tiles }: Input) {
   const tile = { x, y, data: bytes(streets) };
   const children = (n: number, z: number) =>
     Array.from({ length: n * n }, (_, i) => {
@@ -114,12 +116,9 @@ function survey({ x, y, streets, tiles }: Input) {
       ),
     );
   const outlines = polygons(layer(tile.data, 'building'));
-  const additions = numbers.flatMap((row) =>
-    polygons(layer(row.data, 'footprint'), row.x - x * 4, row.y - y * 4, 4).map((roof) => ({
-      roof,
-      row,
-    })),
-  );
+  const additions = new Map<Tile, Roof[]>();
+  for (const row of numbers)
+    additions.set(row, polygons(layer(row.data, 'footprint'), row.x - x * 4, row.y - y * 4, 4));
   const source = layer(tile.data, 'transportation');
   const roads: string[] = [];
   for (let i = 0; source && i < source.length; i++) {
@@ -136,21 +135,39 @@ function survey({ x, y, streets, tiles }: Input) {
   );
   const addresses = (all: boolean) =>
     details.flatMap((row) => Array.from(addressPoints(row, all, row.x - 2 * x, row.y - 2 * y, 2)));
-  const publicPoints = addresses(false);
-  const footprints = additions.map((a) => a.roof);
-  const original = buildings(tile, { addresses: publicPoints, labels, extras: [], footprints });
+  const publicPoints = pointIndex(addresses(false));
+  const numbersOnRoof = pointIndex(base);
+  const sharedPoints = pointIndex(shared);
+  // All vetoes, including a competing roof within three metres, must see
+  // candidates on the other side of a bin edge.
+  const neighbors = roofIndex(outlines, 3 * metre(y));
+  const geometry = {
+    streets: outlines,
+    neighbors,
+    additions,
+    footprints: [...additions.values()].flat(),
+  };
+  const original = buildings(tile, { ...geometry, addresses: publicPoints, labels: numbersOnRoof });
   const combined =
     shared.length || details.some((row) => row.extra.byteLength)
-      ? buildings(tile, { addresses: addresses(true), labels, extras, footprints })
+      ? buildings(tile, {
+          ...geometry,
+          addresses: pointIndex(addresses(true)),
+          labels: pointIndex([...base, ...extras]),
+        })
       : original;
-  const roofs: unknown[] = [];
+  const roofs: [string, number, number, [string, string, string, string, boolean]][] = [];
   function assess(roof: Roof, supplement?: Tile) {
     const p = interior(roof);
     if (!p || p.x < 0 || p.y < 0 || p.x >= 4096 || p.y >= 4096) return;
-    if (supplement && outlines.some((s) => contains(s, p))) return;
+    if (supplement && neighbors(p).some((s) => contains(s, p))) return;
     const onRoof = (q: Point) => contains(roof, q);
-    const numbers = new Set(base.filter(onRoof).map((q) => String(q.properties.housenumber)));
-    const extra = shared.some(onRoof);
+    const numbers = new Set(
+      numbersOnRoof(roof.box)
+        .filter(onRoof)
+        .map((q) => String(q.properties.housenumber)),
+    );
+    const extra = sharedPoints(roof.box).some(onRoof);
     const match = combined(p, supplement);
     const direct = match?.resolve([], []);
     const publicMatch = combined === original ? direct : original(p, supplement)?.resolve([], []);
@@ -167,7 +184,7 @@ function survey({ x, y, streets, tiles }: Input) {
         ? 'direct'
         : !numbers.size && !extra
           ? 'missing'
-          : numbers.size > 1 || publicPoints.some(onRoof)
+          : numbers.size > 1 || publicPoints(roof.box).some(onRoof)
             ? 'conflict'
             : 'number';
     const source =
@@ -184,10 +201,11 @@ function survey({ x, y, streets, tiles }: Input) {
     ]);
   }
   for (const roof of outlines) assess(roof);
-  for (const { roof, row } of additions) assess(roof, row);
+  for (const [row, group] of additions) for (const roof of group) assess(roof, row);
   return { roads, roofs, names: streetNames(tile) };
 }
 
-for await (const line of createInterface({ input: process.stdin })) {
-  process.stdout.write(JSON.stringify(survey(JSON.parse(line) as Input)) + '\n');
-}
+if (import.meta.main)
+  for await (const line of createInterface({ input: process.stdin })) {
+    process.stdout.write(JSON.stringify(survey(JSON.parse(line) as Input)) + '\n');
+  }

@@ -176,29 +176,37 @@ export function polygons(source: VectorTileLayer | undefined, dx = 0, dy = 0, sc
   return outlines;
 }
 
+export function metre(y: number) {
+  return (extent * 16384 * Math.cosh(Math.PI * (1 - (y + 0.5) / 8192))) / 40075016.68558;
+}
+
 // The offline survey decodes all child points once per street tile. An interactive
 // selection still reads only the children that touch the selected roof.
 export function buildings(
   tile: Tile,
   survey?: {
-    addresses: PointFeature[];
-    labels: PointFeature[];
-    extras: PointFeature[];
-    footprints: ReturnType<typeof polygons>;
+    streets: Building[];
+    neighbors: (p: Point) => Building[];
+    additions: Map<Tile, Building[]>;
+    footprints: Building[];
+    addresses: (box: Building['box'], margin: number) => PointFeature[];
+    labels: (box: Building['box']) => PointFeature[];
   },
 ) {
-  const streets = polygons(layer(tile.data, 'building'));
-  const base = Array.from(points(layer(tile.data, 'housenumber')));
-  const margin =
-    (extent * 16384 * Math.cosh(Math.PI * (1 - (tile.y + 0.5) / 8192))) / 40075016.68558;
+  const streets = survey?.streets ?? polygons(layer(tile.data, 'building'));
+  const base = survey ? [] : Array.from(points(layer(tile.data, 'housenumber')));
+  const margin = metre(tile.y);
   // Only empty space (undefined) permits a nearby lookup. An ambiguous or
   // clipped building (null) must never turn into a different person's address.
   return (p: Point, supplement?: Tile) => {
     const gaps = (row: Tile) =>
       polygons(layer(row.data, 'footprint'), row.x - tile.x * 4, row.y - tile.y * 4, 4);
-    const added = supplement ? gaps(supplement) : [];
-    const outlines = added.length ? streets.concat(added) : streets;
-    const hits = outlines.filter(
+    const added = supplement ? (survey?.additions.get(supplement) ?? gaps(supplement)) : [];
+    const outlines = (q: Point) => {
+      const nearby = survey?.neighbors(q) ?? streets;
+      return added.length ? nearby.concat(added) : nearby;
+    };
+    const hits = outlines(p).filter(
       (b) =>
         contains(b, p) ||
         (inBounds(b.box, p, edgeTolerance) && nearWall(p, b.shape, edgeTolerance)),
@@ -216,7 +224,7 @@ export function buildings(
     if (left <= margin || top <= margin || right >= extent - margin || bottom >= extent - margin)
       return null;
     const clearOfNeighbors = (q: Point, distance = 0) =>
-      !outlines.some(
+      !outlines(q).some(
         (b) =>
           b !== building &&
           inBounds(b.box, q, distance) &&
@@ -264,7 +272,8 @@ export function buildings(
         }
         const candidates: PointFeature[] = [];
         let needsInteriorLabel = false;
-        for (const q of survey?.addresses ?? lookup(addresses, extra.length > 0)) {
+        for (const q of survey?.addresses(building.box, margin) ??
+          lookup(addresses, extra.length > 0)) {
           if (!inBounds(building.box, q, margin)) continue;
           const near = nearWall(q, building.shape, margin);
           if (!contains(building, q)) {
@@ -295,11 +304,13 @@ export function buildings(
             : numbers.some((row) => gaps(row).some(overlaps)))
         )
           return;
-        const labels = [
-          ...base,
-          ...(survey?.labels ?? details(numbers, 4, 'housenumber')),
-          ...(survey?.extras ?? details(extra, 2, 'housenumber')),
-        ].filter((q) => contains(building, q));
+        const labels = (
+          survey?.labels(building.box) ?? [
+            ...base,
+            ...details(numbers, 4, 'housenumber'),
+            ...details(extra, 2, 'housenumber'),
+          ]
+        ).filter((q) => contains(building, q));
         if (!labels.length || labels.some((q) => !clearOfNeighbors(q))) return;
         const { number, street, city, state, zip } = candidates[0]!.properties;
         if (!number || !street || !city || !state || !zip) return;
