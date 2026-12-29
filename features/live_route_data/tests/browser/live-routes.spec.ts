@@ -903,6 +903,10 @@ test('a driver click takes over the early read and frames deliveries without the
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const alex = driver('Alex Gray', -116.6);
   const pickup = { latitude: 43.62, longitude: -116.1 };
+  // Both frames span enough ground to fit by width below the zoom cap.
+  // Offset number ten so its pin is independently clickable on the way back.
+  const position = (i: number) =>
+    i === 137 ? pickup : { latitude: i === 9 ? 43.622 : 43.62, longitude: -116.39 + i * 0.0002 };
   let pickupFailed = false;
   const fleet: LiveRoutes = {
     fixture: false,
@@ -935,10 +939,7 @@ test('a driver click takes over the early read and frames deliveries without the
           address: 'Example St',
           plannedAt: null,
           expectedAt: null,
-          position:
-            i === 137
-              ? pickup
-              : { latitude: i === 9 ? 43.6205 : 43.62, longitude: -116.39 + i * 0.0001 },
+          position: position(i),
           packages: [
             {
               id: String(i),
@@ -982,7 +983,7 @@ test('a driver click takes over the early read and frames deliveries without the
             reason: null,
             address: 'Example St',
             pickup: i === 137 || undefined,
-            position: i === 137 ? pickup : { latitude: 43.62, longitude: -116.39 + i * 0.0001 },
+            position: position(i),
           })),
         } satisfies LiveMapRoute,
       });
@@ -1036,14 +1037,18 @@ test('a driver click takes over the early read and frames deliveries without the
   // Cached geometry should already be hit-testable while detail is blocked.
   const bounds = (await map.boundingBox())!;
   const top = (await map.locator('.lr-map-top').boundingBox())!;
-  await expect(async () => {
-    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
-    await page.mouse.move(
-      bounds.x + 54,
-      (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
-    );
-    await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 5000 });
+  const hoverSavedPin = () =>
+    expect(async () => {
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
+      await page.mouse.move(
+        bounds.x + 54,
+        (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
+      );
+      await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({
+        timeout: 500,
+      });
+    }).toPass({ timeout: 5000 });
+  await hoverSavedPin();
   await page.mouse.down();
   await page.mouse.up();
   release();
@@ -1082,14 +1087,7 @@ test('a driver click takes over the early read and frames deliveries without the
     release = resolve;
   });
   await row.click();
-  await expect(async () => {
-    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
-    await page.mouse.move(
-      bounds.x + 54,
-      (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
-    );
-    await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({ timeout: 500 });
-  }).toPass({ timeout: 5000 });
+  await hoverSavedPin();
   const zoomOut = map.getByRole('button', { name: 'Zoom out' });
   await zoomOut.click();
   await zoomOut.click();
