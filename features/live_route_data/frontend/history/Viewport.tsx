@@ -155,7 +155,12 @@ export function Viewport({
       attributes: true,
       attributeFilter: ['data-theme'],
     });
-    if (!local)
+    // The country overview is drawn entirely from daily totals and local
+    // boundaries. Only a closer camera needs public streets.
+    let requested = false;
+    const streets = () => {
+      if (local || requested || scene.getZoom() < 5.4) return;
+      requested = true;
       void tileSource(false, controller.signal)
         .then((s) => {
           if (controller.signal.aborted) return;
@@ -165,6 +170,8 @@ export function Viewport({
         .catch(() => {
           if (!controller.signal.aborted) fail('Streets unavailable');
         });
+    };
+    scene.on('zoom', streets);
     const resize = new ResizeObserver(() => {
       const old = scene.getCanvas().getBoundingClientRect();
       if (old.width === container.clientWidth && old.height === container.clientHeight) return;
@@ -175,6 +182,7 @@ export function Viewport({
     resize.observe(container);
     last.current = latest.current.destination;
     move(scene, last.current, false);
+    streets();
     sync();
     update();
     return () => {

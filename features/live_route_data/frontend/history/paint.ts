@@ -220,7 +220,7 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
         const [x, y] = project(v, cell(id));
         if (x < -scale || y < -scale || x > width + scale || y > height + scale) continue;
         const value = rate(metric, old ? prior : today, prior);
-        if (value === undefined) continue;
+        if (!prior[0] && !today[0]) continue;
         const size = layer === 'areas' ? scale : 0;
         const radius = layer === 'regions' ? 7 : Math.min(13, scale / 2);
         ctx.fillStyle = shade(metric, value);
@@ -233,7 +233,7 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
         ctx.fill();
         ctx.globalAlpha = 1;
         ctx.stroke();
-        if (size > 60)
+        if (size > 60 && value !== undefined)
           names(
             metric === 'Changes' ? value.toFixed(1) + ' pp' : Math.round(value) + '%',
             x,

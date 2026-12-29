@@ -27,7 +27,7 @@ enum View {
     Clusters(String),
     Window(Window),
     Places(String, usize, String),
-    Areas(String, String, usize),
+    Areas(String, String, usize, usize),
     Buildings(usize),
 }
 
@@ -156,7 +156,7 @@ fn request(q: &Value) -> Result<View> {
         return Ok(View::Buildings(query_number(q, "tile", 0, 0, MAX_TILE)?));
     }
     if q.get("state").is_some() {
-        validate::fields(q, &["state", "search", "offset"])?;
+        validate::fields(q, &["state", "search", "offset", "limit"])?;
         let code = validate::text(q, "state", 2, 2)?;
         ensure(
             code.bytes().all(|c| c.is_ascii_uppercase()),
@@ -167,6 +167,7 @@ fn request(q: &Value) -> Result<View> {
             code.into(),
             optional_text(q, "search", 80)?.to_owned(),
             query_number(q, "offset", 0, 0, MAX_TILE)?,
+            query_number(q, "limit", PAGE, 1, PAGE)?,
         ));
     }
     validate::fields(q, &[])?;
@@ -266,7 +267,7 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
                 data.into(),
             )
         }
-        View::Areas(state, search, offset) => {
+        View::Areas(state, search, offset, limit) => {
             let mut query = tx.prepare(
                 "SELECT id,name,series FROM cells WHERE state=?1 AND instr(lower(name),lower(?2))>0
                  ORDER BY name,id LIMIT ?3 OFFSET ?4"
@@ -275,7 +276,7 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
                 .query(rusqlite::params![
                     state,
                     search,
-                    (PAGE + 1) as i64,
+                    (limit + 1) as i64,
                     offset as i64
                 ])
                 .map_err(|_| unavailable())?;
@@ -287,8 +288,8 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
                 let series: Value = serde_json::from_str(&series).map_err(|_| unavailable())?;
                 areas.push(json!({"id":id,"name":name,"series":series}));
             }
-            let more = areas.len() > PAGE;
-            areas.truncate(PAGE);
+            let more = areas.len() > limit;
+            areas.truncate(limit);
             Reply::json(json!({"areas":areas,"more":more}))
         }
         View::Buildings(id) => {

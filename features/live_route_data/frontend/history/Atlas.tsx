@@ -17,7 +17,7 @@ import { cell, frame } from './frame.js';
 import { BuildingCard, BuildingList, SearchBox, type Location } from './Buildings.js';
 import { useSurveyMap, neighborhood, type Building } from './survey.js';
 import { legend, type Metric, type Hit } from './paint.js';
-import { useAreas } from '../../api/client.js';
+import { useFirstArea } from '../../api/client.js';
 import { sampleId } from './demo.js';
 
 type Props = {
@@ -45,7 +45,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   );
   const [v, position] = useState(() => frame(-96, 38, 3, 800, 500));
   const [jump, request] = useState('');
-  const first = useAreas(fixture ? '' : jump, '', 0);
+  const first = useFirstArea(fixture ? '' : jump);
   const panel = useRef<HTMLElement>(null);
   const index = useMemo(
     () => Object.fromEntries(codes.map((k) => [k, compare(days, k, start, end)])),
@@ -60,7 +60,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   const stats = code ? index[code]! : compare(days, '', start, end);
   const shown = street ? inView.filter((b) => b.today) : [];
   const areas = layer === 'areas';
-  const counts = points.reduce(
+  const counts = (areas ? points : []).reduce(
     (sum, [, old, now]) => {
       sum.n += now[0];
       sum.copy += now[1];

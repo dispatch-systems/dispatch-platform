@@ -70,7 +70,12 @@ export function useSurveyMap(v: Frame, period: Period, fixture: boolean, compare
         : undefined,
     [ids, layer, fixture],
   );
-  const tiles = layer === 'buildings' ? (demo ?? blocks.data) : undefined;
+  // During an edge crossing keep the overlapping roofs on screen while
+  // the next window loads. A failed read never retains stale measurements.
+  const tiles =
+    layer === 'buildings'
+      ? (demo ?? blocks.data ?? (blocks.loading ? blocks.stale : undefined))
+      : undefined;
   const points = useMemo(() => {
     if (layer === 'regions') {
       const latest = current.data?.areas ?? sample;

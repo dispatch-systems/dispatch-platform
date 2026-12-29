@@ -438,5 +438,22 @@ uv run --python 3.13 features/live_route_data/tooling/map-history.py \
   a map can drop a pending batch. No address, coordinate, DSP, driver or device identifier
   is recorded in the counters. They reset on restart and never feed survey coverage.
 
+The owner map uses one north-up MapLibre camera with the Live Routes street style.
+The country overview needs only an embedded boundary layer and daily totals. Regional
+dots use the zoom-8 summaries. Neighborhoods read up to 64 by 64 visible zoom-14 cells
+by indexed column ranges. Street detail is limited to 12 visible cells and two
+concurrent downloads. The mounted map reuses up to 16 decoded tiles with a 12 MB
+uncompressed input budget, separate from the visible frame. The two comparison
+halves share the same basemap, geometry and address histories. Panning never
+initiates lookups against Live Routes. A local preview draws the archived roads
+and never requests the public basemap.
+
+The public search index stores area, ZIP and street prefixes with number ranges
+per measured cell. A range is a candidate only. Selecting it checks the complete
+public address in the two chosen snapshots before highlighting a unique roof.
+Search is bounded to 512 prefix candidates and 12 results. It can miss ambiguous,
+differently formatted or unmeasured addresses. No external geocoder is called.
+Publish a new survey day to index an earlier measurement database.
+
 The national outline uses the simplified Albers USA [U.S. Atlas state boundaries](https://github.com/topojson/us-atlas)
-from the U.S. Census Bureau. Follow the map source attribution and usage terms above.
+from the U.S. Census Bureau, converted to the street grid. Follow the map source attribution and usage terms above.

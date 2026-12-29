@@ -361,8 +361,8 @@ const surveyPath = '/api/platform/map-data';
 export function useSurvey() {
   return useData<Survey>(surveyPath, -1);
 }
-export function useAreas(state: string, search: string, offset: number) {
-  const query = new URLSearchParams({ state, search, offset: String(offset) });
+export function useFirstArea(state: string) {
+  const query = new URLSearchParams({ state, limit: '1' });
   return useData<Areas>(state ? surveyPath + '?' + query.toString() : '', -1);
 }
 export function useClusters(day: string) {
@@ -429,11 +429,11 @@ export function useBlocks(query: string) {
             visible.set(id, entry.block);
             tiles.delete(id);
             tiles.set(id, entry);
-            let held = 0;
+            let held = 0,
+              count = 0;
             for (const [key, item] of Array.from(tiles).reverse()) {
               held += item.bytes;
-              if (held > 12_000_000 || (tiles.size > 16 && key === tiles.keys().next().value))
-                tiles.delete(key);
+              if (++count > 16 || held > 12_000_000) tiles.delete(key);
             }
           }
         };

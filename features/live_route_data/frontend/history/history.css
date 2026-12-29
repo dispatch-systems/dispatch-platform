@@ -105,8 +105,7 @@
   font-size: 12px;
   font-weight: 500;
 }
-.md-chip,
-.md-rank b {
+.md-chip {
   display: inline-flex;
   color: var(--primary);
   background: var(--selection);
@@ -124,8 +123,7 @@
 }
 .md-metrics,
 .md-duo,
-.md-equal,
-.md-stack {
+.md-equal {
   display: grid;
   gap: 14px;
   min-width: 0;
@@ -136,9 +134,6 @@
 .md-duo {
   grid-template-columns: minmax(0, 1fr) clamp(295px, 25%, 374px);
   align-items: start;
-}
-.md-stack {
-  align-content: start;
 }
 .md-equal {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -222,28 +217,6 @@
 .md-content .md-primary:not(:disabled):hover {
   background: var(--primary);
   filter: brightness(0.93);
-}
-.md-content .md-rank {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-start;
-  width: 100%;
-  border-radius: 0;
-  border-bottom: 1px solid var(--border);
-  padding: 11px 1px;
-}
-.md-rank span {
-  flex: 1;
-  text-align: left;
-}
-.md-rank b {
-  justify-content: center;
-  min-width: 37px;
-  background: var(--surface);
-  color: var(--muted-foreground);
-}
-.md-rank svg {
-  color: var(--muted-foreground);
 }
 .md-panel > .md-link,
 .md-panel > .md-primary,
@@ -501,7 +474,7 @@
     padding-right: 24px;
     background-position: right 3px center;
   }
-  .md-atlas .md-tools-right svg:not(:only-child) {
+  .md-atlas .md-compare svg {
     display: none;
   }
   .md-atlas .md-stats {
@@ -601,6 +574,8 @@
   box-shadow: 0 1px 5px #23365c50;
 }
 .md-content .md-range {
+  pointer-events: none;
+  appearance: none;
   position: absolute;
   width: calc(100% + 30px);
   height: 34px;
@@ -611,6 +586,17 @@
   touch-action: none;
   padding: 0;
   margin: 0;
+}
+.md-range::-webkit-slider-thumb {
+  pointer-events: auto;
+  appearance: none;
+  width: 34px;
+  height: 34px;
+}
+.md-range::-moz-range-thumb {
+  pointer-events: auto;
+  width: 34px;
+  height: 34px;
 }
 .md-map:has(.md-range:focus-visible) .md-divider svg {
   outline: 3px solid var(--foreground);
@@ -711,21 +697,16 @@
   .md-duo {
     grid-template-columns: minmax(0, 1fr);
   }
-  .md-stack {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .md-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @container map-data (max-width:620px) {
-  .md-stack,
   .md-equal {
     grid-template-columns: minmax(0, 1fr);
   }
   .md-metrics,
-  .md-duo,
-  .md-stack {
+  .md-duo {
     gap: 9px;
   }
   .md-panel {
