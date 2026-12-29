@@ -152,10 +152,18 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
   await expect(surface).toHaveAttribute('data-zoom', '13');
   await expect(page.locator('.md-stats')).toContainText('Visible areas · 3');
   expect(await (await context).body()).toEqual(streets);
+  // A street range can contain a different hyphenated address. A candidate
+  // without a matching roof must leave the owner on the same comparison.
+  const search = page.getByRole('searchbox', { name: 'Address, city or ZIP' });
+  await search.fill('14-8 Edge');
+  await search.press('Enter');
+  await page.getByRole('button', { name: 'Edge Ave, Test City' }).click();
+  await page.getByRole('button', { name: /No exact match/ }).click();
+  await expect(surface).toHaveAttribute('data-layer', 'areas');
+  await expect(page.locator('.md-stats')).toContainText('Visible areas · 3');
   await page.locator('.md-surface').click();
   await expect(page.locator('.md-stats')).toContainText('In view · 1');
   expect(requests).toBe(1);
-  const search = page.getByRole('searchbox', { name: 'Address, city or ZIP' });
   await search.fill('14-7 Edge');
   await search.press('Enter');
   await page.getByRole('button', { name: 'Edge Ave, Test City' }).click();
