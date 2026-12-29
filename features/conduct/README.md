@@ -54,7 +54,9 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
     starting at Verbal and reducing a tier every six months. A retired one stays for its
     writeups. Where everyone stands is worked out on every read, so a changed step down applies
     to everyone at once; writeups stay as they were written.
-  - `conduct_writeups`: each writeup as it prints. It names its person by their code in core's
+  - `conduct_writeups`: each writeup as it prints. Migration 6 records whether the form added the
+    investigation sentence so an edit can remove it without deleting identical text someone typed.
+    Existing writeups keep their wording. Each writeup names its person by their code in core's
     directory (`people::everyone`) and keeps their name as printed; the page shows whoever the
     code names now, a merged person's code finding whoever kept their IDs. Signed, it never
     changes again, and only a member who manages Conduct deletes it, for good: where its person

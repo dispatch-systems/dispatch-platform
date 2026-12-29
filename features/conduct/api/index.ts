@@ -32,6 +32,7 @@ export interface WriteupInput {
   statement: string;
   prior: string;
   plan: string;
+  investigationAdded: boolean;
   revision?: number;
 }
 

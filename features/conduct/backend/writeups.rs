@@ -67,8 +67,8 @@ pub(crate) fn add(
         let at = iso();
         db.exec(
             "INSERT INTO conduct_writeups (id,person,person_name,category_id,tier,final_kind,\
-             suspension,written_on,supervisor_id,supervisor_name,statement,prior,plan,created_at,\
-             updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             suspension,written_on,supervisor_id,supervisor_name,statement,prior,plan,\
+             investigation_added,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             params![
                 id,
                 subject.code,
@@ -83,6 +83,7 @@ pub(crate) fn add(
                 input.statement,
                 input.prior,
                 input.plan,
+                input.investigation_added,
                 at,
                 at
             ],
@@ -117,8 +118,8 @@ pub(crate) fn change(
         )?;
         db.exec(
             "UPDATE conduct_writeups SET person=?,person_name=?,category_id=?,tier=?,final_kind=?,\
-             suspension=?,written_on=?,statement=?,prior=?,plan=?,revision=revision+1,updated_at=? \
-             WHERE id=?",
+             suspension=?,written_on=?,statement=?,prior=?,plan=?,investigation_added=?,\
+             revision=revision+1,updated_at=? WHERE id=?",
             params![
                 subject.code,
                 subject.name,
@@ -130,6 +131,7 @@ pub(crate) fn change(
                 input.statement,
                 input.prior,
                 input.plan,
+                input.investigation_added,
                 iso(),
                 id
             ],
@@ -249,4 +251,14 @@ mod tests;
 /// keep none, and show no one as their signer.
 pub(crate) fn add_signed_by(db: &Db) -> Result<()> {
     add_column(db, "conduct_writeups", "signed_by_id", "TEXT")
+}
+
+/// Migration 6. Wording already on a notice was written by hand, even if it matches exactly.
+pub(crate) fn add_investigation_flag(db: &Db) -> Result<()> {
+    add_column(
+        db,
+        "conduct_writeups",
+        "investigation_added",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
 }

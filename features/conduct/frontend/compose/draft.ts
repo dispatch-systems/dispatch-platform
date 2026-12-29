@@ -49,9 +49,10 @@ export const draftOf = (writeup: ConductWriteup): Draft => ({
   statement: writeup.statement,
   prior: writeup.prior,
   plan: writeup.plan,
-  // A saved notice keeps only the printed text. The writer may have added a follow-up.
   planTrailingSpace:
-    writeup.finalKind === 'investigation' && writeup.plan.includes(investigationLine)
+    writeup.investigationAdded &&
+    writeup.finalKind === 'investigation' &&
+    writeup.plan.includes(investigationLine)
       ? ''
       : undefined,
 });
@@ -183,6 +184,10 @@ export const inputOf = (draft: Draft, revision?: number): WriteupInput => {
     statement: draft.statement,
     prior: draft.prior,
     plan: draft.plan,
+    investigationAdded:
+      final === 'investigation' &&
+      draft.planTrailingSpace !== undefined &&
+      draft.plan.includes(investigationLine),
     ...(revision === undefined ? {} : { revision }),
   };
 };

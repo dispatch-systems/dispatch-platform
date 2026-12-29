@@ -66,6 +66,7 @@ test('a writeup is written up for someone, suggests the next tier, and locks onc
     statement: 'DA was late on three days.',
     prior: tardies.prior,
     plan: tardies.plan,
+    investigationAdded: false,
   };
 
   const written = await owner.post(`${route}/writeups`, input);
@@ -86,6 +87,7 @@ test('a writeup is written up for someone, suggests the next tier, and locks onc
   for (const bad of [
     { ...input, finalKind: 'suspension', suspension: '1 day' },
     { ...input, tier: 'final', finalKind: 'suspension', suspension: null },
+    { ...input, investigationAdded: true },
     { ...input, person: 'nobody' },
   ]) {
     assert.notEqual((await owner.post(`${route}/writeups`, bad)).status, 201, JSON.stringify(bad));
@@ -121,7 +123,15 @@ test('a writeup is written up for someone, suggests the next tier, and locks onc
   assert.equal(changed.value.error, 'conduct_writeup_signed');
 
   // Their totals count what waits to be signed, and name their categories in the DSP's order.
-  const safety = await owner.post(`${route}/writeups`, { ...input, category: 'safety' });
+  const pending: WriteupInput = {
+    ...input,
+    category: 'safety',
+    tier: 'final',
+    finalKind: 'investigation',
+    plan: 'Review safety procedures. Investigation pending.',
+    investigationAdded: true,
+  };
+  const safety = await owner.post(`${route}/writeups`, pending);
   assert.equal(safety.status, 201, safety.body);
   const driver = ((await owner.get(route)).value as ConductOverview).drivers.find(
     (d) => d.person === person.code,
@@ -144,12 +154,24 @@ test('a writeup is written up for someone, suggests the next tier, and locks onc
     [[person.code, 1, ['safety']]],
   );
 
+  // Only the writer knows how the same wording got there. Older clients send no flag.
+  const waiting = (safety.value as ConductSaved).writeup;
+  const detail = `${route}/writeups/${waiting.id}`;
+  assert.equal((await owner.get(detail)).value.investigationAdded, true);
+  const manual = await owner.post(detail, {
+    ...pending,
+    investigationAdded: undefined,
+    revision: waiting.revision,
+  });
+  assert.equal(manual.status, 200, manual.body);
+  const reopened = await owner.get(detail);
+  assert.equal(reopened.status, 200, reopened.body);
+  assert.equal(reopened.value.investigationAdded, false);
+
   // Another DSP knows nothing of what's left.
-  const waiting = (safety.value as ConductSaved).writeup.id;
-  assert.equal((await owner.get(`${route}/writeups/${waiting}`)).status, 200);
   const other = owner.session.dsps.find((d: { id: string }) => d.id !== north.id);
   await owner.select(other.id);
-  assert.equal((await owner.get(`${route}/writeups/${waiting}`)).status, 404);
+  assert.equal((await owner.get(detail)).status, 404);
 });
 
 test('Conduct answers only those whose role grants it, and categories only those who manage it', async (t) => {

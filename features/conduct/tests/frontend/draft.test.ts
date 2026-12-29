@@ -156,6 +156,7 @@ test('a pending Final ends corrective action with one editable sentence, includi
     ...pending,
     plan: pending.plan.replace('including termination', 'until Friday'),
   };
+  assert.equal(inputOf(edited).investigationAdded, false);
   assert.equal(chooseTier(edited, { final: 'suspension' }).plan, edited.plan);
   const alreadyThere = chooseTier({ ...start, plan: pending.plan }, { final: 'investigation' });
   assert.equal(alreadyThere.plan, pending.plan);
@@ -188,23 +189,30 @@ test('a Final chosen before the category stays pending as the form fills in', ()
   assert.equal(first.draft.plan, `Excessive Tardies plan. ${investigation}`);
 });
 
-test('editing a saved pending Final leaves it as written until the choice changes', () => {
+test('reopening identical pending Finals removes only the sentence added by the form', () => {
   const saved = {
     ...writeup('w3', 'final', overview.today),
     signedOn: null,
     finalKind: 'investigation' as const,
+    investigationAdded: false,
     statement: 'DA was late.',
     prior: 'Discussed.',
     plan: 'Arrive on time.',
   };
   assert.equal(draftOf(saved).plan, saved.plan);
-  const reopened = draftOf({ ...saved, plan: `${saved.plan} ${investigation}` });
-  assert.equal(chooseTier(reopened, { final: 'none' }).plan, saved.plan);
-  const withFollowUp = draftOf({ ...saved, plan: `${saved.plan} ${investigation} Meet Friday.` });
-  assert.equal(
-    chooseTier(withFollowUp, { final: 'suspension' }).plan,
-    'Arrive on time. Meet Friday.',
-  );
+  const start = draftOf({ ...saved, finalKind: null });
+  const pending = chooseTier(start, { final: 'investigation' });
+  const justAdded = draftOf({ ...saved, ...inputOf(pending) });
+  assert.equal(chooseTier(justAdded, { final: 'none' }).plan, saved.plan);
+  const automatic = inputOf({ ...pending, plan: pending.plan + ' Meet Friday.' });
+  const plan = `${saved.plan} ${investigation} Meet Friday.`;
+  const manual = inputOf(chooseTier({ ...start, plan }, { final: 'investigation' }));
+  assert.equal(automatic.plan, plan);
+  assert.equal(manual.plan, plan);
+  const reopened = draftOf({ ...saved, ...automatic });
+  assert.equal(chooseTier(reopened, { final: 'suspension' }).plan, 'Arrive on time. Meet Friday.');
+  const typed = draftOf({ ...saved, ...manual });
+  assert.equal(chooseTier(typed, { final: 'suspension' }).plan, plan);
 });
 
 test('Last coached adds its line with the date to fill, and takes it out once filled', () => {
