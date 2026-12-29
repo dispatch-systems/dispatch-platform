@@ -3,6 +3,7 @@ mod browser;
 mod capture;
 pub(crate) mod collect;
 mod native;
+mod outline;
 pub(crate) mod page;
 pub(crate) mod protocol;
 mod signed;

@@ -79,6 +79,8 @@ enum Plays {
     },
     /// Matching IDs in a positional array, which the archive cannot read as a detail object.
     PositionalItinerary,
+    /// A scope value deeper than the archive reader accepts.
+    NestedDate,
     /// One itinerary asks for a cooldown once, then answers normally.
     ThrottledOnce,
     /// That itinerary remains throttled after retrying.
@@ -340,6 +342,12 @@ impl Stand {
                     }
                     Plays::WrongItinerary if index == 1 => {
                         self.day.itineraries[0].detail.text().unwrap()
+                    }
+                    Plays::NestedDate if index == 1 && times == 1 => {
+                        let nested = format!("{}0{}", "[".repeat(130), "]".repeat(130));
+                        format!(
+                            r#"{{"itineraryDetails":{{"itineraryId":"{id}","transporterId":"driver-2","localDate":{nested},"stops":[]}}}}"#
+                        )
                     }
                     Plays::PositionalItinerary if index == 1 && times == 1 => json!({
                         "itineraryDetails": [id, "driver-2", COMPANY, AREA, "2026-09-25", []]
@@ -633,6 +641,7 @@ async fn a_day_a_job_reads_natively_is_kept_once_checked() {
         Plays::FlakyItinerary,
         Plays::MalformedItinerary { persistent: false },
         Plays::PositionalItinerary,
+        Plays::NestedDate,
     ] {
         let site = stand_in(plays).await;
         let (day, method, fallback) = job_reads(&site).await;

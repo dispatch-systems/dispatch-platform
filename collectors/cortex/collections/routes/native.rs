@@ -15,9 +15,10 @@
 //! read whole, both lists and every itinerary, or not at all; a reader that needs less of it
 //! asks for its lists alone, or for some of its itineraries.
 use super::capture::{
-    Capture, Compressed, Encoding, ItineraryCapture, Lists, MAX_BODY, Mode, Outline, Request,
+    Capture, Compressed, Encoding, ItineraryCapture, Lists, MAX_BODY, Mode, Request,
     itineraries_listed,
 };
+use super::outline::Outline;
 use super::protocol::{
     CaptureBudget, ITINERARY, ROUTE_SUMMARIES, SUMMARIES, TR_DETAILS, itinerary_path, owned_by,
     parsed,

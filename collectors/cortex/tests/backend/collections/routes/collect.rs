@@ -127,7 +127,10 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
 
 #[test]
 fn native_itineraries_accept_the_limits_and_count_tasks_across_stops() {
-    use crate::routes::capture::{MAX_STOPS, MAX_TASKS, Outline};
+    use crate::routes::{
+        capture::{MAX_STOPS, MAX_TASKS},
+        outline::Outline,
+    };
     let accepted = |stops: &[serde_json::Value]| {
         let text = json!({"itineraryDetails":{
             "itineraryId":"route", "transporterId":"driver", "stops":stops
