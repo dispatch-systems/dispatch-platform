@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use std::{io::Read, path::Path, sync::Arc};
 use tokio::sync::Semaphore;
 
+static PREVIEW_STREETS: Semaphore = Semaphore::const_new(3);
 static READS: Semaphore = Semaphore::const_new(4);
 const MAX_TILE: usize = 16384 * 16384 - 1;
 const PAGE: usize = 256;
@@ -29,6 +30,7 @@ enum View {
     Places(String, usize, String),
     Areas(String, String, usize, usize),
     Buildings(usize),
+    Street(usize, usize, usize),
 }
 
 struct Window {
@@ -134,6 +136,14 @@ fn places(tx: &Connection, term: &str, number: usize, near: &str) -> Result<Repl
 }
 
 fn request(q: &Value) -> Result<View> {
+    if q.get("street").is_some() {
+        validate::fields(q, &["street", "x", "y"])?;
+        let z = query_number(q, "street", 0, 4, 14)?;
+        let side = 1 << z;
+        let x = query_number(q, "x", side, 0, side - 1)?;
+        let y = query_number(q, "y", side, 0, side - 1)?;
+        return Ok(View::Street(z, x, y));
+    }
     if q.get("x").is_some() {
         return Ok(View::Window(Window::parse(q)?));
     }
@@ -175,7 +185,13 @@ fn request(q: &Value) -> Result<View> {
 }
 
 pub(crate) async fn read(state: Arc<State>, input: Input, access: PlatformOwner) -> Result<Reply> {
-    let limit = READS.try_acquire().map_err(|_| unavailable())?;
+    // Local street tiles arrive in bursts. They must never consume the
+    // slots used for reading the coverage window or building histories.
+    let limit = if state.config.fixture && input.query.get("street").is_some() {
+        PREVIEW_STREETS.acquire().await.map_err(|_| unavailable())?
+    } else {
+        READS.try_acquire().map_err(|_| unavailable())?
+    };
     let (view, input) = state
         .read(move |db| {
             access.authorize(db, &input)?;
@@ -198,6 +214,7 @@ pub(crate) async fn read(state: Arc<State>, input: Input, access: PlatformOwner)
 }
 
 fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Reply> {
+    let backdrop = root.join("backdrop.sqlite");
     let file = root.join("history.sqlite");
     if !file.try_exists().map_err(|_| unavailable())? {
         ensure(
@@ -247,7 +264,29 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             }
             days.reverse();
             let size = file.metadata().map_err(|_| unavailable())?.len();
-            Reply::json(json!({"days":days,"size":size,"base":base,"sample":fixture}))
+            Reply::json(json!({"days":days,"size":size,"base":base,"sample":fixture,
+                "streets":fixture && backdrop.is_file()}))
+        }
+        View::Street(z, x, y) => {
+            ensure(fixture, "not_found", 404)?;
+            let streets = Connection::open_with_flags(backdrop, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|_| unavailable())?;
+            let data: Vec<u8> = streets
+                .query_row(
+                    "SELECT data FROM streets WHERE z=?1 AND x=?2 AND y=?3",
+                    [z as i64, x as i64, y as i64],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|_| unavailable())?
+                .unwrap_or_default();
+            ensure(data.len() <= 2_000_000, "map_history_unavailable", 503)?;
+            Reply::download(
+                "application/gzip",
+                "street.pbf.gz",
+                Some(data.len() as u64),
+                data.into(),
+            )
         }
         View::Window(window) => window.read(&tx)?,
         View::Places(term, number, near) => places(&tx, &term, number, &near)?,

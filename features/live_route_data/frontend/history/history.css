@@ -346,6 +346,15 @@
   padding: 7px 12px;
   white-space: nowrap;
 }
+/* Most pans are served from the local cache. Avoid a flash on every wheel step. */
+.md-atlas .md-loading {
+  animation: md-wait 150ms 250ms backwards;
+}
+@keyframes md-wait {
+  from {
+    opacity: 0;
+  }
+}
 .md-atlas .md-search {
   position: relative;
 }

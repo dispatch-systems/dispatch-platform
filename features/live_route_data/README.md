@@ -445,8 +445,12 @@ by indexed column ranges. Street detail is limited to 12 visible cells and two
 concurrent downloads. The mounted map reuses up to 16 decoded tiles with a 12 MB
 uncompressed input budget, separate from the visible frame. The two comparison
 halves share the same basemap, geometry and address histories. Panning never
-initiates lookups against Live Routes. A local preview draws the archived roads
-and never requests the public basemap.
+initiates lookups against Live Routes. The local preview never requests the public basemap.
+For a measured fixture, an optional `backdrop.sqlite` next to `history.sqlite`
+holds offline OpenFreeMap tiles around the samples. The `streets` table uses
+a primary key of `(z,x,y)` in XYZ order, with gzip-compressed vector tiles in
+`data` at zooms 4–14. The normal dashboard never serves this file. Without
+it, a fixture draws the roads from the measured building blocks.
 
 The public search index stores area, ZIP and street prefixes with number ranges
 per measured cell. A range is a candidate only. Selecting it checks the complete

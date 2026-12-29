@@ -358,6 +358,10 @@ export async function fetchAddressTile(
 }
 
 const surveyPath = '/api/platform/map-data';
+export async function previewStreet(z: string, x: string, y: string, signal: AbortSignal) {
+  const url = surveyPath + '?street=' + z + '&x=' + x + '&y=' + y;
+  return unzip(await picture(url, signal));
+}
 export function useSurvey() {
   return useData<Survey>(surveyPath, -1);
 }

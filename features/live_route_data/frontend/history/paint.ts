@@ -1,6 +1,6 @@
 import type { Info, Totals } from '../../api/history.js';
 import { codes, states, type Comparison } from './model.js';
-import { cell, project, type Frame, type XY } from './frame.js';
+import { cell, project, viewport, type Frame, type XY } from './frame.js';
 import type { Building, SurveyMap } from './survey.js';
 
 const ranges = {
@@ -59,7 +59,7 @@ export function status(info?: Info | null) {
         ? 'Number only'
         : 'Neither';
 }
-export type Hit = { code: string } | { id: number } | { building: Building };
+export type Hit = { code: string } | { id: number; center?: XY } | { building: Building };
 type Input = SurveyMap & {
   index: Record<string, Comparison>;
   metric: Metric;
@@ -108,17 +108,39 @@ function labels(ctx: CanvasRenderingContext2D) {
 
 // One transparent canvas over the Live Routes basemap. Clip each date in
 // screen space so dragging the comparison handle never creates a second map.
-export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, pointer?: XY) {
+export function paint(
+  ctx: CanvasRenderingContext2D,
+  v: Frame,
+  data: Input,
+  pointer?: XY,
+  opacity = 1,
+) {
   const { width, height, scale } = v;
   const ratio = ctx.canvas.width / width;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   const { metric, layer, tiles, points, buildings, dark, selected } = data;
+  // The camera moves at display speed. A window read may still be in
+  // flight. Fade out the old scale before one cell fills the entire screen.
+  const ramp = (from: number, to: number) =>
+    Math.min(1, Math.max(0, (v.zoom - from) / (to - from)));
+  const alpha =
+    opacity *
+    (layer === 'states'
+      ? ramp(5.9, 4.8)
+      : layer === viewport(v).layer
+        ? 1
+        : layer === 'regions'
+          ? ramp(12, 10.5)
+          : layer === 'areas'
+            ? ramp(15.5, 14.4) * ramp(9.5, 10.5)
+            : ramp(14.2, 15));
+  if (alpha <= 0) return;
   let hit: Hit | undefined;
   function half(old: boolean) {
     ctx.save();
+    ctx.globalAlpha = alpha;
     const cut = (width * data.cut) / 100;
     const test = pointer && (!data.split || old === pointer[0] < cut) ? pointer : undefined;
     if (data.split) {
@@ -215,38 +237,53 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
       }
     }
     if (layer === 'regions' || layer === 'areas') {
-      ctx.font = '650 11px Inter, sans-serif';
+      ctx.font = '700 12px Inter, sans-serif';
       for (const [id, prior, today] of points) {
         const [x, y] = project(v, cell(id));
         if (x < -scale || y < -scale || x > width + scale || y > height + scale) continue;
         const value = rate(metric, old ? prior : today, prior);
         if (!prior[0] && !today[0]) continue;
         const size = layer === 'areas' ? scale : 0;
-        const radius = layer === 'regions' ? 7 : Math.min(13, scale / 2);
-        ctx.fillStyle = shade(metric, value);
-        ctx.strokeStyle = dark ? '#384c61' : '#ffffff';
-        ctx.lineWidth = 1.5;
+        const color = shade(metric, value);
+        const edge = dark ? '#152438' : '#ffffff';
+        // Preserve the exact survey boundary without masking roads and
+        // labels. At city scale the pill carries the solid legend color.
+        ctx.fillStyle = color;
+        ctx.strokeStyle = edge;
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        if (size) ctx.rect(x - size / 2, y - size / 2, size, size);
-        else ctx.arc(x, y, radius, 0, 2 * Math.PI);
-        ctx.globalAlpha = size ? 0.65 : 1;
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.stroke();
-        if (size > 60 && value !== undefined)
-          names(
-            metric === 'Changes' ? value.toFixed(1) + ' pp' : Math.round(value) + '%',
-            x,
-            y,
-            '#172d44',
-          );
-        if (
-          test &&
-          (size
-            ? Math.max(Math.abs(x - test[0]), Math.abs(y - test[1])) <= size / 2
-            : Math.hypot(x - test[0], y - test[1]) <= 11)
-        )
-          hit = { id };
+        if (!size) {
+          ctx.arc(x, y, 7, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.rect(x - size / 2, y - size / 2, size, size);
+          ctx.globalAlpha = alpha * (dark ? 0.22 : 0.36);
+          ctx.fill();
+          ctx.globalAlpha = alpha * 0.85;
+          ctx.strokeStyle = dark && ranges[metric].indexOf(color) > 2 ? '#d1e2ec' : color;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          if (size > 50 && value !== undefined) {
+            const label = metric === 'Changes' ? value.toFixed(1) + ' pp' : Math.round(value) + '%';
+            const w = ctx.measureText(label).width + 18;
+            ctx.globalAlpha = alpha * Math.min(1, Math.max(0, (size - w) / 14));
+            ctx.beginPath();
+            ctx.roundRect(x - w / 2, y - 12, w, 24, 12);
+            ctx.fillStyle = color;
+            ctx.fill();
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = edge;
+            ctx.stroke();
+            ctx.fillStyle = ranges[metric].indexOf(color) > 2 ? '#ffffff' : '#142c42';
+            ctx.fillText(label, x, y);
+          }
+          ctx.globalAlpha = alpha;
+        }
+        if (!test) continue;
+        if (size && Math.max(Math.abs(x - test[0]), Math.abs(y - test[1])) <= size / 2)
+          hit = { id, center: [v.left + test[0] / scale, v.top + test[1] / scale] };
+        else if (!size && Math.hypot(x - test[0], y - test[1]) <= 11) hit = { id };
       }
     }
     if (layer === 'buildings' && tiles) {
@@ -268,6 +305,7 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
           if (v.zoom >= 16)
             for (const [name, a, b, angle] of block.names ?? []) {
               ctx.save();
+              ctx.globalAlpha = alpha * ramp(16, 16.4);
               ctx.translate(x + a * unit, y + b * unit);
               ctx.rotate((angle * Math.PI) / 180);
               ctx.font = '500 12px Inter, sans-serif';
@@ -314,7 +352,10 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
       }
       ctx.restore();
       ctx.font = '650 12px Inter, sans-serif';
-      for (const row of captions) names(...row);
+      for (const row of captions) {
+        ctx.globalAlpha = alpha * (row[4] ? 1 : ramp(16.6, 17));
+        names(...row);
+      }
     }
     ctx.restore();
   }

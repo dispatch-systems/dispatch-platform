@@ -2,18 +2,30 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronsLeftRight, Maximize, Minus, Plus } from 'lucide-react';
 import {
   Map as MapLibreMap,
+  addProtocol,
   type StyleSpecification,
   type VectorSourceSpecification,
 } from 'maplibre-gl';
+import { previewStreet } from '../../api/client.js';
+import { duration } from '../map/camera.js';
 import { streetStyle } from '../map/style.js';
 import { tileSource, transformTileRequest } from '../map/tiles.js';
-import { country, frame, lngLat, type Frame, type XY } from './frame.js';
+import { country, frame, lngLat, viewport, type Frame, type XY } from './frame.js';
 import { paint, type Hit } from './paint.js';
 import { states, date } from './model.js';
 
+export type Basemap = 'live' | 'sample' | 'outline';
+addProtocol('survey-streets', async ({ url }, controller) => {
+  const match = /^survey-streets:\/\/(\d+)\/(\d+)\/(\d+)$/.exec(url);
+  if (!match) return { data: new ArrayBuffer(0) };
+  return { data: await previewStreet(match[1]!, match[2]!, match[3]!, controller.signal) };
+});
+
 export type Destination = { code: string } | { center: XY; zoom: number; instant?: boolean };
 type Props = {
-  local: boolean;
+  basemap: Basemap;
+  loading: boolean;
+  failed: boolean;
   destination: Destination;
   position: (v: Frame) => void;
   data: Omit<Parameters<typeof paint>[2], 'cut' | 'dark'>;
@@ -42,7 +54,18 @@ function move(scene: MapLibreMap, goal: Destination, animate: boolean) {
       zoom: Math.min(12, 14 + Math.log2(scale / 512)),
     };
   } else target = { center: lngLat(...goal.center), zoom: goal.zoom };
-  scene.easeTo({ ...target, duration: animate && !('instant' in goal && goal.instant) ? 310 : 0 });
+  const distance = Math.abs(target.zoom - scene.getZoom());
+  const ms = duration(Math.min(1050, 380 + distance * 77));
+  if (!animate || ('instant' in goal && goal.instant) || !ms) {
+    scene.jumpTo(target);
+    return;
+  }
+  const point = scene.project(target.center);
+  // Let long searches travel above the street grid. Nearby selections and
+  // single-level steps stay on the same scale with no zoom-out detour.
+  if (Math.hypot(point.x - w / 2, point.y - h / 2) > 2 * Math.max(w, h))
+    scene.flyTo({ ...target, duration: Math.max(ms, 850) });
+  else scene.easeTo({ ...target, duration: ms });
 }
 function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecification {
   if (!source)
@@ -67,7 +90,9 @@ function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecific
   return base;
 }
 export function Viewport({
-  local,
+  basemap,
+  failed,
+  loading,
   destination,
   position,
   data,
@@ -86,8 +111,9 @@ export function Viewport({
   const [failure, fail] = useState('');
   const [retry, again] = useState(0);
   const draw = useRef<(p?: XY) => Hit | undefined>(() => undefined);
-  const latest = useRef({ choose, data, cut, destination, onGesture });
-  latest.current = { choose, data, cut, destination, onGesture };
+  const props = { choose, data, cut, destination, onGesture, loading, failed };
+  const latest = useRef(props);
+  latest.current = props;
   const last = useRef<Destination | undefined>(undefined);
   useLayoutEffect(() => {
     const container = target.current!;
@@ -107,7 +133,7 @@ export function Viewport({
         renderWorldCopies: false,
         minZoom: 1,
         maxZoom: 20,
-        fadeDuration: 100,
+        fadeDuration: 180,
         transformRequest: transformTileRequest,
       });
     } catch {
@@ -118,11 +144,22 @@ export function Viewport({
     map.current = scene;
     const controller = new AbortController();
     let source: VectorSourceSpecification | undefined;
+    let band: Props['data']['layer'] | undefined;
     const sync = () => {
       const v = view(scene);
-      if (v.width && v.height) position(v);
+      if (v.width && v.height) {
+        band = viewport(v).layer;
+        position(v);
+      }
     };
     let night = dark();
+    // Blend only adjacent scales from the same comparison. During a pan
+    // keep the last good window under the moving camera until its replacement
+    // arrives. A date change, metric change or error clears it immediately.
+    let shown: Props['data'] | undefined;
+    let outgoing: Props['data'] | undefined;
+    let started = 0;
+    let dirty = false;
     draw.current = (pointer) => {
       const v = view(scene);
       if (!v.width || !v.height) return;
@@ -133,8 +170,41 @@ export function Viewport({
         surface.width = w;
         surface.height = h;
       }
-      const { data, cut } = latest.current;
-      return paint(ctx, v, { ...data, cut, dark: night }, pointer);
+      const { data, cut, loading, failed } = latest.current;
+      const time = performance.now();
+      if (
+        failed ||
+        shown?.index !== data.index ||
+        shown.metric !== data.metric ||
+        shown.split !== data.split
+      ) {
+        shown = undefined;
+        outgoing = undefined;
+      }
+      if (!loading || !shown) {
+        if (shown && data.layer !== shown.layer) {
+          outgoing = shown;
+          started = time;
+        }
+        shown = data;
+      }
+      const fade = outgoing ? duration(190) : 0;
+      const t = fade ? Math.min(1, (time - started) / fade) : 1;
+      const mix = t * t * (3 - 2 * t);
+      ctx.resetTransform();
+      ctx.clearRect(0, 0, w, h);
+      if (outgoing && mix < 1) {
+        paint(ctx, v, { ...outgoing, cut, dark: night }, undefined, 1 - mix);
+        dirty = true;
+        scene.triggerRepaint();
+      } else outgoing = undefined;
+      return paint(
+        ctx,
+        v,
+        { ...shown, cut, dark: night },
+        loading || failed ? undefined : pointer,
+        mix,
+      );
     };
     const update = () => {
       draw.current();
@@ -142,7 +212,20 @@ export function Viewport({
     scene.on('movestart', (e) => {
       if (e.originalEvent) latest.current.onGesture();
     });
-    scene.on('move', update);
+    // Paint in the same frame as the WebGL basemap, even on a trackpad
+    // that emits several move events in one frame. Only the cheap overview
+    // changes mid-flight. The bounded detail window waits for moveend.
+    scene.on('move', () => {
+      dirty = true;
+      const zoom = scene.getZoom();
+      if ((zoom < 5.4 && band !== 'states') || (zoom >= 5.4 && zoom < 10.5 && band !== 'regions'))
+        sync();
+    });
+    scene.on('render', () => {
+      if (!dirty) return;
+      dirty = false;
+      update();
+    });
     scene.on('moveend', sync);
     scene.on('click', ({ point }) => latest.current.choose(draw.current([point.x, point.y])));
     const theme = () => {
@@ -159,8 +242,18 @@ export function Viewport({
     // boundaries. Only a closer camera needs public streets.
     let requested = false;
     const streets = () => {
-      if (local || requested || scene.getZoom() < 5.4) return;
+      if (basemap === 'outline' || requested || scene.getZoom() < 4.7) return;
       requested = true;
+      if (basemap === 'sample') {
+        source = {
+          type: 'vector',
+          tiles: ['survey-streets://{z}/{x}/{y}'],
+          minzoom: 4,
+          maxzoom: 14,
+        };
+        theme();
+        return;
+      }
       void tileSource(false, controller.signal)
         .then((s) => {
           if (controller.signal.aborted) return;
@@ -193,7 +286,7 @@ export function Viewport({
       map.current = null;
       scene.remove();
     };
-  }, [local, position, retry]);
+  }, [basemap, position, retry]);
   useLayoutEffect(() => {
     if (map.current && last.current !== destination) {
       last.current = destination;

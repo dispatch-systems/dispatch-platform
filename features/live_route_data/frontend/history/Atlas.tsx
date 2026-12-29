@@ -12,7 +12,7 @@ import {
   type Period,
 } from './model.js';
 import { Dates, Rows } from './common.js';
-import { Viewport, type Destination } from './Viewport.js';
+import { Viewport, type Destination, type Basemap } from './Viewport.js';
 import { cell, frame } from './frame.js';
 import { BuildingCard, BuildingList, SearchBox, type Location } from './Buildings.js';
 import { useSurveyMap, neighborhood, type Building } from './survey.js';
@@ -24,11 +24,12 @@ type Props = {
   period: Period;
   changes: boolean;
   fixture: boolean;
-  local: boolean;
+  basemap: Basemap;
+  initialZoom?: number;
   initial?: number;
   choose: (code: string) => void;
 };
-export function Atlas({ period, changes, fixture, local, initial, choose }: Props) {
+export function Atlas({ period, changes, fixture, basemap, initial, initialZoom, choose }: Props) {
   const { days, code, start, end } = period;
   const before = days[start]!.day,
     after = days[end]!.day;
@@ -38,13 +39,14 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   const [list, browse] = useState(false);
   const [selected, select] = useState<Building>();
   const [pending, seek] = useState<Location | undefined>(() =>
-    initial === undefined ? undefined : { id: initial, name: '' },
+    initial === undefined || initialZoom !== undefined ? undefined : { id: initial, name: '' },
   );
   const [target, focus] = useState<Destination>(() =>
-    initial === undefined ? { code } : { center: cell(initial), zoom: 17.4 },
+    initial === undefined ? { code } : { center: cell(initial), zoom: initialZoom ?? 17.4 },
   );
   const [v, position] = useState(() => frame(-96, 38, 3, 800, 500));
   const [jump, request] = useState('');
+  const opening = useRef(pending);
   const first = useFirstArea(fixture ? '' : jump);
   const panel = useRef<HTMLElement>(null);
   const index = useMemo(
@@ -92,13 +94,17 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
     if (id === undefined) return;
     request('');
     seek({ id, name: '' });
-    focus({ center: cell(id), zoom: 17.4 });
+    focus({ center: cell(id), zoom: 15.5 });
   }, [first.data, fixture, jump]);
   useEffect(() => {
     if (!pending || !tiles?.has(pending.id)) return;
     if (!pending.number) {
       seek(undefined);
-      focus({ center: neighborhood(buildings, pending.id), zoom: 17.4, instant: true });
+      focus({
+        center: neighborhood(buildings, pending.id),
+        zoom: 17.4,
+        instant: pending === opening.current,
+      });
       return;
     }
     const exact = (s?: string) =>
@@ -144,8 +150,11 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
     if (!item) return;
     if ('building' in item) select(item.building);
     else if ('id' in item) {
-      if (layer === 'areas') seek({ id: item.id, name: '' });
-      focus({ center: cell(item.id), zoom: layer === 'regions' ? 13 : 17.4 });
+      // A click on the map keeps that exact geographic point. Only explicit
+      // shortcuts and search results may move to a different part of a cell.
+      focus(
+        item.center ? { center: item.center, zoom: 17.4 } : { center: cell(item.id), zoom: 13 },
+      );
     } else if (item.code !== code) choose(item.code);
     else focus({ center: states[item.code]![2], zoom: Math.max(7, v.zoom + 1) });
   }
@@ -223,7 +232,9 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
         </div>
       </div>
       <Viewport
-        local={local}
+        basemap={basemap}
+        loading={loading}
+        failed={!!failure}
         position={position}
         zoom={v.zoom}
         destination={target}
@@ -236,7 +247,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
           metric,
           split,
           selected: current,
-          local,
+          local: basemap === 'outline',
         }}
         choose={hit}
         reset={reset}
@@ -252,7 +263,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
             Coverage unavailable · Retry
           </button>
         ) : loading || first.loading ? (
-          <span className="md-notice">Loading coverage…</span>
+          <span className="md-notice md-loading">Loading coverage…</span>
         ) : unavailable ? (
           <span className="md-notice">Not measured</span>
         ) : pending?.number && tiles?.has(pending.id) ? (
@@ -270,7 +281,6 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
                 focus({
                   center: cell(b.id, b.roof[1], b.roof[2]),
                   zoom: Math.max(v.zoom, 18),
-                  instant: true,
                 });
               }}
               close={() => browse(false)}

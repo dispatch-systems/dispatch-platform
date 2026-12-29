@@ -31,6 +31,7 @@ export type Survey = {
   size: number;
   base: string | null;
   sample?: boolean;
+  streets?: boolean;
   fixture?: boolean;
 };
 export type Area = {

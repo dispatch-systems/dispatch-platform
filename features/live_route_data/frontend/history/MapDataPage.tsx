@@ -21,6 +21,7 @@ function addressed(q: URLSearchParams) {
     tab: tabs.some((item) => item[0] === tab) ? tab : 'coverage',
     code: codes.includes(code) ? code : '',
     tile: q.get('tile') ?? '',
+    zoom: q.get('zoom') ?? '',
     from: q.get('from') ?? '',
     to: q.get('to') ?? '',
   };
@@ -90,7 +91,7 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
                 aria-label="Region"
                 value={code}
                 onChange={(e) => {
-                  update({ code: e.target.value, tile: '' });
+                  update({ code: e.target.value, tile: '', zoom: '' });
                 }}
               >
                 <option value="">United States</option>
@@ -119,9 +120,20 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
             period={period}
             changes={tab === 'changes'}
             fixture={!!survey.fixture}
-            local={!!survey.fixture || !!survey.sample}
+            basemap={
+              survey.fixture
+                ? 'outline'
+                : survey.sample
+                  ? survey.streets
+                    ? 'sample'
+                    : 'outline'
+                  : 'live'
+            }
+            initialZoom={
+              Number(place.zoom) >= 1 && Number(place.zoom) <= 20 ? Number(place.zoom) : undefined
+            }
             initial={initial}
-            choose={(k) => update({ code: k, tile: '' })}
+            choose={(k) => update({ code: k, tile: '', zoom: '' })}
           />
         ) : tab === 'history' ? (
           <History period={period} open={() => open('changes')} />
@@ -129,7 +141,7 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
           <Gaps
             period={period}
             inspect={(k) => {
-              update({ code: k, tab: 'coverage', tile: '' });
+              update({ code: k, tab: 'coverage', tile: '', zoom: '' });
             }}
           />
         ) : (
