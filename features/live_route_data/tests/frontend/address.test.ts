@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nearby } from '../../frontend/map/nearby.js';
 import { PbfWriter } from 'pbf';
-import { buildings, streetTile } from '../../frontend/map/address.js';
+import { buildings, streetTile } from '../../api/address.js';
 
 // The same position in the source building tile, the private address layer
 // and the public label layer has three different scales.

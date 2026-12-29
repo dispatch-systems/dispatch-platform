@@ -1,6 +1,6 @@
 import { fetchAddressTile } from '../../api/client.js';
 import type { MapOverlay } from '../../api/index.js';
-import { buildings, streetTile, type Tile } from './address.js';
+import { buildings, streetTile, type Tile } from '../../api/address.js';
 import { nearby, type Place } from './nearby.js';
 import { buildingTile, numberTile, matchesEdition } from './tiles.js';
 

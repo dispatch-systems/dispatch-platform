@@ -1,7 +1,7 @@
 import { VectorTile, classifyRings, type VectorTileLayer } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 type Outline = Point[][];
 type PointFeature = Point & {
   parkLine?: string;
@@ -45,11 +45,11 @@ function nearWall(p: Point, rings: Outline, radius: number) {
   return false;
 }
 
-function layer(data: ArrayBuffer, name: string) {
+export function layer(data: ArrayBuffer, name: string) {
   return new VectorTile(new PbfReader(new Uint8Array(data))).layers[name];
 }
 
-function* points(source: VectorTileLayer | undefined, offsetX = 0, offsetY = 0, scale = 1) {
+export function* points(source: VectorTileLayer | undefined, offsetX = 0, offsetY = 0, scale = 1) {
   if (!source) return;
   for (let i = 0; i < source.length; i++) {
     const feature = source.feature(i);
@@ -154,11 +154,11 @@ function inBounds(box: Building['box'], p: Point, margin = 0) {
   );
 }
 
-function contains({ box, shape }: Building, p: Point) {
+export function contains({ box, shape }: Building, p: Point) {
   return inBounds(box, p) && inside(p, shape);
 }
 
-function polygons(source: VectorTileLayer | undefined, dx = 0, dy = 0, scale = 1) {
+export function polygons(source: VectorTileLayer | undefined, dx = 0, dy = 0, scale = 1) {
   const outlines: Building[] = [];
   if (source) {
     for (let i = 0; i < source.length; i++) {
@@ -176,7 +176,17 @@ function polygons(source: VectorTileLayer | undefined, dx = 0, dy = 0, scale = 1
   return outlines;
 }
 
-export function buildings(tile: Tile) {
+// The offline survey decodes all child points once per street tile. An interactive
+// selection still reads only the children that touch the selected roof.
+export function buildings(
+  tile: Tile,
+  survey?: {
+    addresses: PointFeature[];
+    labels: PointFeature[];
+    extras: PointFeature[];
+    footprints: ReturnType<typeof polygons>;
+  },
+) {
   const streets = polygons(layer(tile.data, 'building'));
   const base = Array.from(points(layer(tile.data, 'housenumber')));
   const margin =
@@ -254,7 +264,7 @@ export function buildings(tile: Tile) {
         }
         const candidates: PointFeature[] = [];
         let needsInteriorLabel = false;
-        for (const q of lookup(addresses, extra.length > 0)) {
+        for (const q of survey?.addresses ?? lookup(addresses, extra.length > 0)) {
           if (!inBounds(building.box, q, margin)) continue;
           const near = nearWall(q, building.shape, margin);
           if (!contains(building, q)) {
@@ -278,11 +288,17 @@ export function buildings(tile: Tile) {
         if (!candidates.length) return;
         // Street hits fetch the gap layer alongside addresses. Check every
         // intersecting tile before accepting a roof from the newer edition.
-        if (!gap && numbers.some((row) => gaps(row).some(overlaps))) return;
+        if (
+          !gap &&
+          (survey
+            ? survey.footprints.some(overlaps)
+            : numbers.some((row) => gaps(row).some(overlaps)))
+        )
+          return;
         const labels = [
           ...base,
-          ...details(numbers, 4, 'housenumber'),
-          ...details(extra, 2, 'housenumber'),
+          ...(survey?.labels ?? details(numbers, 4, 'housenumber')),
+          ...(survey?.extras ?? details(extra, 2, 'housenumber')),
         ].filter((q) => contains(building, q));
         if (!labels.length || labels.some((q) => !clearOfNeighbors(q))) return;
         const { number, street, city, state, zip } = candidates[0]!.properties;

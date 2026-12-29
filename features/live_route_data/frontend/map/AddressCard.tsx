@@ -10,6 +10,7 @@ import { Check, Copy, X } from 'lucide-react';
 import type { Map as Scene, MapMouseEvent, VectorSourceSpecification } from 'maplibre-gl';
 import type { MapOverlay } from '../../api/index.js';
 import { toClipboard } from '../../../../core/shell/frontend/runtime/clipboard.js';
+import { lookupBatch } from '../../api/client.js';
 import type { Place } from './nearby.js';
 
 type Selection = {
@@ -30,6 +31,7 @@ export function AddressCard({
   version: string;
   addition: MapOverlay | null;
 }) {
+  const reports = useRef<ReturnType<typeof lookupBatch>>(undefined);
   const [selection, setSelection] = useState<Selection>();
   const card = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
@@ -62,6 +64,8 @@ export function AddressCard({
     const scene = map.current;
     if (!scene) return;
     const canvas = scene.getCanvasContainer();
+    const batch = lookupBatch();
+    reports.current = batch;
     let held = false;
     let lastHold = -Infinity;
     const release = (event: TouchEvent) => {
@@ -109,6 +113,7 @@ export function AddressCard({
         if (!controller.signal.aborted) setSelection({ ...position, status: 'Looking up…' });
       }, 120);
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]);
+      const started = performance.now();
       void import('./lookup.js')
         .then(({ lookup }) =>
           lookup(template, version, event.lngLat.lng, event.lngLat.lat, signal, addition, rendered),
@@ -116,6 +121,10 @@ export function AddressCard({
         .then((place) => {
           if (controller.signal.aborted) return;
           signal.throwIfAborted();
+          batch.add(
+            !place ? 'missing' : place.nearby ? 'nearby' : 'direct',
+            performance.now() - started,
+          );
           const pin = place?.nearby ? scene.project(place.nearby) : undefined;
           if (pin && pin.x > x && x >= 322) position.x = x - 322;
           if (pin && pin.x > position.x && pin.x < position.x + 310)
@@ -123,6 +132,7 @@ export function AddressCard({
           setSelection({ ...position, place, status: place ? undefined : 'No address' });
         })
         .catch(() => {
+          if (!controller.signal.aborted) batch.add('failed', performance.now() - started);
           if (!controller.signal.aborted)
             setSelection({ ...position, status: 'Address unavailable' });
         })
@@ -143,6 +153,8 @@ export function AddressCard({
     document.addEventListener('keydown', escape, true);
     return () => {
       pending.current?.abort();
+      reports.current = undefined;
+      batch.cancel();
       scene.off('contextmenu', select);
       scene.off('movestart', moving);
       scene.off('resize', dismiss);
@@ -163,7 +175,10 @@ export function AddressCard({
     if (!place || !request) return;
     try {
       await toClipboard(place.street + ', ' + place.locality);
-      if (!request.signal.aborted) setSelection({ ...current, status: 'Copied' });
+      if (!request.signal.aborted) {
+        reports.current?.add('copy', 0);
+        setSelection({ ...current, status: 'Copied' });
+      }
     } catch {
       const text = card.current?.querySelector('.lr-address-text');
       if (text && !request.signal.aborted) {

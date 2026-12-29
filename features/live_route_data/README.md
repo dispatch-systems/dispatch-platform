@@ -405,3 +405,82 @@ uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output 
 Number tiles derived from © OpenStreetMap contributors and Overture Maps Foundation,
 [Overture sources and credits](https://docs.overturemaps.org/attribution/), available under
 the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/).
+
+### Measuring the map
+
+The platform owner's Map Data page reads an offline survey at
+`<environment root>/route-maps/history.sqlite`. No server-side map scan, customer exports,
+Cortex reads or daily job starts when someone opens the page. A missing index leaves
+coverage empty. Only the local fixture server substitutes labeled examples.
+
+On the machine with approved map extracts, run after the daily publication succeeds.
+Use the project's Node version and installed npm packages, Python 3.11+ with uv,
+and a private output directory. A scheduled invocation can use the map service's
+post-success hook. No timer or transfer is installed by a platform update.
+
+```sh
+uv run --python 3.13 features/live_route_data/tooling/map-history.py \
+  --archive /path/to/version.pmtiles --streets /path/to/20261220_080001_pt \
+  --edition 20261220_080001_pt --areas /path/to/areas.csv \
+  --output /path/to/route-maps/history.sqlite
+```
+
+- Supply a complete CSV inventory with headers `x,y,state,name`. Each row assigns one
+  zoom-14 street tile to one state or DC. The name is the public area and optional ZIP
+  to search. Use immutable, dated directories of public `x-y.pbf` tiles. Count border
+  cells under their assigned state. Totals describe measured outlines in these cells.
+  Neither a national point archive nor one cell per state establishes nationwide coverage.
+- The default day is Pacific. Use `--day YYYY-MM-DD` to replay dated inputs in order.
+  Each successful day commits once. Missing inputs abort the transaction. Corrections to
+  an already recorded date require replay from an earlier backup. Keep the input inventory
+  complete. A new area adds buildings without counting them as newly resolved addresses.
+- Only with approval for shared history, supply `--shared /path/to/route-maps/shared`.
+  Version and edition must match. Never pass a DSP directory, private packets or a worker
+  database. The reader checks that the shared publication is still active. Retire the index
+  and applicable backups on withdrawal or deletion, and start a clean baseline. Use a
+  fresh index to change scope. No shared number, address text or delivery evidence enters
+  the index. Public numbers, public copy text and public geometry are access-controlled.
+- SQLite readers see the previous day until commit. Keep the database and its sidecars
+  together on local storage. For separate hosts, export a consistent SQLite backup to a
+  restricted staging directory, verify it, and atomically publish the closed standalone
+  database. Never copy a live WAL database by copying only its main file.
+- A survey uses an interior point per outline. Direct requires the same safety checks
+  as a Live Routes click, including agreement with a label. A nearby result is never
+  direct. Multiple public labels, unsafe points and incomplete data can withhold a match.
+  Number presence measures source labels before screen collision handling.
+  The comparison counts daily gains and losses on existing shapes and corrections to public
+  copy text. A changed outline retires its old shape. Net compares endpoint counts, and
+  percentage points compare endpoint rates with each day's own denominator.
+- Each compressed tile holds one copy of each outline with dated status changes. Streets
+  use the latest measured geometry. Historical street backgrounds, full map archives and
+  delivery records are not duplicated daily. The summary exposes the latest 366 publications.
+  Storage shows the main file and the latest compressed bytes written separately. Its
+  projection is a synthetic benchmark excluding geometry churn, sidecars and backups.
+- Lookups are best-effort, anonymous operational totals held in memory since first use.
+  A map batches only result categories, timing buckets and the coarse pointer type. Leaving
+  a map can drop a pending batch. No address, coordinate, DSP, driver or device identifier
+  is recorded in the counters. They reset on restart and never feed survey coverage.
+
+The owner map uses one north-up MapLibre camera with the Live Routes street style.
+The country overview needs only an embedded boundary layer and daily totals. Regional
+dots use the zoom-8 summaries. Neighborhoods read up to 64 by 64 visible zoom-14 cells
+by indexed column ranges. Street detail is limited to 12 visible cells and two
+concurrent downloads. The mounted map reuses up to 16 decoded tiles with a 12 MB
+uncompressed input budget, separate from the visible frame. The two comparison
+halves share the same basemap, geometry and address histories. Panning never
+initiates lookups against Live Routes. The local preview never requests the public basemap.
+For a measured fixture, an optional `backdrop.sqlite` next to `history.sqlite`
+holds offline OpenFreeMap tiles around the samples. The `streets` table uses
+a primary key of `(z,x,y)` in XYZ order, with gzip-compressed vector tiles in
+`data` at zooms 4–14. The normal dashboard never serves this file. Without
+it, a fixture draws the roads from the measured building blocks.
+
+The public search index stores area, ZIP and street prefixes with number ranges
+per measured cell. A range is a candidate only. Selecting it checks the complete
+public address in the two chosen snapshots before highlighting a unique roof.
+Search is bounded to 512 prefix candidates and 12 results. It can miss ambiguous,
+differently formatted or unmeasured addresses. No external geocoder is called.
+Publish a new survey day to index an earlier measurement database.
+
+The national outline uses the simplified Albers USA [U.S. Atlas state boundaries](https://github.com/topojson/us-atlas)
+from the U.S. Census Bureau, converted to the street grid. Follow the map source attribution and usage terms above.
