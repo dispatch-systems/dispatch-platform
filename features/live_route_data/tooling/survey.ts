@@ -171,7 +171,7 @@ export function survey({ x, y, streets, tiles }: Input) {
     const match = combined(p, supplement);
     const direct = match?.resolve([], []);
     const publicMatch = combined === original ? direct : original(p, supplement)?.resolve([], []);
-    const label = numbers.size === 1 ? [...numbers][0] : '';
+    const label = numbers.size === 1 ? [...numbers][0]! : '';
     const address =
       publicMatch &&
       publicMatch.street === direct?.street &&
