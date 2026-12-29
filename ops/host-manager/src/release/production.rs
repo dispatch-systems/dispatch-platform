@@ -165,9 +165,9 @@ fn problems(found: &Value) -> Vec<String> {
 impl Release<'_> {
     /// Refuses to publish while Production couldn't take the release, naming each problem and
     /// what to do about it. Collections running there, which installing would interrupt, are
-    /// waited out for up to `COLLECTIONS_WAIT` when nothing else is wrong. What it found is kept
-    /// for after the install.
-    pub(super) fn check_production(&self) -> Result<()> {
+    /// waited out for up to `COLLECTIONS_WAIT` when nothing else is wrong. Answers what it found,
+    /// which is kept for after the install.
+    pub(super) fn check_production(&self) -> Result<Value> {
         say("Checking Production before publishing");
         let deadline = self.system.monotonic() + COLLECTIONS_WAIT;
         let mut waiting = false;
@@ -209,7 +209,7 @@ impl Release<'_> {
             "Production can take the release, with {} free",
             gigabytes(free)
         ));
-        Ok(())
+        Ok(found)
     }
     /// Tells Production to install the published release at once: its updater's own checks see it
     /// as GitHub's latest only a minute or two later. Those install it when this doesn't, so
