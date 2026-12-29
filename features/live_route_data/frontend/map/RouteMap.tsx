@@ -420,8 +420,9 @@ export const RouteMap = memo(function RouteMap({
     scene.on('movestart', (event) => {
       if (event.originalEvent) cancelPending();
     });
+    // A tap can select a saved pin without moving the camera. Only a gesture
+    // that starts moving it should cancel the pending fit to fresh deliveries.
     scene.on('touchstart', (event) => {
-      cancelPending();
       if (event.points.length !== 1) return;
       const record = hitAt(event.point);
       if (record?.kind === 'driver') prepareRef.current(record.id);

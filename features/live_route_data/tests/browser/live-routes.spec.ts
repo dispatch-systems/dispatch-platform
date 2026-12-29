@@ -896,10 +896,15 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
 });
 
-test('a driver click takes over the early read and frames deliveries without the distant van or pickup', async ({
-  page,
-  dispatch,
-}) => {
+test.describe('opening a saved route', () => {
+  test.use({ hasTouch: true });
+  test(
+    'a driver click takes over the early read and frames deliveries without the distant van or pickup',
+    checkOpening,
+  );
+});
+
+async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch }) {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const alex = driver('Alex Gray', -116.6);
   const pickup = { latitude: 43.62, longitude: -116.1 };
@@ -921,9 +926,11 @@ test('a driver click takes over the early read and frames deliveries without the
   await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
   await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
   let release!: () => void;
-  let wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const holdDetails = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  let wait = holdDetails();
   const reads: string[] = [];
   await page.route('**/api/dsp/live-routes/*', async (route) => {
     reads.push(new URL(route.request().url()).search);
@@ -1037,13 +1044,12 @@ test('a driver click takes over the early read and frames deliveries without the
   // Cached geometry should already be hit-testable while detail is blocked.
   const bounds = (await map.boundingBox())!;
   const top = (await map.locator('.lr-map-top').boundingBox())!;
+  const pinX = bounds.x + 54;
+  const pinY = (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2;
   const hoverSavedPin = () =>
     expect(async () => {
       await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
-      await page.mouse.move(
-        bounds.x + 54,
-        (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
-      );
+      await page.mouse.move(pinX, pinY);
       await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({
         timeout: 500,
       });
@@ -1078,16 +1084,24 @@ test('a driver click takes over the early read and frames deliveries without the
   await stopCenter(list, map, 138);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^138 ·/ })).toBeInViewport();
 
-  // The same pickup is now an issue. Move it below the viewport, in the
-  // column to the right of the card. Selection should bring it back.
-  pickupFailed = true;
-  await map.getByRole('button', { name: 'All drivers' }).click();
+  const reopen = async () => {
+    await map.getByRole('button', { name: 'All drivers' }).click();
+    wait = holdDetails();
+    await row.click();
+    await hoverSavedPin();
+  };
+  // A tap selects the saved pin without taking over the camera. The newly
+  // reported far end of the delivery area must still come into view.
+  await reopen();
+  await page.touchscreen.tap(pinX, pinY);
+  release();
+  await expect(list.getByRole('button', { name: /^1 / })).toHaveAttribute('aria-expanded', 'true');
+  await stopCenter(list, map, 137);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
+
   // A dispatcher who changes zoom while details are pending owns the camera.
-  wait = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  await row.click();
-  await hoverSavedPin();
+  pickupFailed = true;
+  await reopen();
   const zoomOut = map.getByRole('button', { name: 'Zoom out' });
   await zoomOut.click();
   await zoomOut.click();
@@ -1097,6 +1111,8 @@ test('a driver click takes over the early read and frames deliveries without the
   await expect.poll(span).toBeGreaterThan(width * 0.3);
   await map.getByRole('button', { name: 'All drivers' }).click();
   await views.getByRole('button', { name: /Issues/ }).click();
+  // The same pickup is now an issue. Move it below the viewport, in the
+  // column to the right of the card. Selection should bring it back.
   const issues = page.getByRole('region', { name: 'Fleet issues' });
   const issue = issues.getByRole('button', { name: /^138 / });
   const pin = map.locator('.lr-tip-anchor', { hasText: /^138 ·/ });
@@ -1126,7 +1142,7 @@ test('a driver click takes over the early read and frames deliveries without the
   await expect(pin).toBeInViewport();
   await stopCenter(list, map, 1);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
-});
+}
 
 test('the route map keeps same-building stops aligned across resizes, zooms and a cancelled drag', async ({
   page,
