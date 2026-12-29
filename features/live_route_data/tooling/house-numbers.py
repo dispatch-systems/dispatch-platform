@@ -94,56 +94,95 @@ def stage(db, release, theme, bounds, work):
 # inside even a concave building. Keep every street and address field except the number out of public tiles.
 TILES = """
     WITH hits AS (
-        SELECT b.id, a.number, a.street, b.geometry,
-               count(DISTINCT b.id) OVER (PARTITION BY a.geometry) AS buildings
-        FROM (SELECT * FROM address WHERE cell = $cell) a
-        JOIN (SELECT * FROM building WHERE cell = $cell
-                AND region(ST_XMin(geometry), ST_YMin(geometry)) = $cell
-                AND region(ST_XMax(geometry), ST_YMax(geometry)) = $cell) b
+        SELECT a.cell, b.id, a.number, a.street, b.geometry,
+               count(DISTINCT b.id) OVER (PARTITION BY a.cell, a.geometry) AS buildings
+        FROM (SELECT * FROM address WHERE cell BETWEEN $lo AND $hi) a
+        -- A fully contained footprint can only match points in its own cell.
+        -- Keep the join spatial even when a batch holds multiple regions.
+        JOIN (SELECT * FROM building WHERE cell BETWEEN $lo AND $hi
+                AND region(ST_XMin(geometry), ST_YMin(geometry)) = cell
+                AND region(ST_XMax(geometry), ST_YMax(geometry)) = cell) b
           ON ST_Contains(b.geometry, a.geometry)
     ), labels AS (
-        SELECT first(number) AS number, ST_PointOnSurface(first(geometry)) AS point
-        FROM hits GROUP BY id
+        SELECT cell, first(number) AS number, ST_PointOnSurface(first(geometry)) AS point
+        FROM hits GROUP BY cell, id
         HAVING max(buildings) = 1 AND count(DISTINCT (number, street)) = 1
            AND bool_and(coalesce(regexp_full_match(number, '[0-9][0-9A-Za-z /-]{0,11}'), false))
     ), pixels AS (
-        SELECT number, tile_x(ST_X(point)) AS x, tile_y(ST_Y(point)) AS y
+        SELECT cell, number, tile_x(ST_X(point)) AS x, tile_y(ST_Y(point)) AS y
         FROM labels
     ), features AS (
-        SELECT floor(x)::INTEGER AS tx, floor(y)::INTEGER AS ty,
+        SELECT cell, floor(x)::INTEGER AS tx, floor(y)::INTEGER AS ty,
                ST_Point(round((x - floor(x)) * 4096), round((y - floor(y)) * 4096)) AS geom,
                number
         FROM pixels
     )
-    SELECT tx, ty, count(*),
+    SELECT cell, tx, ty, count(*),
            ST_AsMVT({'geometry': geom, 'housenumber': number}, 'housenumber'
                     ORDER BY number, ST_X(geom), ST_Y(geom))
-    FROM features GROUP BY tx, ty ORDER BY tx, ty
+    FROM features GROUP BY cell, tx, ty ORDER BY cell, tx, ty
 """
 
 
+def batches(db):
+    # Limit both scans by row count. Dense regions keep their original one-at-a-time
+    # budget. Include buildings in intervening regions in the cost of a range scan.
+    sizes = db.execute("""
+        SELECT cell, sum(n), bool_or(points) FROM (
+            SELECT cell, count(*) AS n, true AS points FROM address GROUP BY cell
+            UNION ALL
+            SELECT cell, count(*) AS n, false AS points FROM building GROUP BY cell
+        ) GROUP BY cell ORDER BY cell
+    """).fetchall()
+    batch, rows = [], 0
+    for cell, count, points in sizes:
+        if batch and (len(batch) >= 64 or rows + count > 100_000):
+            yield batch
+            batch, rows = [], 0
+        if points:
+            batch.append(cell)
+        if batch:
+            rows += count
+    if batch:
+        yield batch
+
+
+def region_tiles(db, cells):
+    # Both queries return the same region order as separate builds. Keep the
+    # original address-before-number order within each region for the archive.
+    by_cell = {cell: [] for cell in cells}
+    bounds = {"lo": cells[0], "hi": cells[-1]}
+    for z, query in ((15, addresses.DETAILS), (16, TILES)):
+        scale = 1 << (z - 9)
+        result = db.execute(query, bounds)
+        while rows := result.fetchmany(1024):
+            for cell, x, y, count, tile in rows:
+                if cell not in by_cell or x // scale * 512 + y // scale != cell:
+                    raise ValueError("Tile outside its region")
+                by_cell[cell].append((z, zxy_to_tileid(z, x, y), count, gzip.compress(tile, 6, mtime=0)))
+    return by_cell.values()
+
+
 def build(db, output, release):
-    cells = db.execute("SELECT DISTINCT cell FROM address ORDER BY cell").fetchall()
-    if not cells:
+    groups = list(batches(db))
+    regions = sum(map(len, groups))
+    if not regions:
         raise ValueError("No US addresses in this area")
     path = output / "numbers.partial"
-    total = 0
-    details = 0
+    total = details = done = 0
     with path.open("wb") as file:
         writer = Writer(file)
-        for i, (cell,) in enumerate(cells):
-            for x, y, count, tile in db.execute(addresses.DETAILS, {"cell": cell}).fetchall():
-                if x // 64 * 512 + y // 64 != cell:
-                    raise ValueError("Address tile outside its region")
-                writer.write_tile(zxy_to_tileid(15, x, y), gzip.compress(tile, 6, mtime=0))
-                details += count
-            for x, y, count, tile in db.execute(TILES, {"cell": cell}).fetchall():
-                if x // 128 * 512 + y // 128 != cell:
-                    raise ValueError("Number tile outside its region")
-                writer.write_tile(zxy_to_tileid(16, x, y), gzip.compress(tile, 6, mtime=0))
-                total += count
-            if (i + 1) % 100 == 0:
-                print(f"{i + 1}/{len(cells)} regions, {total:,} labels", flush=True)
+        for cells in groups:
+            for rows in region_tiles(db, cells):
+                for z, key, count, tile in rows:
+                    writer.write_tile(key, tile)
+                    if z == 15:
+                        details += count
+                    else:
+                        total += count
+                done += 1
+                if done % 100 == 0:
+                    print(f"{done}/{regions} regions, {total:,} labels", flush=True)
         if not total:
             raise ValueError("No unambiguous matches")
         writer.finalize(

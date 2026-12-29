@@ -45,7 +45,9 @@ def update(base, output, changes):
         metadata["vector_layers"].append(
             {"id": "footprint", "minzoom": 16, "maxzoom": 16, "fields": {}}
         )
-        meta = gzip.compress(json.dumps(metadata).encode(), mtime=0)
+        # Track only patched parents. Bound metadata on very large builds,
+        # where the survey can still compare the actual tile contents.
+        changed = set()
         roots = deserialize_directory(data(h["root_offset"], h["root_length"]))
         if all(not e.run_length for e in roots):
             groups = roots
@@ -68,8 +70,13 @@ def update(base, output, changes):
                 rows = {e.tile_id: e for e in entries}
                 while patch and patch[0] < last:
                     ident, layer = patch
-                    if tileid_to_zxy(ident)[0] != 16:
+                    z, x, y = tileid_to_zxy(ident)
+                    if z != 16:
                         raise ValueError("Invalid footprint zoom")
+                    if changed is not None:
+                        changed.add((x // 4) * 16384 + y // 4)
+                        if len(changed) > 65536:
+                            changed = None
                     old = rows.get(ident)
                     if old:
                         labels = gzip.decompress(
@@ -90,6 +97,14 @@ def update(base, output, changes):
                 raw = serialize_directory(sorted(rows.values(), key=lambda e: e.tile_id))
             new_root.append(Entry(first, leaves.tell(), len(raw), 0))
             leaves.write(raw)
+        if patch is not None:
+            raise ValueError("Unapplied footprint tiles")
+        metadata.pop("dispatch_patch", None)
+        if changed:
+            src.seek(0)
+            parent = hashlib.file_digest(src, "sha256").hexdigest()[:16]
+            metadata["dispatch_patch"] = {"base": parent, "cells": sorted(changed)}
+        meta = gzip.compress(json.dumps(metadata).encode(), mtime=0)
         root = serialize_directory(new_root)
         if len(root) > 16384 - 127:
             raise ValueError("Root directory exceeds the PMTiles header budget")
