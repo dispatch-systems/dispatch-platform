@@ -5,7 +5,11 @@ import type { ConductTier } from "./ConductTier";
 /**
  * A writeup whole, as it prints.
  */
-export type ConductWriteup = { statement: string, prior: string, plan: string, id: string,
+export type ConductWriteup = { statement: string, prior: string, plan: string,
+/**
+ * Whether the form added the investigation sentence to the corrective action.
+ */
+investigationAdded: boolean, id: string,
 /**
  * Who it's for, by the code the directory knows them by now.
  */

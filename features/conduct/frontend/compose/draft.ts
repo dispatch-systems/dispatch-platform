@@ -5,7 +5,7 @@ import type {
   ConductWriteup,
   WriteupInput,
 } from '../../api/index.js';
-import { blank, coachedLine, priorLine, suggestedTier } from '../tiers.js';
+import { blank, coachedLine, investigationLine, priorLine, suggestedTier } from '../tiers.js';
 import type { FinalChoice } from './TierPicker.js';
 
 // A writeup as it's being written, and how choosing who it's for and its category fills it.
@@ -20,6 +20,8 @@ export type Draft = {
   statement: string;
   prior: string;
   plan: string;
+  /** Whitespace replaced by the automatic sentence, restored when the choice changes. */
+  planTrailingSpace?: string;
 };
 
 /** What choosing a person and a category fills in. */
@@ -47,7 +49,52 @@ export const draftOf = (writeup: ConductWriteup): Draft => ({
   statement: writeup.statement,
   prior: writeup.prior,
   plan: writeup.plan,
+  planTrailingSpace:
+    writeup.investigationAdded &&
+    writeup.finalKind === 'investigation' &&
+    writeup.plan.includes(investigationLine)
+      ? ''
+      : undefined,
 });
+
+const investigating = (draft: Draft) => draft.tier === 'final' && draft.final === 'investigation';
+
+/** Once the writer removes or rewrites the sentence, pasting the same words is a manual edit. */
+export function editDraft(draft: Draft, change: Partial<Draft>): Draft {
+  const next = { ...draft, ...change };
+  if (change.plan !== undefined && !change.plan.includes(investigationLine))
+    next.planTrailingSpace = undefined;
+  return next;
+}
+
+function appendInvestigation(plan: string) {
+  const text = plan.trimEnd();
+  return {
+    plan: text ? `${text} ${investigationLine}` : investigationLine,
+    planTrailingSpace: plan.slice(text.length),
+  };
+}
+
+function originalPlan({ plan, planTrailingSpace }: Draft) {
+  if (planTrailingSpace === undefined) return plan;
+  const spaced = ` ${investigationLine}`;
+  return plan.replace(plan.includes(spaced) ? spaced : investigationLine, planTrailingSpace);
+}
+
+/** Changing the tier or refilling the category can start or end an investigation. Leave
+ * the wording editable, including the sentence itself, until the selection changes. */
+export function chooseTier(
+  draft: Draft,
+  choice: Partial<Pick<Draft, 'tier' | 'final' | 'suspension'>>,
+  template?: string,
+): Draft {
+  const next = { ...draft, ...choice };
+  if (template === undefined && investigating(next) === investigating(draft)) return next;
+  const plan = template ?? originalPlan(draft);
+  if (!investigating(next) || plan.includes(investigationLine))
+    return { ...next, plan, planTrailingSpace: undefined };
+  return { ...next, ...appendInvestigation(plan) };
+}
 
 /**
  * What a writeup for `person` in `category` starts as: the tier above where they stand in it,
@@ -85,16 +132,18 @@ export function refill(
   next: Filled | undefined,
 ): { draft: Draft; before: Filled } {
   if (!next) return { draft, before };
-  const untouched = (key: keyof Filled) => draft[key] === before[key];
+  const original =
+    draft.planTrailingSpace === undefined ? before.plan : appendInvestigation(before.plan).plan;
+  const untouched = (key: keyof Filled) => draft[key] === (key === 'plan' ? original : before[key]);
   const pick = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : draft[key]);
   const base = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : before[key]);
+  // Refreshing the same wording must not put back a sentence the writer removed.
+  const template = untouched('plan') && next.plan !== before.plan ? next.plan : undefined;
   return {
     draft: {
-      ...draft,
-      tier: pick('tier'),
+      ...chooseTier(draft, { tier: pick('tier') }, template),
       statement: pick('statement'),
       prior: pick('prior'),
-      plan: pick('plan'),
     },
     before: {
       tier: base('tier'),
@@ -145,6 +194,10 @@ export const inputOf = (draft: Draft, revision?: number): WriteupInput => {
     statement: draft.statement,
     prior: draft.prior,
     plan: draft.plan,
+    investigationAdded:
+      final === 'investigation' &&
+      draft.planTrailingSpace !== undefined &&
+      draft.plan.includes(investigationLine),
     ...(revision === undefined ? {} : { revision }),
   };
 };

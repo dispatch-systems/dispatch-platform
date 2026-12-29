@@ -72,6 +72,11 @@ pub const FEATURE: Feature = Feature {
                 name: "conduct_signed_by",
                 apply: Code(backend::writeups::add_signed_by),
             },
+            Migration {
+                id: 6,
+                name: "conduct_investigation_added",
+                apply: Code(backend::writeups::add_investigation_flag),
+            },
         ],
     }],
     // Every minute, the signed copies not yet backed up, and those replaced taken back.

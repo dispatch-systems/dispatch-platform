@@ -933,6 +933,11 @@
       "id": 5,
       "name": "conduct_signed_by",
       "sha256": "d7cd1687587e933f161b58b6ceee96f5011e11af2dd1f996be08387606207878"
+    },
+    {
+      "id": 6,
+      "name": "conduct_investigation_added",
+      "sha256": "cc2de6bbe7a1394ff27978f0516724ab6bbcf2f7ff683a3cfc904bbf975aee84"
     }
   ],
   "platform@features/communications": [

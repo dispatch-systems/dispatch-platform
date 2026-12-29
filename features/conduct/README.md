@@ -54,7 +54,9 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
     starting at Verbal and reducing a tier every six months. A retired one stays for its
     writeups. Where everyone stands is worked out on every read, so a changed step down applies
     to everyone at once; writeups stay as they were written.
-  - `conduct_writeups`: each writeup as it prints. It names its person by their code in core's
+  - `conduct_writeups`: each writeup as it prints. Migration 6 records whether the form added the
+    investigation sentence so an edit can remove it without deleting identical text someone typed.
+    Existing writeups keep their wording. Each writeup names its person by their code in core's
     directory (`people::everyone`) and keeps their name as printed; the page shows whoever the
     code names now, a merged person's code finding whoever kept their IDs. Signed, it never
     changes again, and only a member who manages Conduct deletes it, for good: where its person
@@ -129,8 +131,10 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
   computer lacks Arial Narrow, Arial or Snell Roundhand, each with its license.
 - `frontend/compose/`: the writeup form, searchable driver picker and directly editable
   template blanks, with full-text editing and client-side section limits, and a Last coached box
-  that adds a line with the date to fill to the prior discussion, or takes it out; `draft.ts` fills it as a person and a category are
-  chosen, keeping whatever someone changed. A new writeup not saved yet stays in the browser's tab
+  that adds a line with the date to fill to the prior discussion, or takes it out. Choosing Pending
+  further investigation on a Final warning appends an editable sentence to the end of corrective
+  action. Switching away removes the sentence if it is still intact. `draft.ts` fills the form as
+  a person and a category are chosen, keeping whatever someone changed. A new writeup not saved yet stays in the browser's tab
   (`kept.ts`, on the shell's `runtime/unfinished.ts`), its text and the driver's code, never their
   name, until it's saved, discarded, its writer signs out or it's a day old: a reload, or signing
   in again after the session ended by itself, opens the form with it.

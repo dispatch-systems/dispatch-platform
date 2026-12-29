@@ -289,6 +289,8 @@ pub struct ConductWriteup {
     pub statement: String,
     pub prior: String,
     pub plan: String,
+    /// Whether the form added the investigation sentence to the corrective action.
+    pub investigation_added: bool,
 }
 impl FromRow for ConductWriteup {
     fn from_row(row: &Row<'_>) -> Result<Self> {
@@ -297,6 +299,7 @@ impl FromRow for ConductWriteup {
             statement: row.get("statement")?,
             prior: row.get("prior")?,
             plan: row.get("plan")?,
+            investigation_added: row.get("investigation_added")?,
         })
     }
 }
@@ -345,6 +348,7 @@ pub struct WriteupInput {
     pub statement: String,
     pub prior: String,
     pub plan: String,
+    pub investigation_added: bool,
     /// The revision it was read at, for an edit.
     pub revision: Option<i64>,
 }
@@ -360,6 +364,7 @@ impl WriteupInput {
             "statement",
             "prior",
             "plan",
+            "investigationAdded",
         ];
         if edit {
             fields.push("revision");
@@ -379,6 +384,14 @@ impl WriteupInput {
         };
         ensure(
             tier == ConductTier::Final || final_kind.is_none(),
+            "invalid_input",
+            400,
+        )?;
+        // Older clients only send the wording, which must be kept as written.
+        let investigation_added =
+            body.get("investigationAdded").is_some() && v::boolean(body, "investigationAdded")?;
+        ensure(
+            !investigation_added || final_kind == Some(ConductFinalKind::Investigation),
             "invalid_input",
             400,
         )?;
@@ -404,6 +417,7 @@ impl WriteupInput {
             statement: section(body, "statement")?,
             prior: section(body, "prior")?,
             plan: section(body, "plan")?,
+            investigation_added,
             revision: if edit {
                 Some(v::integer(body, "revision", 1, i64::MAX)?)
             } else {
