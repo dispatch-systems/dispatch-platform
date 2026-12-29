@@ -114,6 +114,8 @@ impl Session {
     /// The browser left while the session continues, as a collection reading over
     /// HTTP does; it no longer needs memory held for it.
     pub fn browser_exited(&self) {
+        // Stop sampling this PID while the driver finishes over HTTP.
+        self.process_id.store(0, Ordering::Release);
         self.browser_exited.store(true, Ordering::Release);
         self.leave_place();
     }
