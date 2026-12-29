@@ -4,7 +4,7 @@ const HIGHWAYS = ['motorway', 'trunk'];
 const ARTERIALS = ['primary', 'secondary', 'tertiary'];
 const MINOR = ['minor', 'residential', 'unclassified'];
 
-const classes = (roads: string[]): FilterSpecification => [
+const classes = (roads: string[]): ExpressionSpecification => [
   'in',
   ['get', 'class'],
   ['literal', roads],
