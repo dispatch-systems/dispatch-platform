@@ -20,6 +20,7 @@ import type { LiveParcelDetails, LiveStop } from '../api/index.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
 import { HoverStore } from './hover.js';
+import { ReasonFilters } from './ReasonFilters.js';
 import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
 import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
@@ -31,6 +32,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [group, setGroup] = useState<Pace>();
   const [mode, setMode] = useState<FleetMode>('drivers');
   const [issueFilter, setIssueFilter] = useState<IssueFilter>('all');
+  const [reasons, setReasons] = useState<string[]>([]);
   const [pointKey, setPointKey] = useState<string>();
   const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
     opening: 0,
@@ -139,13 +141,14 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const { index, points, counts, error } = useFleetMap(
+  const { index, points, counts, reasonCounts, error } = useFleetMap(
     data,
     sample,
     mode,
     !!driver,
     normalizedQuery,
     issueFilter,
+    reasons,
   );
   const selected = pointKey ? points.find((p) => p.key === pointKey) : undefined;
   const selectPoint = useCallback((point?: FleetPoint) => setPointKey(point?.key), []);
@@ -156,6 +159,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     setQuery('');
     setPointKey(undefined);
     setIssueFilter('all');
+    setReasons([]);
     setMode(next);
   };
   const prepareRoute = detail.prepare;
@@ -235,6 +239,19 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         count={drivers.length}
         matchingPackages={counts[issueFilter]}
         matchingStops={points.length}
+        reasonFilters={
+          reasonCounts.size > 0 && (
+            <ReasonFilters
+              counts={reasonCounts}
+              selected={reasons}
+              change={(next) => {
+                hover.set(undefined);
+                setPointKey(undefined);
+                setReasons(next);
+              }}
+            />
+          )
+        }
         index={index}
         error={error}
         change={changeMode}
@@ -256,6 +273,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
               points={points}
               counts={counts}
               filter={issueFilter}
+              reasons={reasons}
               change={(kind) => {
                 setPointKey(undefined);
                 setIssueFilter(kind);

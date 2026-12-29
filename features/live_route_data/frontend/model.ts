@@ -67,6 +67,24 @@ export function stopState(s: LiveStop): StopState {
     ? 'completed'
     : 'left';
 }
+// Common reasons first, so live counts don't reshuffle the map buttons.
+export const issueNames = new Map([
+  ['BC', 'Business closed'],
+  ['UTA', 'Unable to access'],
+  ['Missing', 'Missing'],
+  ['CU', 'Customer unavailable'],
+  ['NSL', 'No secure location'],
+  ['UTL', 'Unable to locate'],
+  ['DOG', 'Dog on property'],
+  ['LF', 'Locker full'],
+  ['LI', 'Locker issue'],
+  ['OTP', 'One-time password unavailable'],
+  ['CAN', 'Cancelled'],
+  ['DAM', 'Damaged'],
+  ['BW', 'Bad weather'],
+  ['CR', 'Customer refused'],
+  ['OODT', 'Out of delivery time'],
+]);
 const ISSUE_ACRONYMS: Record<string, string> = {
   ACCESS_PROBLEM: 'UTA',
   UNABLE_TO_ACCESS: 'UTA',
@@ -266,7 +284,7 @@ export function issueCode(raw: string): string {
     .toUpperCase()
     .replace(/[^A-Z0-9]+/g, '_')
     .replace(/^_|_$/g, '');
-  return ISSUE_ACRONYMS[key] ?? formatReason(raw);
+  return ISSUE_ACRONYMS[key] ?? (issueNames.has(key) ? key : formatReason(raw));
 }
 export type IssueTag = { code: string; full: string };
 export function stopIssueTags(stop: LiveStop): IssueTag[] {

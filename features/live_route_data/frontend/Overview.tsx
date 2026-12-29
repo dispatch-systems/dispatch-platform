@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ArrowRight, MapPin, TriangleAlert, Users, X } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { useOverview, type FleetMode, type FleetView } from '../api/client.js';
@@ -11,7 +11,7 @@ import type {
 } from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
-import { formatReason, matchesDriver, states, stopState } from './model.js';
+import { formatReason, issueCode, issueNames, matchesDriver, states, stopState } from './model.js';
 
 export type FleetPoint = LiveMapStop & { driver: LiveDriver; key: string };
 const modes = ['drivers', 'all', 'issues'] as const;
@@ -96,6 +96,7 @@ export function useFleetMap(
   open: boolean,
   query: string,
   filter: IssueFilter,
+  reasons: string[],
 ) {
   const details = mode !== 'drivers' && !open;
   const local = useMemo(() => (sample ? example(sample, details) : undefined), [sample, details]);
@@ -103,7 +104,7 @@ export function useFleetMap(
   const index = local ?? result.data;
   const routes = index?.routes;
   const drivers = sample?.drivers ?? data.assignments;
-  const { points, counts } = useMemo(() => {
+  const { points, counts, reasonCounts } = useMemo(() => {
     const counts: Record<IssueFilter, number> = {
       all: 0,
       missing: 0,
@@ -113,7 +114,9 @@ export function useFleetMap(
       pickupFailed: 0,
       other: 0,
     };
-    if (!details || !routes) return { points: [], counts };
+    // Keep a selected reason clearable even if the next refresh has no matches.
+    const reasonCounts = new Map(reasons.map((code) => [code, 0]));
+    if (!details || !routes) return { points: [], counts, reasonCounts };
     const byId = new Map(drivers.map((d) => [d.id, d]));
     const pins: FleetPoint[] = [];
     for (const route of routes) {
@@ -129,16 +132,23 @@ export function useFleetMap(
             stop.address?.toLowerCase().includes(query) ||
             String(stop.number).startsWith(query.replace(/^#/, ''));
           exceptions = stop.exceptions?.filter((p) => {
+            const code = issueCode(p.reason ?? '') || categories[p.kind];
             if (
               !whole &&
               !p.tracking?.toLowerCase().includes(query) &&
+              !code.toLowerCase().includes(query) &&
+              !issueNames.get(code)?.toLowerCase().includes(query) &&
               !issueLabel(p).toLowerCase().includes(query) &&
               !p.reason?.toLowerCase().includes(query)
             )
               return false;
+            // Each group counts matches for the other group so more choices stay available.
+            const statusMatch = filter === 'all' || filter === p.kind;
+            if (statusMatch) reasonCounts.set(code, (reasonCounts.get(code) ?? 0) + 1);
+            if (reasons.length && !reasons.includes(code)) return false;
             counts.all++;
             counts[p.kind]++;
-            return filter === 'all' || filter === p.kind;
+            return statusMatch;
           });
           if (!exceptions?.length) continue;
         } else if (!matched) continue;
@@ -150,9 +160,9 @@ export function useFleetMap(
         });
       }
     }
-    return { points: pins, counts };
-  }, [routes, drivers, mode, query, details, filter]);
-  return { index, points, counts, error: result.error };
+    return { points: pins, counts, reasonCounts };
+  }, [routes, drivers, mode, query, details, filter, reasons]);
+  return { index, points, counts, reasonCounts, error: result.error };
 }
 
 export function OverviewControls({
@@ -160,6 +170,7 @@ export function OverviewControls({
   count,
   matchingPackages,
   matchingStops,
+  reasonFilters,
   index,
   error,
   change,
@@ -168,6 +179,7 @@ export function OverviewControls({
   count: number;
   matchingPackages: number;
   matchingStops: number;
+  reasonFilters: ReactNode;
   index?: LiveOverview;
   error: string;
   change: (mode: FleetMode) => void;
@@ -207,6 +219,7 @@ export function OverviewControls({
             </span>
           )}
           {coverage && <small role="status">{coverage}</small>}
+          {mode === 'issues' && reasonFilters}
         </div>
       )}
       <div className="lr-views" role="group" aria-label="Map view" data-view={mode}>
@@ -232,6 +245,7 @@ export function FleetIssues({
   points,
   counts,
   filter,
+  reasons,
   change,
   query,
   search,
@@ -242,6 +256,7 @@ export function FleetIssues({
   points: FleetPoint[];
   counts: Record<IssueFilter, number>;
   filter: IssueFilter;
+  reasons: string[];
   change: (filter: IssueFilter) => void;
   query: string;
   search: (value: string) => void;
@@ -274,7 +289,7 @@ export function FleetIssues({
             </button>
           ))}
       </div>
-      <div className="lr-scroll" key={filter + query}>
+      <div className="lr-scroll" key={JSON.stringify([filter, reasons, query])}>
         {points.map((p) => (
           <button
             className="lr-stop-row"
@@ -299,7 +314,7 @@ export function FleetIssues({
             </span>
           </button>
         ))}
-        {(!!query || filter !== 'all') && !points.length && (
+        {(!!query || filter !== 'all' || reasons.length > 0) && !points.length && (
           <div className="lr-empty">No matches</div>
         )}
       </div>
