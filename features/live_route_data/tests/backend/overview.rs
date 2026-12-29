@@ -690,7 +690,7 @@ fn viewers_share_encoded_rows_without_changing_route_json() {
         let plain = rows.iter().map(|r| &***r).collect::<Vec<_>>();
         let body = serde_json::to_vec(&plain).unwrap();
         let index = std::sync::Mutex::new(index);
-        let batch = |viewers, reuse| {
+        let batch = |viewers: usize, reuse: bool| {
             let gate = std::sync::Barrier::new(viewers + 1);
             let encode = || {
                 gate.wait();

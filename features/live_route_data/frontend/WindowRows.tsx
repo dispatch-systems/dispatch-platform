@@ -35,7 +35,7 @@ export function WindowRows<T>({
   useLayoutEffect(() => {
     const list = ref.current;
     if (!list || small) return;
-    let box = list;
+    let box: HTMLElement = list;
     const read = () => {
       const top = box.scrollTop - (box === list ? 0 : list.offsetTop);
       const height = box.clientHeight;

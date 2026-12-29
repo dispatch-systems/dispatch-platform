@@ -185,6 +185,7 @@ the dashboard read cache or browser.
   These cover 75, 150 and 400 routes of 150 stops each. The Rust test compares identical
   JSON for up to 25 concurrent encoders. Browser timings cover the click through
   observation of the total in the page. Timings are diagnostic only.
+
 - GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
   replaces the list. GPS-only changes replace just its position layer. Visibility and
   network changes cancel the wait. On return the map checks the current assignment

@@ -310,7 +310,12 @@ function useOpening(
         assignment: String(assignment),
         scope,
       });
-      void api<LiveMapRoute | null>('/api/dsp/live-route-stops?' + query, undefined, signal, 'low')
+      void api<LiveMapRoute | null>(
+        '/api/dsp/live-route-stops?' + query.toString(),
+        undefined,
+        signal,
+        'low',
+      )
         .then((route) => {
           if (!signal.aborted && route?.id === id && route.assignmentAt === assignment)
             setResult({ key, route });
