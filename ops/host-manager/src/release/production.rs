@@ -83,8 +83,8 @@ systemd-run --user --wait --collect --quiet --property=UMask=0077 --property=Run
     )
 }
 /// Reads the warnings and errors Production's service logged since `since`, seconds since the
-/// epoch, first those of a kind it hadn't logged the day before, with how many those are, when
-/// the service it runs now started and its Slack app manifest.
+/// epoch, first those of a kind it hadn't logged the day before, with how many those are and its
+/// Slack app manifest.
 fn log_script(since: i64) -> Result<String> {
     // Without a zone, so what it logged within that very second counts too.
     let at = jiff::Timestamp::from_second(since)?.strftime("%FT%T");
@@ -92,9 +92,8 @@ fn log_script(since: i64) -> Result<String> {
     Ok(format!(
         r#"set -eu -o pipefail
 {SLACK_MANIFEST}
-started=$({SERVICE_STARTED})
 journalctl --user -u dispatch-production.service --since @{from} -o cat -q --no-pager | python3 -c 'import json,sys
-manifest,started,at=sys.argv[1:]
+manifest,at=sys.argv[1:]
 known,found=set(),[]
 for line in sys.stdin:
     try:
@@ -112,7 +111,7 @@ for line in sys.stdin:
 found.sort(key=lambda each:each[0])
 levels=[event["level"] for _,event in found]
 print(json.dumps({{"warn":levels.count("warn"),"error":levels.count("error"),"new":sum(not old for old,_ in found),
-"events":[event for _,event in found[:100]],"started":started,"slackManifest":json.loads(manifest)}}))' "$manifest" "$started" {at}"#
+"events":[event for _,event in found[:100]],"slackManifest":json.loads(manifest)}}))' "$manifest" {at}"#
     ))
 }
 pub(super) fn count(n: u64, word: &str) -> String {
@@ -257,61 +256,48 @@ impl Release<'_> {
     /// Watches Production until it has run the release for ten minutes, then answers the
     /// warnings and errors its service logged since it started, and where the Slack app it makes
     /// is saved when that changed. Neither fails the release, which is already published: only a
-    /// service that didn't stay up does, once its log is told.
+    /// service that didn't stay up does, or that can't be told, whatever else goes wrong.
     pub(super) fn watch_installed(
         &self,
         prepared: &Provenance,
     ) -> Result<(Value, Option<PathBuf>)> {
-        let started = self.service_started();
-        let mut problem = self
-            .stays_well(prepared, started.as_ref().ok().copied())
-            .err()
-            .map(|error| error.to_string());
-        let answer = match started.and_then(|since| {
-            let output = self.on_production(&log_script(since)?, 120)?;
-            Ok((since, backup::reported(&output, "events")?))
-        }) {
-            Ok((since, log)) => {
-                if log["started"] != format!("@{since}") {
-                    problem.get_or_insert("its service started again meanwhile".into());
-                }
-                (
-                    self.tell_log(since, &log)?,
-                    self.changed_slack_app(&log["slackManifest"])?,
-                )
-            }
-            Err(error) => {
-                say(format!(
-                    "Production's log since the release couldn't be read: {error}. Read \
-                     `journalctl --user -u dispatch-production` there, and compare its \
-                     `dispatch-backend slack-manifest` with the one in {}",
-                    self.output.join(CHECKED).display()
-                ));
-                (json!({"problem": error.to_string()}), None)
-            }
-        };
-        match problem {
-            None => Ok(answer),
-            Some(problem) => Err(format!(
+        let failed = |problem| {
+            format!(
                 "Production installed {}, but {problem}. Find out why now. With the owner's \
                  approval, `{ROLLBACK}` on Production puts the release before back",
                 self.tag
             )
-            .into()),
+        };
+        let since = self.service_started().map_err(failed)?;
+        let watched = self.stays_well(prepared, since).map_err(failed);
+        let told = self.tell_installed(since);
+        if let (Err(_), Err(error)) = (&watched, &told) {
+            say(format!("What it logged couldn't be told: {error}"));
+        }
+        watched?;
+        told
+    }
+    /// When the service Production runs now started, seconds since the epoch. Asked again for a
+    /// minute, as ssh fails now and then.
+    fn service_started(&self) -> Result<i64> {
+        let until = self.system.monotonic() + UNWELL;
+        loop {
+            let started = self.on_production(SERVICE_STARTED, 20).and_then(|printed| {
+                let seconds = printed.strip_prefix('@').ok_or("it names none")?;
+                Ok(seconds.parse()?)
+            });
+            if started.is_ok() || self.system.monotonic() >= until {
+                return started
+                    .map_err(|e| format!("when its service started can't be read ({e})").into());
+            }
+            self.system.sleep(WATCH_POLL);
         }
     }
-    /// When the service Production runs now started, seconds since the epoch.
-    fn service_started(&self) -> Result<i64> {
-        let printed = self.on_production(SERVICE_STARTED, 60)?;
-        Ok(printed
-            .strip_prefix('@')
-            .ok_or("Production's service tells no start")?
-            .parse()?)
-    }
-    /// Asks Production how it does until it has run the release, from `started` when that's
-    /// known, for ten minutes. Refused once it goes a minute without answering well.
-    fn stays_well(&self, prepared: &Provenance, started: Option<i64>) -> Result<()> {
-        let ran = started.map_or(0.0, |at| (self.system.now() - at as f64).max(0.0));
+    /// Asks Production how it does until it has run the release, from `since`, for ten minutes.
+    /// Refused once it goes a minute without answering well, or when its service has started
+    /// again by the end.
+    fn stays_well(&self, prepared: &Provenance, since: i64) -> Result<()> {
+        let ran = (self.system.now() - since as f64).max(0.0);
         let left = WATCHED.saturating_sub(Duration::from_secs_f64(ran));
         if left.is_zero() {
             return Ok(());
@@ -320,21 +306,50 @@ impl Release<'_> {
             "Production runs {}; watching it for ten minutes",
             self.tag
         ));
-        let end = self.system.monotonic() + left;
         let mut well = self.system.monotonic();
+        let end = well + left;
         loop {
+            let answered = self.installed(prepared).is_some();
+            // Once it answered or gave up, which can take a while: an outage lasts until then,
+            // and one of a minute counts though it has just ended.
             let now = self.system.monotonic();
-            if self.installed(prepared).is_some() {
-                well = now;
-            }
             require(
                 now - well < UNWELL,
-                "it hasn't answered as ready with this release for a minute",
+                "it went a minute without answering as ready with this release",
             )?;
-            if now >= end && well == now {
-                return Ok(());
+            if answered {
+                well = now;
+                if now >= end {
+                    break;
+                }
             }
             self.system.sleep(WATCH_POLL);
+        }
+        require(
+            self.service_started()? == since,
+            "its service started again meanwhile",
+        )
+    }
+    /// Says what Production's service logged since `since`, and saves the Slack app it makes when
+    /// that changed. A log that can't be read is only said.
+    fn tell_installed(&self, since: i64) -> Result<(Value, Option<PathBuf>)> {
+        let read = log_script(since)
+            .and_then(|script| self.on_production(&script, 120))
+            .and_then(|output| backup::reported(&output, "events"));
+        match read {
+            Ok(log) => Ok((
+                self.tell_log(since, &log)?,
+                self.changed_slack_app(&log["slackManifest"])?,
+            )),
+            Err(error) => {
+                say(format!(
+                    "Production's log since the release couldn't be read: {error}. Read \
+                     `journalctl --user -u dispatch-production` there, and compare its \
+                     `dispatch-backend slack-manifest` with the one in {}",
+                    self.output.join(CHECKED).display()
+                ));
+                Ok((json!({"problem": error.to_string()}), None))
+            }
         }
     }
     /// Says what Production's service logged since `since`, when it started the release, each

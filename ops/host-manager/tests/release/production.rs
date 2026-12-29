@@ -121,9 +121,10 @@ fn production_is_watched_for_ten_minutes_and_warnings_of_a_new_kind_come_first()
         known.clone(),
         new.clone(),
     ]);
-    // Its tunnel drops a request now and then.
+    // Its tunnel drops a request now and then, and ssh fails once.
     let second = Duration::from_secs;
-    f.system.outage.set(Some((second(200), second(245))));
+    f.system.outage.set(Some((second(200), second(225))));
+    f.system.fail("started");
     let release = f.release();
     io::private_directory(&release.directory).unwrap();
     fs::write(&release.notes, "Notes").unwrap();
@@ -161,17 +162,43 @@ fn production_is_watched_for_ten_minutes_and_warnings_of_a_new_kind_come_first()
 fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_changes_nothing() {
     let second = Duration::from_secs;
     for (case, message) in [
-        ("outage", "hasn't answered as ready"),
+        ("outage", "went a minute without answering"),
+        // Over before the next time it's asked, with each time it was asked timing out.
+        ("a minute's outage", "went a minute without answering"),
         ("restart", "its service started again"),
+        // Whatever else fails then: reading its log, or saving the Slack app it makes.
+        ("restart and no log", "its service started again"),
+        ("outage and no Slack app", "went a minute without answering"),
+        ("untold", "when its service started can't be read"),
+        (
+            "untold at the end",
+            "when its service started can't be read",
+        ),
     ] {
         let f = Fixture::new();
-        match case {
-            "outage" => f.system.outage.set(Some((second(300), second(900)))),
-            _ => f.system.started.set((NOW, NOW + 120)),
-        }
+        let outage =
+            |from: u64, until: u64| f.system.outage.set(Some((second(from), second(until))));
         let release = f.release();
         io::private_directory(&release.directory).unwrap();
         fs::write(&release.notes, "Notes").unwrap();
+        // Where the Slack app is saved, in the way when it's a folder.
+        let slack = release.directory.join("v1.0.0-slack-manifest.json");
+        match case {
+            "outage" => outage(300, 900),
+            "a minute's outage" => outage(300, 355),
+            "restart" => f.system.restarted.set(Some(second(120))),
+            "restart and no log" => {
+                f.system.restarted.set(Some(second(120)));
+                f.system.fail("log");
+            }
+            "outage and no Slack app" => {
+                outage(300, 900);
+                f.system.slack.borrow_mut().1 = json!({"changed":true});
+                fs::create_dir(&slack).unwrap();
+            }
+            "untold" => f.system.untold.set(Some(second(0))),
+            _ => f.system.untold.set(Some(second(400))),
+        }
         let error = release
             .execute(Stage::Publish, None)
             .unwrap_err()
@@ -192,11 +219,14 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
                 .any(|c| c[0] == "ssh" && c.last().unwrap().contains("--rollback"))
         );
         // Told as soon as it's plain, and run again once it's well, the release completes.
-        if case == "outage" {
-            assert!(f.system.elapsed.get() < second(400));
+        if case.contains("outage") {
+            assert!(f.system.elapsed.get() < second(400), "{case}");
         }
         f.system.outage.set(None);
-        f.system.started.set((NOW + 120, NOW + 120));
+        f.system.untold.set(None);
+        if slack.exists() {
+            fs::remove_dir(&slack).unwrap();
+        }
         let result = release.execute(Stage::Publish, None).unwrap();
         assert_eq!(result["stage"], "complete");
         assert_eq!(f.system.count(&["gh", "release", "create"]), 1);
