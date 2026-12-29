@@ -510,7 +510,7 @@ pub(crate) async fn stop_details(
     }
 }
 
-/// One worker fills requested fleet views and captures tote labels before
+/// One worker prepares both fleet views and captures tote labels before
 /// Cortex clears them. Both yield to interactive opens and account cooldown.
 fn start_scan(state: Arc<State>, dsp: String, day: Arc<Day>) {
     let mut scan = day.scan.lock().expect("background scan");
@@ -521,8 +521,11 @@ fn start_scan(state: Arc<State>, dsp: String, day: Arc<Day>) {
     scan.running = true;
     drop(scan);
     tokio::spawn(async move {
+        // Local fixtures serve explicit requests only. The scheduled reader
+        // also prepares the fleet and captures totes without a viewer.
+        let scheduled = !state.config.fixture;
         loop {
-            scan_routes(&state, &dsp, &day).await;
+            scan_routes(&state, &dsp, &day, scheduled).await;
             let mut scan = day.scan.lock().expect("background scan");
             if !std::mem::take(&mut scan.requested) {
                 scan.running = false;
@@ -541,7 +544,7 @@ fn bg_authorized(
     transporter: &str,
 ) -> Result<()> {
     ensure(
-        db.feature_enabled(dsp, SWITCH)?,
+        crate::enabled(db, dsp)? && db.feature_enabled(dsp, SWITCH)?,
         "live_routes_unavailable",
         503,
     )?;
@@ -556,7 +559,7 @@ fn bg_authorized(
     ensure(same_route, "live_routes_unavailable", 503)
 }
 
-async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
+async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>, scheduled: bool) {
     loop {
         if day.interactive_waiters.load(Ordering::Acquire) > 0 {
             return;
@@ -565,40 +568,29 @@ async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>) {
             Some(r) => r,
             None => return,
         };
-        // One queue per DSP. Finish filling the map before spending turns
-        // on optional parcel enrichment. No turn is held during pacing.
-        let next = day.scan.lock().expect("background scan").next_fleet_read;
-        let work = roster
-            .overview
-            .lock()
-            .expect("stop overview")
-            .work(&roster.drivers, next);
-        let (driver, viewer) =
-            match work {
-                Some(overview::Work::Wait(at)) => {
-                    tokio::time::sleep_until(at).await;
-                    continue;
-                }
-                Some(overview::Work::Read(driver, viewer)) => (driver, Some(viewer)),
-                None => {
-                    if !roster.shift.has_room() || state.config.fixture {
-                        return;
-                    }
-                    let Some(driver) = roster.drivers.iter().find(|d| {
-                        d.shown.total > d.shown.completed && d.enrichment.due(d.readiness)
-                    }) else {
-                        return;
-                    };
-                    (driver, None)
-                }
-            };
-        // Keep the turn through recording each answer. Foreground requests
-        // interrupt the network step and the final waiter restarts the scan.
+        // Reserve work only when the DSP turn is available. Foreground
+        // requests interrupt the network step and restart the scan on exit.
         let Ok(turn) = day.turn.try_lock() else {
             return;
         };
-        let filling = viewer.is_some();
-        let outcome = snapshot_one_route(state, dsp, day, &roster, driver, viewer).await;
+        let next = day.scan.lock().expect("background scan").next_fleet_read;
+        let work = roster.overview.lock().expect("stop overview").work(
+            &roster.drivers,
+            next,
+            scheduled.then_some(&roster.shift),
+        );
+        let (driver, demand) = match work {
+            Some(overview::Work::Wait(at)) => {
+                drop(turn);
+                tokio::time::sleep_until(at).await;
+                continue;
+            }
+            Some(overview::Work::Read(driver, demand)) => (driver, Some(demand)),
+            Some(overview::Work::Totes(driver)) => (driver, None),
+            None => return,
+        };
+        let filling = demand.is_some();
+        let outcome = snapshot_one_route(state, dsp, day, &roster, driver, demand).await;
         if filling {
             // Admission can take longer than the gap. Count from completion,
             // even if a new poll replaces the roster or a click interrupts us.
@@ -669,9 +661,13 @@ async fn snapshot_one_route(
     day: &Arc<Day>,
     roster: &Arc<Roster>,
     driver: &shape::Driver,
-    viewer: Option<Arc<overview::Viewer>>,
+    demand: Option<overview::Demand>,
 ) -> SnapshotOutcome {
-    let filling = viewer.is_some();
+    let filling = demand.is_some();
+    let viewer = match demand {
+        Some(overview::Demand::Viewed(viewer)) => Some(viewer),
+        Some(overview::Demand::Scheduled) | None => None,
+    };
     let route_id = driver.id();
     let transporter = driver.transporter.as_str();
     let check = {

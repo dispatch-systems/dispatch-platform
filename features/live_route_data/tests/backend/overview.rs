@@ -3,8 +3,195 @@ use crate::backend::map::shape;
 use dispatch_cortex::routes;
 use serde_json::json;
 
-#[tokio::test(start_paused = true)]
-async fn a_partial_fleet_fills_past_the_detail_limit_and_rechecks_only_changed_loads() {
+#[tokio::test]
+async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itineraries() {
+    use crate::backend::{
+        map::{Day, Publication, scan_routes},
+        reader::tests::{read_live, response, stand_in_with},
+    };
+    use dispatch_core::{
+        accounts::{SessionLifetime, SignIn},
+        db,
+        foundation::{clock, config::Site},
+        testing,
+    };
+    let (_root, mut store, dsp, _) = read_live();
+    let owner = testing::platform_owner(&store);
+    store.set_feature(&dsp, SWITCH, true, &owner).unwrap();
+    let hour = clock::local(&jiff::tz::TimeZone::UTC, db::now()).hour();
+    let zone = format!("Etc/GMT{:+}", i32::from(hour) - 11);
+    testing::set_dsp(&store, &dsp, "Fixture Logistics", &zone).unwrap();
+    let request = dispatch_routes::live_request(&store, &dsp).unwrap();
+    let sample = routes::fixture(&request).unwrap();
+    // Both routes have finished, so tote capture alone would never read them.
+    let itinerary = |i: usize| {
+        response(200, None, &sample.itineraries[i].detail.text().unwrap())
+            .replace("text/html", "application/json")
+    };
+    let key = response(
+        200,
+        None,
+        r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#,
+    );
+    let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
+    let (session, server) =
+        stand_in_with(vec![key.clone(), itinerary(1), itinerary(0)], move |req| {
+            if req.contains("itineraryId=") {
+                sent.send(req.to_owned()).unwrap();
+            }
+        })
+        .await;
+    store.config.fixture_url = Some(session.origin.clone());
+    let state = State::new(store.config.clone()).unwrap();
+    let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
+    let revision = store
+        .readable_revision(&dsp, dispatch_cortex::PROVIDER)
+        .unwrap()
+        .unwrap();
+    let day = Arc::new(Day::default());
+    let native = routes::Native::new(&session).unwrap();
+    Publication::prepare(
+        &reading,
+        &day,
+        &sample.lists,
+        revision,
+        request.clone(),
+        Some(&native),
+    )
+    .publish(&dsp);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        scan_routes(&state, &dsp, &day, true),
+    )
+    .await
+    .unwrap();
+    assert!(
+        requests
+            .try_recv()
+            .unwrap()
+            .contains("itineraryId=itinerary-2")
+    );
+    assert!(
+        requests
+            .try_recv()
+            .unwrap()
+            .contains("itineraryId=itinerary-1")
+    );
+    server.await.unwrap();
+
+    // The first viewer arrives after the stand-in is gone.
+    let raw = state
+        .login(
+            SignIn {
+                email: "owner@example.test".into(),
+                password: "test-password-long".into(),
+                ..Default::default()
+            },
+            SessionLifetime::Standard,
+            Site::Admin,
+        )
+        .await
+        .unwrap()
+        .session;
+    let auth = store.authenticate(&raw, &Site::Admin).unwrap();
+    let member = store.context(&auth, &dsp, "live_route_data.view").unwrap();
+    for view in ["all", "issues"] {
+        let answer = read(&store, &state, &member, view, None, false).unwrap();
+        assert_eq!(answer.loaded, 2);
+        assert!(!answer.refreshing);
+        assert_eq!(answer.package_issues, 1);
+        let stops = answer.routes.unwrap().into_iter().flat_map(|r| r.stops);
+        if view == "all" {
+            assert_eq!(
+                stops.count(),
+                answer.left + answer.completed + answer.issues
+            );
+        } else {
+            assert_eq!(stops.flat_map(|s| s.exceptions.unwrap()).count(), 1);
+        }
+    }
+
+    // A replacement has pending tote work. If its itinerary fails validation,
+    // falling through to tote capture must not repeat that same provider call.
+    let mut lists = sample.lists;
+    lists.finished_at += 1;
+    let first = &mut lists.summaries["itinerarySummaries"][0];
+    first["transporterId"] = json!("replacement");
+    first["stopProgress"]["completed"] = json!(0);
+    let (session, server) = stand_in_with(vec![key.clone(), itinerary(0)], |_| {}).await;
+    let mut native = routes::Native::new(&session).unwrap();
+    native.measure_into(&day.traffic);
+    Publication::prepare(
+        &reading,
+        &day,
+        &lists,
+        revision,
+        request.clone(),
+        Some(&native),
+    )
+    .publish(&dsp);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        scan_routes(&state, &dsp, &day, true),
+    )
+    .await
+    .unwrap();
+    let counts: HashMap<_, _> = day.traffic.take().into_iter().collect();
+    assert_eq!(counts["itinerary_requests"], 1);
+    server.await.unwrap();
+    assert_eq!(
+        read(&store, &state, &member, "drivers", None, false)
+            .unwrap()
+            .loaded,
+        1
+    );
+
+    // A good itinerary that no longer fits on the map can still supply its
+    // pending parcel queries. Capture the tote before delivery clears it.
+    lists.finished_at += 1;
+    lists.summaries["itinerarySummaries"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    lists.summaries["itinerarySummaries"][0]["transporterId"] = json!("driver-1");
+    let mut pending: serde_json::Value =
+        serde_json::from_str(&sample.itineraries[0].detail.text().unwrap()).unwrap();
+    pending["itineraryDetails"]["rmsRouteId"] = json!("rms-1");
+    let task = &mut pending["itineraryDetails"]["stops"][1]["tasks"][0];
+    task["taskState"] = json!("YOU_ARE_NEXT");
+    task["executionStatus"] = json!("PENDING");
+    let parcel = json!({"trDetails": [{"trId":"ref-3", "bagName":"Yellow 427"}]});
+    let reply = |data: serde_json::Value| {
+        response(200, None, &data.to_string()).replace("text/html", "application/json")
+    };
+    let (session, server) = stand_in_with(vec![key, reply(pending), reply(parcel)], |_| {}).await;
+    let mut native = routes::Native::new(&session).unwrap();
+    native.measure_into(&day.traffic);
+    Publication::prepare(&reading, &day, &lists, revision, request, Some(&native)).publish(&dsp);
+    let roster = day.latest.lock().unwrap().clone().unwrap();
+    roster.overview.lock().unwrap().counts[0] = MAX_STOPS;
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        scan_routes(&state, &dsp, &day, true),
+    )
+    .await
+    .unwrap();
+    let counts: HashMap<_, _> = day.traffic.take().into_iter().collect();
+    assert_eq!(counts["itinerary_requests"], 1);
+    assert_eq!(counts["task_requests"], 1);
+    server.await.unwrap();
+    assert_eq!(
+        roster
+            .shift
+            .lookup(None, Some("TBA000000000001"))
+            .tote
+            .as_deref(),
+        Some("Yellow 427")
+    );
+    assert!(roster.overview.lock().unwrap().routes.is_empty());
+}
+
+fn fleet(size: usize) -> (routes::Lists, LiveRouteDetail) {
     let mut sample = routes::fixture(&routes::Request {
         collection: routes::Collection::Routes,
         mode: routes::Mode::Snapshot,
@@ -19,37 +206,260 @@ async fn a_partial_fleet_fills_past_the_detail_limit_and_rechecks_only_changed_l
     .unwrap();
     let lists = &mut sample.lists;
     let template = lists.summaries["itinerarySummaries"][0].clone();
-    lists.summaries["itinerarySummaries"] = (0..69)
+    lists.summaries["itinerarySummaries"] = (0..size)
         .map(|n| {
             let mut row = template.clone();
             row["itineraryId"] = json!(format!("route-{n}"));
             row["transporterId"] = json!(format!("driver-{n}"));
+            row["packageSummary"] = json!({"MISSING": u32::from(n == size - 1)});
             row
         })
         .collect::<serde_json::Value>();
-    let drivers = shape::drivers(lists).0;
-    let mut detail = shape::detail(sample.itineraries.pop().unwrap(), 1, &Default::default())
+    let detail = shape::detail(sample.itineraries.pop().unwrap(), 1, &Default::default())
         .unwrap()
         .detail;
-    detail.stops = vec![detail.stops[0].clone(); 139];
+    (sample.lists, detail)
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_failed_itineraries_leave_a_turn_for_untried_routes_across_polls() {
+    let shift = ShiftCache::default();
+    let (mut lists, mut detail) = fleet(6);
+    for n in 0..5 {
+        lists.summaries["itinerarySummaries"][n]["packageSummary"]["MISSING"] = json!(1);
+    }
+    lists.summaries["itinerarySummaries"][5]["packageSummary"]["MISSING"] = json!(0);
+    lists.summaries["itinerarySummaries"][5]["stopProgress"]["completed"] = json!(0);
+    let drivers = shape::drivers(&lists).0;
     let mut index = Index::default();
-    detail.id = drivers[0].id().into();
-    index.remember(&detail, drivers[0].shown.assignment_at);
-    assert!(index.work(&drivers, None).is_none(), "no viewer");
-    for _ in 1..69 {
-        let d = index.candidate(&drivers, Instant::now()).unwrap();
-        detail.id = d.id().into();
-        index.remember(&detail, d.shown.assignment_at);
+    for n in 0..5 {
+        let Some(Work::Read(driver, _)) = index.work(&drivers, None, Some(&shift)) else {
+            panic!("expected an itinerary");
+        };
+        assert_eq!(driver.id(), format!("route-{n}"));
+        // No projection is saved for an invalid reply.
+        tokio::time::advance(Duration::from_secs(4) + SPACING).await;
+    }
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let mut next = Index::default();
+    next.inherit(&index, &drivers, &old);
+    for poll in [&mut index, &mut next] {
+        let Some(Work::Read(driver, _)) = poll.work(&drivers, None, Some(&shift)) else {
+            panic!("untried route must get a turn");
+        };
+        assert_eq!(driver.id(), "route-5");
+        detail.id = driver.id().into();
+        poll.remember(&detail, driver.shown.assignment_at);
+    }
+    let Some(Work::Totes(driver)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("totes on the healthy route must get a turn before retries");
+    };
+    assert_eq!(driver.id(), "route-5");
+    driver.enrichment.complete();
+    assert!(index.work(&drivers, None, Some(&shift)).is_none());
+    let Some(Work::Read(driver, _)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("retry due in next poll");
+    };
+    assert_eq!(driver.id(), "route-0");
+
+    // Another failed retry must also leave room for a healthy refresh.
+    tokio::time::advance(RECHECK).await;
+    let mut later = Index::default();
+    later.inherit(&next, &drivers, &old);
+    for id in ["route-5", "route-1"] {
+        let Some(Work::Read(driver, _)) = later.work(&drivers, None, Some(&shift)) else {
+            panic!("expected {id} to get a turn");
+        };
+        assert_eq!(driver.id(), id);
+        detail.id = id.into();
+        later.remember(&detail, driver.shown.assignment_at);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_and_totes_get_turns_even_when_refreshes_never_run_out() {
+    let (lists, mut detail) = fleet(73);
+    let mut drivers = shape::drivers(&lists).0;
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let shift = ShiftCache::default();
+    let mut index = Index::default();
+    // Twelve reads per minute. One sweep outlasts the five-minute recheck,
+    // so routine refreshes are already due when the first sweep finishes.
+    for attempt in 0..146 {
+        if attempt > 0 && attempt % 12 == 0 {
+            let mut next = Index::default();
+            next.inherit(&index, &drivers, &old);
+            index = next;
+        }
+        let Some(Work::Read(driver, Demand::Scheduled)) = index.work(&drivers, None, Some(&shift))
+        else {
+            panic!("expected a scheduled read at attempt {attempt}");
+        };
+        tokio::time::advance(Duration::from_millis(4500)).await;
+        if attempt == 0 {
+            assert_eq!(driver.id(), "route-72"); // One invalid reply.
+        } else {
+            detail.id = driver.id().into();
+            index.remember(&detail, driver.shown.assignment_at);
+            if index.routes.len() == 73 {
+                break;
+            }
+        }
         tokio::time::advance(SPACING).await;
     }
-    assert_eq!(index.routes.len(), 69);
-    assert_eq!(index.counts, [0, 0, 69 * 139]);
-    assert!(index.candidate(&drivers, Instant::now()).is_none());
+    assert_eq!(index.routes.len(), 73, "incomplete after two sweeps");
+
+    // The backlog is still there when a parcel needs tote capture.
+    drivers[0].shown.completed = 0;
+    let Some(Work::Read(driver, _)) = index.work(&drivers, None, Some(&shift)) else {
+        panic!("expected a refresh after recovery");
+    };
+    detail.id = driver.id().into();
+    index.remember(&detail, driver.shown.assignment_at);
+    assert!(index.candidate(&drivers, Instant::now(), false).is_some());
+    assert!(
+        matches!(index.work(&drivers, None, Some(&shift)), Some(Work::Totes(d)) if d.id() == "route-0")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sweep_longer_than_expiry_reaches_every_load_and_gives_totes_a_turn() {
+    let (mut lists, mut detail) = fleet(144);
+    lists.summaries["itinerarySummaries"][143]["packageSummary"]["MISSING"] = json!(0);
+    lists.summaries["itinerarySummaries"][0]["stopProgress"]["completed"] = json!(0);
+    let drivers = shape::drivers(&lists).0;
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let shift = ShiftCache::default();
+    let mut index = Index::default();
+    let mut seen = std::collections::HashSet::new();
+    // At twelve successful reads per minute, the first results expire
+    // before the last minute of this sweep.
+    for minute in 0..12 {
+        if minute > 0 {
+            let mut next = Index::default();
+            next.inherit(&index, &drivers, &old);
+            index = next;
+        }
+        for _ in 0..12 {
+            let Some(Work::Read(driver, _)) = index.work(&drivers, None, Some(&shift)) else {
+                panic!("expected an untried route");
+            };
+            seen.insert(driver.id());
+            tokio::time::advance(Duration::from_millis(4500)).await;
+            detail.id = driver.id().into();
+            index.remember(&detail, driver.shown.assignment_at);
+            if driver.id() == "route-0" {
+                driver.enrichment.remember(
+                    Some("document".into()),
+                    vec![shape::StopTaskRef {
+                        parcel_id: "parcel".into(),
+                        query: Some(routes::TaskDetailQuery {
+                            tr_id: "parcel".into(),
+                            task_type: "DROP_OFF".into(),
+                        }),
+                        tracking: None,
+                        delivered: false,
+                    }],
+                    driver.readiness,
+                    &shift,
+                );
+            }
+            tokio::time::advance(SPACING).await;
+        }
+    }
+    assert_eq!(seen.len(), 144);
+    let mut next = Index::default();
+    next.inherit(&index, &drivers, &old);
+    assert_eq!(next.routes.len(), 120);
+    assert!(!next.routes.contains_key("route-0"));
+    let Some(Work::Totes(driver)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("expected a tote turn before reloading expired routes");
+    };
+    assert_eq!(driver.id(), "route-0");
+    driver.enrichment.complete();
+    let Some(Work::Read(driver, _)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("expected the oldest expired route");
+    };
+    assert_eq!(driver.id(), "route-0");
+}
+
+#[tokio::test(start_paused = true)]
+async fn changed_exceptions_are_refreshed_before_older_progress() {
+    let shift = ShiftCache::default();
+    let (mut lists, mut detail) = fleet(3);
+    let drivers = shape::drivers(&lists).0;
+    let mut index = Index::default();
+    for n in [0, 2, 1] {
+        if n == 1 {
+            tokio::time::advance(IDLE_PROGRESS).await;
+        }
+        detail.id = drivers[n].id().into();
+        index.remember(&detail, drivers[n].shown.assignment_at);
+    }
+    tokio::time::advance(CHANGED).await;
+    let old: HashMap<_, _> = drivers.iter().map(|d| (d.id(), d)).collect();
+    let rows = &mut lists.summaries["itinerarySummaries"];
+    rows[0]["packageSummary"]["DELIVERED"] = json!(1);
+    rows[1]["packageSummary"]["MISSING"] = json!(1);
+    rows[2]["packageSummary"]["DELIVERED"] = json!(1);
+    let mut current = shape::drivers(&lists).0;
+    for d in &mut current {
+        d.inherit_enrichment(old[d.id()]);
+    }
+    let mut next = Index::default();
+    next.inherit(&index, &current, &old);
+    for id in ["route-1", "route-2", "route-0"] {
+        let Some(Work::Read(driver, _)) = next.work(&current, None, Some(&shift)) else {
+            panic!("missing refresh for {id}");
+        };
+        assert_eq!(driver.id(), id);
+        detail.id = id.into();
+        next.remember(&detail, driver.shown.assignment_at);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scheduled_fleet_is_ready_before_the_first_view_and_rechecks_changed_loads() {
+    let shift = ShiftCache::default();
+    let (mut lists, mut detail) = fleet(73);
+    let lists = &mut lists;
+    let drivers = shape::drivers(lists).0;
+    detail.stops = vec![detail.stops[0].clone(); 139];
+    let mut index = Index::default();
+    // Two routes were already opened. No dispatcher has opened either fleet tab.
+    for d in &drivers[..2] {
+        detail.id = d.id().into();
+        index.remember(&detail, d.shown.assignment_at);
+    }
+    assert!(index.work(&drivers, None, None).is_none(), "unscheduled");
+    for read in 0..71 {
+        let Some(Work::Read(d, Demand::Scheduled)) = index.work(&drivers, None, Some(&shift))
+        else {
+            panic!("missing scheduled read {read}");
+        };
+        if read == 0 {
+            assert_eq!(d.id(), "route-72", "reported issues first");
+        }
+        detail.id = d.id().into();
+        index.remember(&detail, d.shown.assignment_at);
+        if read == 0 {
+            let until = Instant::now() + SPACING;
+            assert!(
+                matches!(index.work(&drivers, Some(until), Some(&shift)), Some(Work::Wait(at)) if at == until)
+            );
+        }
+        tokio::time::advance(SPACING).await;
+    }
+    assert_eq!(index.routes.len(), 73);
+    assert_eq!(index.counts, [0, 0, 73 * 139]);
+    assert!(index.work(&drivers, None, Some(&shift)).is_none());
+    assert!(index.candidate(&drivers, Instant::now(), true).is_none());
 
     let old: HashMap<_, _> = drivers.iter().map(|d| (d.id(), d)).collect();
     lists.summaries["itinerarySummaries"][0]["packageSummary"]["MISSING"] = json!(1);
     lists.summaries["itinerarySummaries"][1]["totalPackages"] = json!(5);
     lists.summaries["itinerarySummaries"][2]["transporterId"] = json!("replacement");
+    lists.summaries["itinerarySummaries"][3]["packageSummary"]["DELIVERED"] = json!(9);
     let mut next = shape::drivers(lists).0;
     for d in &mut next {
         let before = old[d.id()];
@@ -59,24 +469,42 @@ async fn a_partial_fleet_fills_past_the_detail_limit_and_rechecks_only_changed_l
     }
     let mut refreshed = Index::default();
     refreshed.inherit(&index, &next, &old);
-    assert_eq!(refreshed.routes.len(), 67);
+    assert_eq!(refreshed.routes.len(), 71);
     for _ in 0..2 {
-        let d = refreshed.candidate(&next, Instant::now()).unwrap();
+        let Some(Work::Read(d, Demand::Scheduled)) = refreshed.work(&next, None, Some(&shift))
+        else {
+            panic!("changed load not scheduled");
+        };
         assert!(matches!(d.id(), "route-1" | "route-2"));
         detail.id = d.id().into();
         refreshed.remember(&detail, d.shown.assignment_at);
     }
     assert_eq!(
-        refreshed.candidate(&next, Instant::now()).unwrap().id(),
+        refreshed
+            .candidate(&next, Instant::now(), false)
+            .unwrap()
+            .id(),
         "route-0"
     );
     // The previous poll's in-flight read arrives after the new missing package
     // was reported. It must not suppress the next changed-route check.
     detail.id = "route-0".into();
     refreshed.forward(&detail, old["route-0"], &next[0]);
+    // A changed issue count is urgent, ordinary delivery progress can wait while idle.
+    assert!(refreshed.candidate(&next, Instant::now(), false).is_none());
+    assert_eq!(
+        refreshed
+            .candidate(&next, Instant::now(), true)
+            .map(Driver::id),
+        Some("route-3")
+    );
+    detail.id = "route-3".into();
+    refreshed.remember(&detail, next[3].shown.assignment_at);
     tokio::time::advance(CHANGED).await;
     assert_eq!(
-        refreshed.candidate(&next, Instant::now()).map(Driver::id),
+        refreshed
+            .candidate(&next, Instant::now(), true)
+            .map(Driver::id),
         Some("route-0")
     );
     tokio::time::advance(EXPIRE).await;
