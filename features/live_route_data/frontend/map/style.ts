@@ -6,6 +6,7 @@ import type {
   VectorSourceSpecification,
 } from 'maplibre-gl';
 import type { MapOverlay } from '../../api/index.js';
+import { highwayNumbers, roadLayers, slateStreetNames } from './roads.js';
 import { interFontUrl, matchesEdition, overlaySource } from './tiles.js';
 
 const SOURCE = 'streets';
@@ -81,8 +82,6 @@ const PARK_CLASSES = [
   'playground',
   'farmland',
 ];
-const MAJOR_ROADS = ['motorway', 'trunk', 'primary', 'secondary', 'tertiary'];
-const MINOR_ROADS = ['minor', 'residential', 'unclassified'];
 
 const parkFilter: FilterSpecification = ['in', ['get', 'class'], ['literal', PARK_CLASSES]];
 const nonParkFilter: FilterSpecification = ['!', parkFilter];
@@ -376,6 +375,42 @@ function markerLayers(dark: boolean): LayerSpecification[] {
   ];
 }
 
+const palettes = {
+  light: {
+    bg: '#eef2f6',
+    land: '#eceff3',
+    park: '#d8eadc',
+    water: '#b6d9f7',
+    building: '#dce2e9',
+    city: '#394c65',
+    placeHalo: '#f5f8fcee',
+    street: '#516071',
+    streetHalo: '#fffffff0',
+  },
+  dark: {
+    bg: '#1e2b3c',
+    land: '#1b2535',
+    park: '#17392f',
+    water: '#103454',
+    building: '#303e51',
+    city: '#e0e8f4',
+    placeHalo: '#172333ee',
+    street: '#d1dbe9',
+    streetHalo: '#213045ed',
+  },
+  slate: {
+    bg: '#202933',
+    land: '#262f3b',
+    park: '#223633',
+    water: '#0b1e30',
+    building: '#344153',
+    city: '#f3f7ff',
+    placeHalo: '#202936',
+    street: '#c3cedb',
+    streetHalo: '#202936',
+  },
+};
+
 export function emptyStyle(
   dark: boolean,
   markers: MarkerCollection = EMPTY_GEOJSON,
@@ -394,7 +429,7 @@ export function emptyStyle(
       {
         id: 'background',
         type: 'background',
-        paint: { 'background-color': dark ? '#1e2b3c' : '#eef2f6' },
+        paint: { 'background-color': dark ? palettes.slate.bg : palettes.light.bg },
       },
       ...markerLayers(dark),
     ],
@@ -424,7 +459,7 @@ function numberLabels(source: string, dark: boolean): LayerSpecification {
 }
 
 export function streetStyle(
-  dark: boolean,
+  theme: keyof typeof palettes,
   source: VectorSourceSpecification,
   markers: MarkerCollection = EMPTY_GEOJSON,
   active: MarkerCollection = EMPTY_GEOJSON,
@@ -434,16 +469,9 @@ export function streetStyle(
 ): StyleSpecification {
   const supplement =
     addition && matchesEdition(addition, source.tiles?.[0] ?? '') ? addition : null;
-  const bg = dark ? '#1e2b3c' : '#eef2f6';
-  const land = dark ? '#1b2535' : '#eceff3';
-  const park = dark ? '#17392f' : '#d8eadc';
-  const water = dark ? '#103454' : '#b6d9f7';
-  const building = dark ? '#303e51' : '#dce2e9';
-  const roadColor = dark ? '#435269' : '#ffffff';
-  const majorColor = dark ? '#5b6b80' : '#fff9eb';
-  const outline = dark ? '#131e2f' : '#ced5df';
-  const placeHalo = dark ? '#172333ee' : '#f5f8fcee';
-  const streetHalo = dark ? '#213045ed' : '#fffffff0';
+  const dark = theme !== 'light';
+  const slate = theme === 'slate';
+  const { bg, land, park, water, building, city, placeHalo, street, streetHalo } = palettes[theme];
 
   const layers: LayerSpecification[] = [
     { id: 'background', type: 'background', paint: { 'background-color': bg } },
@@ -524,150 +552,7 @@ export function streetStyle(
       filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]],
       paint: { 'line-color': dark ? '#808da2' : '#929fb3', 'line-width': 1.5 },
     },
-    {
-      id: 'highway-overview',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 4.7,
-      maxzoom: 9,
-      filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]],
-      paint: { 'line-color': dark ? '#3c4c63' : '#ffffff', 'line-width': 1.3 },
-    },
-    {
-      id: 'road-service-casing',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 14.6,
-      filter: ['==', ['get', 'class'], 'service'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': outline,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 3.2, 17, 7.5, 20, 26],
-      },
-    },
-    {
-      id: 'road-service',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 14.6,
-      filter: ['==', ['get', 'class'], 'service'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': roadColor,
-        'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14.6, 1.5, 17, 5.8, 20, 24],
-      },
-    },
-    {
-      id: 'road-minor-casing',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 9,
-      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': outline,
-        'line-width': [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          9,
-          3.5,
-          13,
-          4.2,
-          15,
-          7.2,
-          17,
-          18,
-          19.5,
-          44,
-        ],
-      },
-    },
-    {
-      id: 'road-minor',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 9,
-      filter: ['in', ['get', 'class'], ['literal', MINOR_ROADS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': roadColor,
-        'line-width': [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          9,
-          2,
-          13,
-          2.6,
-          15,
-          5.5,
-          17,
-          16.2,
-          19.5,
-          42,
-        ],
-      },
-    },
-    {
-      id: 'road-major-casing',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 9,
-      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': outline,
-        'line-width': [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          9,
-          5.7,
-          13,
-          6.8,
-          15,
-          11.2,
-          17,
-          27,
-          19,
-          44,
-        ],
-      },
-    },
-    {
-      id: 'road-major',
-      type: 'line',
-      source: SOURCE,
-      'source-layer': 'transportation',
-      minzoom: 9,
-      filter: ['in', ['get', 'class'], ['literal', MAJOR_ROADS]],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': majorColor,
-        'line-width': [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          9,
-          4,
-          13,
-          5.1,
-          15,
-          9.5,
-          17,
-          25,
-          19,
-          42,
-        ],
-      },
-    },
+    ...roadLayers(SOURCE, theme),
     // Existing basemap numbers win label collisions. Streets and route markers stay on top.
     ...(supplement ? [numberLabels(OVERLAY_NUMBERS, dark)] : []),
     ...(houseNumbersVersion ? [numberLabels(HOUSE_NUMBERS, dark)] : []),
@@ -678,21 +563,22 @@ export function streetStyle(
       source: SOURCE,
       'source-layer': 'transportation_name',
       minzoom: 12,
-      filter: ['has', 'name'],
+      filter: slate ? slateStreetNames : ['has', 'name'],
       layout: {
         'symbol-placement': 'line',
-        'symbol-spacing': 340,
+        'symbol-spacing': slate ? 480 : 340,
         'text-field': ['to-string', ['get', 'name']],
         'text-font': ['Inter'],
-        'text-size': 11,
+        'text-size': slate ? ['interpolate', ['linear'], ['zoom'], 12, 12, 16, 13] : 11,
         'text-max-angle': 30,
       },
       paint: {
-        'text-color': dark ? '#d1dbe9' : '#516071',
+        'text-color': street,
         'text-halo-color': streetHalo,
         'text-halo-width': 1.5,
       },
     },
+    ...(slate ? [highwayNumbers(SOURCE)] : []),
     {
       id: 'place-state',
       type: 'symbol',
@@ -718,7 +604,7 @@ export function streetStyle(
       type: 'symbol',
       source: SOURCE,
       'source-layer': 'place',
-      maxzoom: 12,
+      maxzoom: slate ? 14 : 12,
       filter: [
         'all',
         [
@@ -729,19 +615,21 @@ export function streetStyle(
         [
           '<=',
           ['coalesce', ['to-number', ['get', 'rank']], 99],
-          ['step', ['zoom'], 2, 3, 3, 4.3, 5, 5.7, 10],
+          slate
+            ? ['step', ['zoom'], 2, 3, 3, 4.3, 5, 5.7, 10, 9, 16, 11, 99]
+            : ['step', ['zoom'], 2, 3, 3, 4.3, 5, 5.7, 10],
         ],
       ],
       layout: {
         'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name'], ''],
         'text-font': ['Inter'],
-        'text-size': 12,
-        'text-padding': 4,
+        'text-size': slate ? ['interpolate', ['linear'], ['zoom'], 8, 12, 12, 19] : 12,
+        'text-padding': slate ? 8 : 4,
       },
       paint: {
-        'text-color': dark ? '#e0e8f4' : '#394c65',
+        'text-color': city,
         'text-halo-color': placeHalo,
-        'text-halo-width': 1.5,
+        'text-halo-width': slate ? 2 : 1.5,
       },
     },
     {
