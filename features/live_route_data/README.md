@@ -163,8 +163,29 @@ the dashboard read cache or browser.
   `since` returns whole changed routes against an explicit base, including empty
   rows when the last issue clears. Other reads get a full snapshot. A scope is
   never an access grant. Each read checks the current viewer and roster.
-  The mounted map reuses unchanged routes and updates individual pins by ID.
-  Switching views, ambiguous IDs and large changes rebuild the marker source.
+  All stops can prefix its cursor with `points:` to receive indexed state edits.
+  Each row remembers at most 32 edits against its most recent previous revision.
+  Older bases, reorders and geometry, address or reason changes get complete rows.
+  Identity and assignment checks precede applying a patch. A mismatch retries once
+  without a cursor. Each immutable row lazily shares its encoded JSON across authorized
+  viewers. Rows larger than 256 bytes per stop plus 256 bytes skip the encoded cache.
+  The mounted map keeps one base per view in memory and rechecks access before
+  returning to it. A base older than 90 seconds is ineligible for reuse. Scope,
+  connection or visibility changes invalidate the bases. No browser storage is used.
+  Stops keep their exact coordinates. At street level a large fleet sends only buffered
+  markers to the map worker. Fit, selection and counts still use the entire projection.
+  A long sidebar mounts the visible rows and neighbors, retaining focus and selection.
+  A slow driver opening may read `view=route` with the current roster scope and
+  assignment after 120 ms. This reads one existing projection and never queues work.
+  Full itinerary reads, interactive priority and the current refresh rate are unchanged.
+
+  For synthetic benchmarks set `DISPATCH_FLEET_BENCH=1` and run `dispatchdev test`
+  with `--keep --owner live_route_data --file` for `features/live_route_data/tests/backend/overview.rs`
+  (also set `RUST_TEST_NOCAPTURE=1`) or `features/live_route_data/tests/browser/live-routes.spec.ts`.
+  These cover 75, 150 and 400 routes of 150 stops each. The Rust test compares identical
+  JSON for up to 25 concurrent encoders. Browser timings cover the click through
+  observation of the total in the page. Timings are diagnostic only.
+
 - GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
   replaces the list. GPS-only changes replace just its position layer. Visibility and
   network changes cancel the wait. On return the map checks the current assignment

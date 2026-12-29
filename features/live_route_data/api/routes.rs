@@ -66,6 +66,14 @@ fn roster(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
 }
 
 fn overview(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    if input.query["view"] == "route" {
+        validate::fields(&input.query, &["view", "route", "assignment", "scope"])?;
+        let route = validate::text(&input.query, "route", 1, 128)?;
+        let scope = validate::text(&input.query, "scope", 1, 100)?;
+        let at =
+            assignment(input)?.ok_or_else(|| dispatch_core::Error::new("invalid_input", 400))?;
+        return Reply::of(&map::overview::opening(db, c.state, c, route, at, scope)?);
+    }
     validate::fields(&input.query, &["view", "after", "since"])?;
     let view = validate::text(&input.query, "view", 1, 8)?;
     ensure(

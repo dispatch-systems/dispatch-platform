@@ -2,4 +2,4 @@
 import type { LivePackageIssue } from "./LivePackageIssue";
 import type { LivePoint } from "./LivePoint";
 
-export type LiveMapStop = { id: string, number: number, address: string | null, position: LivePoint | null, state: 'left' | 'completed' | 'issue', reason: string | null, exceptions?: Array<LivePackageIssue>, };
+export type LiveMapStop = { pickup?: boolean, id: string, number: number, address: string | null, position: LivePoint | null, state: 'left' | 'completed' | 'issue', reason: string | null, exceptions?: Array<LivePackageIssue>, };

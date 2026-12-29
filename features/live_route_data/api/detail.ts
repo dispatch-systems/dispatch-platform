@@ -7,6 +7,7 @@ export function applyOverview(
   answer: LiveOverview,
 ): LiveOverview | undefined {
   if (!answer.base) {
+    if (answer.edits) return;
     if (answer.routes || !previous || previous.cursor !== answer.cursor) return answer;
     return previous.updatedAt === answer.updatedAt && previous.refreshing === answer.refreshing
       ? previous
@@ -19,17 +20,42 @@ export function applyOverview(
     previous.updatedAt > answer.updatedAt
   )
     return;
-  if (!answer.routes.length && answer.loaded === previous.loaded) {
+  if (!answer.routes.length && !answer.edits?.length && answer.loaded === previous.loaded) {
     return { ...answer, routes: previous.routes };
   }
   const routes = new Map(previous.routes.map((r) => [r.id, r]));
+  const touched = new Set<string>();
   for (const next of answer.routes) {
+    if (touched.has(next.id)) return;
+    touched.add(next.id);
     const old = routes.get(next.id);
     if (old && old.assignmentAt !== next.assignmentAt) return;
     routes.set(next.id, next);
   }
+  // Never mutate the base. Reject the entire update on stale membership, order or identity.
+  for (const [id, assignment, changes] of answer.edits ?? []) {
+    const route = routes.get(id);
+    if (!route || route.assignmentAt !== assignment || touched.has(id)) return;
+    touched.add(id);
+    const stops = route.stops.slice();
+    let last = -1;
+    for (const [index, key, state] of changes) {
+      const stop = stops[index];
+      if (
+        !Number.isInteger(index) ||
+        index <= last ||
+        !stop ||
+        stop.id !== key ||
+        !['left', 'completed', 'issue'].includes(state)
+      )
+        return;
+      stops[index] = { ...stop, state };
+      last = index;
+    }
+    routes.set(id, { ...route, stops });
+  }
   if (routes.size !== answer.loaded) return;
-  return { ...answer, routes: [...routes.values()] };
+  return { ...answer, edits: undefined, routes: [...routes.values()] };
 }
 
 // Indices are meaningful only within one immutable answer. Leave that answer

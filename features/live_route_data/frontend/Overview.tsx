@@ -1,3 +1,4 @@
+import { WindowRows } from './WindowRows.js';
 import { useMemo, type ReactNode } from 'react';
 import { ArrowRight, MapPin, TriangleAlert, Users, X } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
@@ -218,11 +219,22 @@ export function FleetIssues({
             </button>
           ))}
       </div>
-      <div className="lr-scroll" key={JSON.stringify([filter, reasons, query])}>
-        {points.map((p) => (
+      <WindowRows
+        rows={points}
+        key={JSON.stringify([filter, reasons, query])}
+        keyOf={(p) => p.key}
+        estimate={(p) => 54 + 24 * (p.exceptions?.length ?? 0)}
+        selected={selected}
+        empty={
+          (!!query || filter !== 'all' || reasons.length > 0) && (
+            <div className="lr-empty">No matches</div>
+          )
+        }
+      >
+        {(p) => (
           <button
             className="lr-stop-row"
-            key={p.key}
+            data-row={p.key}
             aria-pressed={selected === p}
             onClick={() => select(p)}
             onPointerEnter={() => hover.set(p.key)}
@@ -242,11 +254,8 @@ export function FleetIssues({
               ))}
             </span>
           </button>
-        ))}
-        {(!!query || filter !== 'all' || reasons.length > 0) && !points.length && (
-          <div className="lr-empty">No matches</div>
         )}
-      </div>
+      </WindowRows>
     </>
   );
 }

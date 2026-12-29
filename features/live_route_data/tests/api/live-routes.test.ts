@@ -157,6 +157,16 @@ test('the live map and a selected route require the separate part and permission
   const all = overview + 'all';
   assert.equal((await owner.get(overview + 'unknown')).status, 400);
   assert.equal((await owner.read(all)).loaded, 0);
+  const opening =
+    overview +
+    'route&route=' +
+    encodeURIComponent(drivers[1]!.id) +
+    '&scope=' +
+    encodeURIComponent((roster.value as LiveRoutes).mapScope!) +
+    '&assignment=' +
+    drivers[1]!.assignmentAt;
+  assert.equal((await owner.get(opening)).value, null);
+  assert.equal((await owner.read(all)).loaded, 0);
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
   assert.equal(response.status, 200, response.body);
@@ -203,6 +213,11 @@ test('the live map and a selected route require the separate part and permission
       ],
     },
   ]);
+  const earlyMap = await owner.get(opening);
+  assert.equal(earlyMap.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(earlyMap.value, summary.routes![0]);
+  assert.equal((await owner.get(opening.replace('&scope=', '&scope=old'))).value, null);
+  assert.equal((await owner.get(opening.replace(/assignment=.*/, 'assignment=0'))).status, 404);
   assert.equal((await owner.read(overview + 'drivers')).routes, null);
   assert.equal(
     (await owner.read(all + '&after=' + encodeURIComponent(summary.cursor))).routes,
@@ -234,6 +249,7 @@ test('the live map and a selected route require the separate part and permission
   for (const url of [
     path,
     all,
+    opening,
     opened,
     changed,
     feed,
@@ -248,6 +264,7 @@ test('the live map and a selected route require the separate part and permission
   for (const url of [
     path,
     all,
+    opening,
     opened,
     changed,
     feed,

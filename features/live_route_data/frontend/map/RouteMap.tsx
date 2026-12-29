@@ -6,16 +6,17 @@ import {
   type GeoJSONSource,
   type VectorSourceSpecification,
 } from 'maplibre-gl';
-import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
+import type { LiveDriver, LivePoint, LiveStop, LiveMapStop } from '../../api/index.js';
 import type { FleetMode } from '../../api/client.js';
 import { modeNames } from '../Overview.js';
 import type { FleetPoint, FleetGroups } from '../fleet-points.js';
 import { markerProjector, markerDiff, type MarkerRecord, type Markers } from './markers.js';
+import { markerWindow } from './window.js';
 import { useMapOverlay } from './useMapOverlay.js';
 import type { HoverStore } from '../hover.js';
 import { stopLocations, stopState, valid, type DeliveryScan } from '../model.js';
 import { AddressCard } from './AddressCard.js';
-import { duration, focus, moveCamera, reveal, type CameraTarget } from './camera.js';
+import { duration, focus, frameKey, moveCamera, reveal, type CameraTarget } from './camera.js';
 import { installMarkerIcons } from './marker-icon.js';
 import {
   ACTIVE_MARKERS_SOURCE,
@@ -48,6 +49,9 @@ type Props = {
   loading: boolean;
   mode: FleetMode;
   overview?: FleetGroups;
+  opening?: LiveMapStop[];
+  openingStopId?: string;
+  chooseOpeningStop: (id: string) => void;
   partial: boolean;
   selectPoint: (point?: FleetPoint) => void;
   selectedPoint?: FleetPoint;
@@ -145,6 +149,9 @@ export const RouteMap = memo(function RouteMap({
   loading,
   mode,
   overview,
+  opening: preliminary,
+  openingStopId,
+  chooseOpeningStop,
   partial,
   selectPoint,
   selectedPoint,
@@ -178,13 +185,13 @@ export const RouteMap = memo(function RouteMap({
   const last = useRef<string>(undefined);
   const fleetCamera = useRef<FleetCamera>(undefined);
   const pendingCamera = useRef<CameraTarget>(undefined);
-  const finishFit = useRef(false);
+  const finishFit = useRef<false | 'fleet' | { preview: string }>(false);
 
   const fleetDrivers = overview ? undefined : drivers;
   const project = useMemo(() => markerProjector(), []);
   const byId = useMemo(
-    () => project(mode, stops, fleetDrivers, driver, overview),
-    [project, mode, stops, fleetDrivers, driver, overview],
+    () => project(mode, stops, fleetDrivers, driver, overview, preliminary),
+    [project, mode, stops, fleetDrivers, driver, overview, preliminary],
   );
 
   const locInfo = useMemo(
@@ -200,7 +207,7 @@ export const RouteMap = memo(function RouteMap({
   byIdRef.current = byId;
   const stopRef = useRef(stop);
   stopRef.current = stop;
-  const selectedId = stop?.id ?? selectedPoint?.key;
+  const selectedId = stop?.id ?? selectedPoint?.key ?? (preliminary ? openingStopId : undefined);
   const stopIdRef = useRef(selectedId);
   stopIdRef.current = selectedId;
   const pointRef = useRef(selectPoint);
@@ -217,9 +224,12 @@ export const RouteMap = memo(function RouteMap({
   const prepareRef = useRef(prepare);
   prepareRef.current = prepare;
   chooseDriverRef.current = chooseDriver;
+  const openingRef = useRef(chooseOpeningStop);
+  openingRef.current = chooseOpeningStop;
   const chooseStopRef = useRef(chooseStop);
   chooseStopRef.current = chooseStop;
 
+  const syncMarkers = useRef<() => void>(() => {});
   const syncStyle = useRef<() => void>(() => {});
   const syncTipsRef = useRef<() => void>(() => {});
   const syncActiveRef = useRef<() => void>(() => {});
@@ -407,8 +417,12 @@ export const RouteMap = memo(function RouteMap({
       dragging = false;
     });
     scene.on('wheel', cancelPending);
+    scene.on('movestart', (event) => {
+      if (event.originalEvent) cancelPending();
+    });
+    // A tap can select a saved pin without moving the camera. Only a gesture
+    // that starts moving it should cancel the pending fit to fresh deliveries.
     scene.on('touchstart', (event) => {
-      cancelPending();
       if (event.points.length !== 1) return;
       const record = hitAt(event.point);
       if (record?.kind === 'driver') prepareRef.current(record.id);
@@ -430,12 +444,41 @@ export const RouteMap = memo(function RouteMap({
       if (record.kind === 'driver') chooseDriverRef.current(record.id);
       else if (record.point) pointRef.current(record.point);
       else if (record.stop) chooseStopRef.current(record.stop);
+      // An early pin has no parcel data. Resolve the selection by ID only when
+      // the authorized detail arrives and still contains that stop.
+      else if (record.kind === 'stop') openingRef.current(record.id);
     });
     scene.on('dblclick', (e) => {
       cancelPending();
       if (hitAt(e.point)) e.preventDefault();
     });
+    const windowed = markerWindow();
+    const visible = () => {
+      const markers = byIdRef.current;
+      const zoom = scene.getZoom();
+      return windowed(
+        markers,
+        zoom,
+        markers.view === 'all' && zoom >= 15 ? scene.getBounds().toArray() : undefined,
+      );
+    };
+    let rendered: { source: GeoJSONSource; markers: Markers } | undefined;
+    syncMarkers.current = () => {
+      const source = scene.getSource<GeoJSONSource>(MARKERS_SOURCE);
+      if (!source) return;
+      const markers = visible();
+      if (rendered?.source === source && rendered.markers === markers) return;
+      const diff = rendered?.source === source ? markerDiff(rendered.markers, markers) : undefined;
+      rendered = { source, markers };
+      if (!diff || (diff.add.length + diff.remove.length) * 2 > markers.count) {
+        void source.setData(markers.collection());
+      } else if (diff.add.length || diff.remove.length) {
+        void source.updateData(diff);
+      }
+    };
     scene.on('move', syncTips);
+    scene.on('move', syncMarkers.current);
+    scene.on('resize', syncMarkers.current);
     scene.on('moveend', () => {
       pendingCamera.current = undefined;
       syncTips();
@@ -457,7 +500,7 @@ export const RouteMap = memo(function RouteMap({
           streetStyle(
             darkTheme() ? 'slate' : 'light',
             sourceRef.current,
-            byIdRef.current.collection(),
+            visible().collection(),
             activeData,
             deliveryRef.current,
             versionRef.current.houseNumbersVersion,
@@ -469,7 +512,7 @@ export const RouteMap = memo(function RouteMap({
         );
       } else {
         scene.setStyle(
-          emptyStyle(darkTheme(), byIdRef.current.collection(), activeData, deliveryRef.current),
+          emptyStyle(darkTheme(), visible().collection(), activeData, deliveryRef.current),
         );
       }
     };
@@ -483,6 +526,7 @@ export const RouteMap = memo(function RouteMap({
       unsubscribeHover();
       observer.disconnect();
       syncStyle.current = () => {};
+      syncMarkers.current = () => {};
       canvasContainer.removeEventListener('pointerleave', clearMapHover);
       overlay.remove();
       scene.remove();
@@ -532,20 +576,8 @@ export const RouteMap = memo(function RouteMap({
     if (sourceRef.current) syncStyle.current();
   }, [houseNumbersVersion, addition]);
 
-  // The style always starts with a complete collection. Only advance an
-  // incremental base on the same source. Large replacements are cheaper in bulk.
-  const rendered = useRef<{ source: GeoJSONSource; markers: Markers }>(undefined);
   useLayoutEffect(() => {
-    const source = map.current?.getSource<GeoJSONSource>(MARKERS_SOURCE);
-    if (!source) return;
-    const prior = rendered.current;
-    const diff = prior?.source === source ? markerDiff(prior.markers, byId) : undefined;
-    rendered.current = { source, markers: byId };
-    if (!diff || (diff.add.length + diff.remove.length) * 2 > byId.count) {
-      void source.setData(byId.collection());
-    } else if (diff.add.length || diff.remove.length) {
-      void source.updateData(diff);
-    }
+    syncMarkers.current();
     syncActiveRef.current();
   }, [byId]);
 
@@ -556,10 +588,11 @@ export const RouteMap = memo(function RouteMap({
 
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
-  const stopLat = (stop ?? selectedPoint)?.position?.latitude;
-  const stopLng = (stop ?? selectedPoint)?.position?.longitude;
+  const targetStop = stop ?? selectedPoint ?? preliminary?.find((s) => s.id === openingStopId);
+  const stopLat = targetStop?.position?.latitude;
+  const stopLng = targetStop?.position?.longitude;
   const navigation = driver
-    ? JSON.stringify([driver.id, driver.assignmentAt, !!stops.length])
+    ? JSON.stringify([driver.id, driver.assignmentAt, !!(stops.length || preliminary?.length)])
     : mode;
   useLayoutEffect(() => {
     syncActiveRef.current();
@@ -580,18 +613,34 @@ export const RouteMap = memo(function RouteMap({
     const container = scene.getContainer();
     const width = container.clientWidth;
     const height = container.clientHeight;
-    if (!width || !height || loading) return;
+    if (!width || !height || (loading && !preliminary?.some((s) => valid(s.position)))) return;
+    // Include a customer pickup only when explicitly opened. A preview can
+    // predate a split or reassignment of stops on the same driver's load.
+    const deliveryFrame = () => {
+      const points = preliminary
+        ? preliminary.filter((s) => !s.pickup || s.id === openingStopId).map((s) => s.position)
+        : stops
+            .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
+            .map((s) => s.position);
+      return points.some(valid) ? points : byId.positions();
+    };
     if (selectedPoint) finishFit.current = false;
     if (last.current === navigation) {
-      if (finishFit.current && !partial) {
+      const pending = finishFit.current;
+      if (pending === 'fleet' && !partial) {
         finishFit.current = false;
         pendingCamera.current = focus(scene, byId.positions(), true);
+      } else if (pending && pending !== 'fleet' && !preliminary && !loading) {
+        finishFit.current = false;
+        const frame = deliveryFrame();
+        if (frame.some(valid) && pending.preview !== frameKey(frame))
+          pendingCamera.current = focus(scene, frame, true);
       }
       return;
     }
     // Keep the whole dispatch area in view during a cold fill. Fit to
     // the stops once when complete, unless the dispatcher took control.
-    finishFit.current = !!overview && partial && !selectedPoint;
+    finishFit.current = overview && partial && !selectedPoint ? 'fleet' : false;
     const fitted = byId.positions();
     const hasPoints = fitted.length > 0;
     const saved = fleetCamera.current;
@@ -619,20 +668,13 @@ export const RouteMap = memo(function RouteMap({
       };
       fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    // Include a customer pickup when the dispatcher explicitly opened it
-    // from the fleet. Fit map still shows every stop and the van.
     const opening = driver
-      ? stops
-          .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
-          .map((s) => s.position)
+      ? deliveryFrame()
       : finishFit.current
         ? [...drivers.map((d) => d.position), ...fitted]
-        : [];
-    pendingCamera.current = focus(
-      scene,
-      opening.some(valid) ? opening : fitted,
-      last.current !== undefined,
-    );
+        : fitted;
+    if (preliminary) finishFit.current = { preview: frameKey(opening) };
+    pendingCamera.current = focus(scene, opening, last.current !== undefined);
     last.current = hasPoints ? navigation : 'overview';
   }, [
     drivers,
@@ -640,6 +682,8 @@ export const RouteMap = memo(function RouteMap({
     stops,
     byId,
     loading,
+    preliminary,
+    openingStopId,
     mode,
     overview,
     navigation,

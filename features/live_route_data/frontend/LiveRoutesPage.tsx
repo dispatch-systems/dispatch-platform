@@ -53,6 +53,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     data.updatedAt,
     selection.opening,
     data.active,
+    data.mapScope,
   );
   const simulated = useMemo(
     () => (sample && driver ? sample.route(driver) : null),
@@ -325,6 +326,9 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
           driver ? detail.loading : mode !== 'drivers' && !index && !error && !!drivers.length
         }
         mode={mode}
+        opening={detail.preview?.stops}
+        openingStopId={stopId}
+        chooseOpeningStop={setStop}
         overview={!driver && mode !== 'drivers' ? groups : undefined}
         partial={!!index && index.loaded < drivers.length}
         selectedPoint={selected}
