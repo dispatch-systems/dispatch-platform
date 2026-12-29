@@ -124,7 +124,6 @@ const StopRow = memo(function StopRow({
         )?.executedAt;
   const heading =
     (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
-  const ref = useRef<HTMLDivElement>(null);
   const disclosure = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(active);
   useLayoutEffect(() => {
@@ -148,23 +147,9 @@ const StopRow = memo(function StopRow({
       closed = false;
     };
   }, [active, mounted]);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    const list = node?.parentElement;
-    if (!active || !node || !list) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
-    let top = node.offsetTop + (list === scroller ? 0 : list.offsetTop);
-    for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
-      if (panel.parentElement === node || panel.offsetTop >= node.offsetTop) break;
-      top -= panel.offsetHeight;
-    }
-    scroller.scrollTo({ top: top - 6, behavior: reduce ? 'instant' : 'smooth' });
-  }, [active]);
   const bulk = s.packages.length >= 6;
   return (
     <div
-      ref={ref}
       className="lr-stop"
       data-row={s.id}
       data-active={active}

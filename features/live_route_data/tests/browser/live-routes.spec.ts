@@ -722,20 +722,41 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
     const observed = await scroller.evaluate(async (list) => {
       const keys = new Set<string>();
       let mounted = 0;
-      const paint = () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        );
+      const move = async (top: number) => {
+        if (list.scrollTop !== top) {
+          await new Promise<void>((resolve) => {
+            list.addEventListener('scroll', () => resolve(), { once: true });
+            list.scrollTop = top;
+          });
+        }
+        // A scroll may reach us before React commits the next window. Wait
+        // until every visible spacer has been replaced by real issue rows.
+        const ready = () => {
+          const view = list.getBoundingClientRect();
+          return !Array.from(list.querySelectorAll(':scope > [aria-hidden]')).some((gap) => {
+            const box = gap.getBoundingClientRect();
+            return box.top < view.bottom && box.bottom > view.top;
+          });
+        };
+        if (ready()) return;
+        await new Promise<void>((resolve) => {
+          const observer = new MutationObserver(() => {
+            if (!ready()) return;
+            observer.disconnect();
+            resolve();
+          });
+          observer.observe(list, { childList: true, attributes: true, subtree: true });
+        });
+      };
+      await move(0);
       for (let i = 0; i < 120; i++) {
-        await paint();
         const current = list.querySelectorAll<HTMLElement>('button[data-row]');
         mounted = Math.max(mounted, current.length);
         for (const r of current) if (/CX\d+/.test(r.innerText)) keys.add(r.dataset.row!);
         if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) break;
-        list.scrollTop += Math.max(list.clientHeight, 400);
+        await move(list.scrollTop + Math.max(list.clientHeight, 400));
       }
-      list.scrollTop = 0;
-      await paint();
+      await move(0);
       return { size: keys.size, mounted };
     });
     expect(observed.size).toBe(count);
@@ -896,7 +917,7 @@ test('a driver click takes over the early read and frames deliveries without the
   await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
   await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
   let release!: () => void;
-  const wait = new Promise<void>((resolve) => {
+  let wait = new Promise<void>((resolve) => {
     release = resolve;
   });
   const reads: string[] = [];
@@ -914,7 +935,10 @@ test('a driver click takes over the early read and frames deliveries without the
           address: 'Example St',
           plannedAt: null,
           expectedAt: null,
-          position: i === 137 ? pickup : { latitude: 43.62, longitude: -116.39 + i * 0.0001 },
+          position:
+            i === 137
+              ? pickup
+              : { latitude: i === 9 ? 43.6205 : 43.62, longitude: -116.39 + i * 0.0001 },
           packages: [
             {
               id: String(i),
@@ -950,7 +974,8 @@ test('a driver click takes over the early read and frames deliveries without the
         json: {
           id: alex.id,
           assignmentAt: alex.assignmentAt,
-          stops: [0, 136, 137].map((i) => ({
+          // The saved route has only the first half of the eventual delivery area.
+          stops: [0, 68, 137].map((i) => ({
             id: String(i),
             number: i + 1,
             state: 'left',
@@ -1030,6 +1055,19 @@ test('a driver click takes over the early read and frames deliveries without the
     (await stopCenter(list, map, 137)).x - (await stopCenter(list, map, 1)).x;
   const width = (await map.boundingBox())!.width;
   await expect.poll(span).toBeGreaterThan(width / 2);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
+  const earlier = await stopCenter(list, map, 10);
+  await stopCenter(list, map, 137);
+  await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
+  // The map must open and scroll to an earlier unmounted disclosure, even
+  // while intermediate windows replace their estimated gaps during the trip.
+  const tenth = list.getByRole('button', { name: /^10 / });
+  await expect(tenth).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.mouse.click(earlier.x, earlier.y);
+  await expect(tenth).toHaveAttribute('aria-expanded', 'true');
+  await expect(tenth).toBeInViewport({ ratio: 0.95 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await map.getByRole('button', { name: 'Fit map' }).click();
   await expect.poll(span).toBeLessThan(width / 10);
   await stopCenter(list, map, 138);
@@ -1038,6 +1076,27 @@ test('a driver click takes over the early read and frames deliveries without the
   // The same pickup is now an issue. Move it below the viewport, in the
   // column to the right of the card. Selection should bring it back.
   pickupFailed = true;
+  await map.getByRole('button', { name: 'All drivers' }).click();
+  // A dispatcher who changes zoom while details are pending owns the camera.
+  wait = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await row.click();
+  await expect(async () => {
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
+    await page.mouse.move(
+      bounds.x + 54,
+      (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
+    );
+    await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 5000 });
+  const zoomOut = map.getByRole('button', { name: 'Zoom out' });
+  await zoomOut.click();
+  await zoomOut.click();
+  release();
+  await expect(list.getByRole('button', { name: 'Left 137' })).toBeVisible();
+  await expect.poll(span).toBeLessThan(width * 0.55);
+  await expect.poll(span).toBeGreaterThan(width * 0.3);
   await map.getByRole('button', { name: 'All drivers' }).click();
   await views.getByRole('button', { name: /Issues/ }).click();
   const issues = page.getByRole('region', { name: 'Fleet issues' });

@@ -11,6 +11,56 @@ type Props<T> = {
   empty?: ReactNode;
 };
 
+// A pin can open a stop several screens away. While the browser scrolls to it,
+// compensating for a newly measured spacer would cancel that smooth scroll.
+function useStopScroll(listRef: Props<unknown>['listRef'], selectedKey?: string) {
+  const scrolling = useRef(false);
+  useLayoutEffect(() => {
+    const list = listRef?.current;
+    const node = list?.querySelector<HTMLElement>('[data-active="true"]');
+    if (!list || !node || selectedKey === undefined) return;
+    const box = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    const destination = () => {
+      let top = node.offsetTop + (list === box ? 0 : list.offsetTop);
+      for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
+        if (panel.parentElement === node || panel.offsetTop >= node.offsetTop) break;
+        top -= panel.offsetHeight;
+      }
+      return Math.max(0, Math.min(top - 6, box.scrollHeight - box.clientHeight));
+    };
+    const top = destination();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      box.scrollTo({ top, behavior: 'instant' });
+      return;
+    }
+    if (Math.abs(top - box.scrollTop) < 1) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const cancel = () => {
+      scrolling.current = false;
+      controller.abort();
+    };
+    scrolling.current = true;
+    for (const event of ['wheel', 'pointerdown', 'keydown', 'touchstart']) {
+      box.addEventListener(event, cancel, { signal, passive: true });
+    }
+    box.addEventListener(
+      'scrollend',
+      () => {
+        cancel();
+        // The last window may have replaced estimates above the selected row.
+        const actual = destination();
+        if (Math.abs(actual - box.scrollTop) >= 1)
+          box.scrollTo({ top: actual, behavior: 'smooth' });
+      },
+      { signal },
+    );
+    box.scrollTo({ top, behavior: 'smooth' });
+    return cancel;
+  }, [listRef, selectedKey]);
+  return scrolling;
+}
+
 // Keep real rows in normal flow. Gaps stand in for rows outside the viewport.
 // A focused row and its neighbors stay mounted for native Tab and Shift+Tab.
 // Expanded stops and the initial route anchor need real nodes for their scroll effects.
@@ -62,6 +112,10 @@ export function WindowRows<T>({
     };
   }, [ref, small]);
 
+  const scrolling = useStopScroll(
+    listRef,
+    selected && rows.includes(selected) ? keyOf(selected) : undefined,
+  );
   const mounted = useRef(new Set<string>());
   const estimates = new Map<string, number>();
   const focusIndex = focused ? rows.findIndex((row) => keyOf(row) === focused) : -1;
@@ -131,7 +185,7 @@ export function WindowRows<T>({
     const viewport = scroller.getBoundingClientRect();
     let correction = 0;
     let delta = 0;
-    let seeking = !!listRef && previous.size > 0;
+    let seeking = !!listRef && previous.size > 0 && !scrolling.current;
     for (const node of list.children) {
       const id = (node as HTMLElement).dataset.row;
       if (id === undefined) continue;

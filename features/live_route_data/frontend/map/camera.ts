@@ -36,6 +36,12 @@ function boundsFor(points: LivePoint[]): LngLatBoundsLike {
   ];
 }
 
+// A single pin uses a different center from a padded set of coincident pins.
+export function frameKey(points: (LivePoint | null)[]) {
+  const places = points.filter(valid);
+  return JSON.stringify([places.length === 1, boundsFor(places)]);
+}
+
 export function moveCamera(
   map: MapLibreMap,
   target: CameraTarget,

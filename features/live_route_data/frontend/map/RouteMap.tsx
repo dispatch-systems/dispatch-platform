@@ -16,7 +16,7 @@ import { useMapOverlay } from './useMapOverlay.js';
 import type { HoverStore } from '../hover.js';
 import { stopLocations, stopState, valid, type DeliveryScan } from '../model.js';
 import { AddressCard } from './AddressCard.js';
-import { duration, focus, moveCamera, reveal, type CameraTarget } from './camera.js';
+import { duration, focus, frameKey, moveCamera, reveal, type CameraTarget } from './camera.js';
 import { installMarkerIcons } from './marker-icon.js';
 import {
   ACTIVE_MARKERS_SOURCE,
@@ -185,7 +185,7 @@ export const RouteMap = memo(function RouteMap({
   const last = useRef<string>(undefined);
   const fleetCamera = useRef<FleetCamera>(undefined);
   const pendingCamera = useRef<CameraTarget>(undefined);
-  const finishFit = useRef(false);
+  const finishFit = useRef<false | 'fleet' | { preview: string }>(false);
 
   const fleetDrivers = overview ? undefined : drivers;
   const project = useMemo(() => markerProjector(), []);
@@ -417,6 +417,9 @@ export const RouteMap = memo(function RouteMap({
       dragging = false;
     });
     scene.on('wheel', cancelPending);
+    scene.on('movestart', (event) => {
+      if (event.originalEvent) cancelPending();
+    });
     scene.on('touchstart', (event) => {
       cancelPending();
       if (event.points.length !== 1) return;
@@ -610,17 +613,33 @@ export const RouteMap = memo(function RouteMap({
     const width = container.clientWidth;
     const height = container.clientHeight;
     if (!width || !height || (loading && !preliminary?.some((s) => valid(s.position)))) return;
+    // Include a customer pickup only when explicitly opened. A preview can
+    // predate a split or reassignment of stops on the same driver's load.
+    const deliveryFrame = () => {
+      const points = preliminary
+        ? preliminary.filter((s) => !s.pickup || s.id === openingStopId).map((s) => s.position)
+        : stops
+            .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
+            .map((s) => s.position);
+      return points.some(valid) ? points : byId.positions();
+    };
     if (selectedPoint) finishFit.current = false;
     if (last.current === navigation) {
-      if (finishFit.current && !partial) {
+      const pending = finishFit.current;
+      if (pending === 'fleet' && !partial) {
         finishFit.current = false;
         pendingCamera.current = focus(scene, byId.positions(), true);
+      } else if (pending && pending !== 'fleet' && !preliminary && !loading) {
+        finishFit.current = false;
+        const frame = deliveryFrame();
+        if (frame.some(valid) && pending.preview !== frameKey(frame))
+          pendingCamera.current = focus(scene, frame, true);
       }
       return;
     }
     // Keep the whole dispatch area in view during a cold fill. Fit to
     // the stops once when complete, unless the dispatcher took control.
-    finishFit.current = !!overview && partial && !selectedPoint;
+    finishFit.current = overview && partial && !selectedPoint ? 'fleet' : false;
     const fitted = byId.positions();
     const hasPoints = fitted.length > 0;
     const saved = fleetCamera.current;
@@ -648,22 +667,13 @@ export const RouteMap = memo(function RouteMap({
       };
       fleetCamera.current = { key: last.current, width, height, ...camera };
     }
-    // Include a customer pickup when the dispatcher explicitly opened it
-    // from the fleet. Fit map still shows every stop and the van.
-    const opening = preliminary
-      ? preliminary.filter((s) => !s.pickup || s.id === openingStopId).map((s) => s.position)
-      : driver
-        ? stops
-            .filter((s) => s.id === stop?.id || s.packages.some((p) => p.task !== 'PICK_UP'))
-            .map((s) => s.position)
-        : finishFit.current
-          ? [...drivers.map((d) => d.position), ...fitted]
-          : [];
-    pendingCamera.current = focus(
-      scene,
-      opening.some(valid) ? opening : fitted,
-      last.current !== undefined,
-    );
+    const opening = driver
+      ? deliveryFrame()
+      : finishFit.current
+        ? [...drivers.map((d) => d.position), ...fitted]
+        : fitted;
+    if (preliminary) finishFit.current = { preview: frameKey(opening) };
+    pendingCamera.current = focus(scene, opening, last.current !== undefined);
     last.current = hasPoints ? navigation : 'overview';
   }, [
     drivers,
