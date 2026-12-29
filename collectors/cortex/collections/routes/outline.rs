@@ -107,6 +107,16 @@ impl<'de> serde::de::Visitor<'de> for CheckedField {
         self,
         mut map: M,
     ) -> std::result::Result<Self, M::Error> {
+        // With raw_value enabled, serde_json::Value treats this first key as
+        // embedded JSON. Apply the same check before the retry opportunity ends.
+        let Some(first) = map.next_key::<String>()? else {
+            return Ok(self);
+        };
+        if first == "$serde_json::private::RawValue" {
+            let embedded = map.next_value::<String>()?;
+            return serde_json::from_str(&embedded).map_err(serde::de::Error::custom);
+        }
+        map.next_value::<Self>()?;
         while map.next_entry::<Self, Self>()?.is_some() {}
         Ok(self)
     }
