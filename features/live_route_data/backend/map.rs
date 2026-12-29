@@ -568,43 +568,26 @@ async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>, scheduled: b
             Some(r) => r,
             None => return,
         };
-        // One queue per DSP. Finish filling the map before spending turns
-        // on optional parcel enrichment. No turn is held during pacing.
+        // Reserve work only when the DSP turn is available. Foreground
+        // requests interrupt the network step and restart the scan on exit.
+        let Ok(turn) = day.turn.try_lock() else {
+            return;
+        };
         let next = day.scan.lock().expect("background scan").next_fleet_read;
-        let work =
-            roster
-                .overview
-                .lock()
-                .expect("stop overview")
-                .work(&roster.drivers, next, scheduled);
+        let work = roster.overview.lock().expect("stop overview").work(
+            &roster.drivers,
+            next,
+            scheduled.then_some(&roster.shift),
+        );
         let (driver, demand) = match work {
             Some(overview::Work::Wait(at)) => {
+                drop(turn);
                 tokio::time::sleep_until(at).await;
                 continue;
             }
             Some(overview::Work::Read(driver, demand)) => (driver, Some(demand)),
-            None => {
-                if !scheduled || !roster.shift.has_room() {
-                    return;
-                }
-                // A failed itinerary is also unavailable to tote capture.
-                // Leave its existing enrichment plan intact for the next pass.
-                let index = roster.overview.lock().expect("stop overview");
-                let now = Instant::now();
-                let Some(driver) = roster.drivers.iter().find(|d| {
-                    d.shown.total > d.shown.completed
-                        && !index.backing_off(d.id(), now)
-                        && d.enrichment.due(d.readiness)
-                }) else {
-                    return;
-                };
-                (driver, None)
-            }
-        };
-        // Keep the turn through recording each answer. Foreground requests
-        // interrupt the network step and the final waiter restarts the scan.
-        let Ok(turn) = day.turn.try_lock() else {
-            return;
+            Some(overview::Work::Totes(driver)) => (driver, None),
+            None => return,
         };
         let filling = demand.is_some();
         let outcome = snapshot_one_route(state, dsp, day, &roster, driver, demand).await;

@@ -483,6 +483,10 @@ impl Enrichment {
         }
     }
 
+    pub(super) fn has_batch(&self) -> bool {
+        self.remaining.lock().expect("unfinished tasks").is_some()
+    }
+
     pub(super) fn remaining(&self, shift: &ShiftCache) -> Option<Work> {
         let mut work = self.remaining.lock().expect("unfinished tasks");
         let (_, tasks) = work.as_mut()?;

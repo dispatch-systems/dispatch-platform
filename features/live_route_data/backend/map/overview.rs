@@ -1,6 +1,6 @@
 //! Share a compact map across viewers of a continuous assignment. This index
 //! never authorizes a route detail or a parcel lookup.
-use super::{READER, SWITCH, current, missing, shape::Driver};
+use super::{READER, SWITCH, ShiftCache, current, missing, shape::Driver};
 use crate::api::types::{
     LiveMapRoute, LiveMapStop, LiveOverview, LivePackageIssue, LiveRouteDetail, LiveStop,
 };
@@ -64,6 +64,21 @@ pub(super) enum Demand {
 pub(super) enum Work<'a> {
     Wait(Instant),
     Read(&'a Driver, Demand),
+    Totes(&'a Driver),
+}
+
+struct Retry {
+    until: Instant,
+    this_poll: bool,
+}
+
+impl Retry {
+    fn after(delay: Duration) -> Self {
+        Self {
+            until: Instant::now() + delay,
+            this_poll: true,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -74,7 +89,7 @@ pub(super) struct Index {
     counts: [usize; 3],
     packages: usize,
     viewer: Option<Arc<Viewer>>,
-    retry: HashMap<String, Instant>,
+    retry: HashMap<String, Retry>,
 }
 
 fn point(stop: &LiveStop) -> LiveMapStop {
@@ -152,8 +167,16 @@ impl Index {
             if !Arc::ptr_eq(&driver.enrichment, &before.enrichment) {
                 continue;
             }
-            if let Some(&until) = previous.retry.get(id).filter(|&&at| at > now) {
-                self.retry.insert(id.to_owned(), until);
+            // Keep the attempt order even after cooldown. Otherwise the same
+            // few bad itineraries can lead every new poll.
+            if let Some(retry) = previous.retry.get(id) {
+                self.retry.insert(
+                    id.to_owned(),
+                    Retry {
+                        until: retry.until,
+                        this_poll: false,
+                    },
+                );
             }
             let Some(row) = previous.routes.get(id) else {
                 continue;
@@ -172,10 +195,6 @@ impl Index {
         }
     }
 
-    pub(super) fn backing_off(&self, id: &str, now: Instant) -> bool {
-        self.retry.get(id).is_some_and(|&until| now < until)
-    }
-
     fn candidate<'a>(
         &self,
         drivers: &'a [Driver],
@@ -185,11 +204,12 @@ impl Index {
         drivers
             .iter()
             .filter_map(|d| {
-                if self.backing_off(d.id(), now) {
+                let retry = self.retry.get(d.id());
+                if retry.is_some_and(|r| now < r.until || (!viewed && r.this_poll)) {
                     return None;
                 }
-                let read = match self.routes.get(d.id()) {
-                    None => None,
+                let (read, changed_issues) = match self.routes.get(d.id()) {
+                    None => (None, false),
                     Some(row) => {
                         // Scheduled work only refreshes projections inherited from an
                         // earlier roster. A long pass cannot start rereading itself.
@@ -204,11 +224,19 @@ impl Index {
                         if now.duration_since(row.read) < delay {
                             return None;
                         }
-                        Some(row.read)
+                        (Some(row.read), row.change == Change::Issues)
                     }
                 };
-                // Missing first (especially reported exceptions), then oldest.
-                Some(((read, d.shown.issues == 0), d))
+                // Fill gaps, then refresh changed exceptions before routine
+                // progress. Retry failed reads in order once both have a turn.
+                let rank = (
+                    retry.map(|r| r.until),
+                    read.is_some(),
+                    !changed_issues,
+                    d.shown.issues == 0,
+                    read,
+                );
+                Some((rank, d))
             })
             .min_by_key(|(rank, _)| *rank)
             .map(|(_, d)| d)
@@ -218,18 +246,32 @@ impl Index {
         &mut self,
         drivers: &'a [Driver],
         next: Option<Instant>,
-        scheduled: bool,
+        scheduled: Option<&ShiftCache>,
     ) -> Option<Work<'a>> {
         let now = Instant::now();
         let viewer = self.viewer.as_ref().filter(|v| now < v.until);
-        if viewer.is_none() && !scheduled {
+        if viewer.is_none() && scheduled.is_none() {
             return None;
         }
-        let driver = self.candidate(drivers, now, viewer.is_some())?;
+        let candidate = self.candidate(drivers, now, viewer.is_some());
+        // Don't let a series of bad itineraries keep viable batches waiting
+        // across polls. A saved batch needs no new itinerary, even at map capacity.
+        if candidate.is_none_or(|d| self.retry.contains_key(d.id()))
+            && scheduled.is_some_and(ShiftCache::has_room)
+            && let Some(driver) = drivers.iter().find(|d| {
+                d.shown.total > d.shown.completed
+                    && d.enrichment.due(d.readiness)
+                    && (!self.retry.contains_key(d.id()) || d.enrichment.has_batch())
+            })
+        {
+            return Some(Work::Totes(driver));
+        }
+        let driver = candidate?;
         if let Some(at) = next.filter(|&at| at > now) {
             return Some(Work::Wait(at));
         }
-        self.retry.insert(driver.id().to_owned(), now + RETRY);
+        self.retry
+            .insert(driver.id().to_owned(), Retry::after(RETRY));
         Some(Work::Read(
             driver,
             viewer.cloned().map_or(Demand::Scheduled, Demand::Viewed),
@@ -258,8 +300,7 @@ impl Index {
         // Keep coverage honest under pressure. Never publish part of a route.
         if self.counts.iter().sum::<usize>() + detail.stops.len() > MAX_STOPS {
             self.reset = self.revision;
-            self.retry
-                .insert(detail.id.clone(), Instant::now() + RECHECK);
+            self.retry.insert(detail.id.clone(), Retry::after(RECHECK));
             return;
         }
         self.retry.remove(&detail.id);
