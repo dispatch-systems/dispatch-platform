@@ -52,14 +52,15 @@ impl Release<'_> {
         )
     }
     /// Only local reads after readiness: preserve the original capture deadline even when
-    /// readiness waited, and bind the live startup config observed by that final check.
+    /// readiness waited, and bind the live startup config and runtime observed by that final check.
     pub(super) fn ready_rehearsal(&self, prepared: &Provenance) -> Result<()> {
         let backup = self.checked_backup(prepared)?;
         let ready = io::read_json(&self.output.join(production::CHECKED))?;
         require(
             ready["startupConfigSha256"] == backup.proof.config_sha256,
             "Production startup config changed after Dev rehearsal",
-        )
+        )?;
+        backup.rolls_back_to(&ready["release"])
     }
     /// How the release, and the one Production ran, started on a copy of its backup, when the
     /// release brought migrations.

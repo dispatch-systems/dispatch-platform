@@ -179,6 +179,26 @@ fn backup_receipts_bind_dev_candidate_and_original_capture_time() {
         io::write_json(&release.backup_path(), &changed).unwrap();
         assert!(release.checked_backup(&prepared).is_err(), "{field}");
     }
+    // Nor one whose saved startups don't prove both releases start.
+    for (start, field, value) in [
+        ("upgrade", "stopped", json!("migration_failed")),
+        ("upgrade", "seconds", json!(40.0)),
+        ("rollback", "seconds", json!(-1.0)),
+        ("rollback", "carryOverFailures", json!([true])),
+        ("rollback", "", Value::Null),
+    ] {
+        let mut changed = baseline.clone();
+        if field.is_empty() {
+            changed["proof"][start] = value;
+        } else {
+            changed["proof"][start][field] = value;
+        }
+        io::write_json(&release.backup_path(), &changed).unwrap();
+        assert!(
+            release.checked_backup(&prepared).is_err(),
+            "{start} {field}"
+        );
+    }
     for offset in [-1.0, 6.0 * 3600.0 + 1.0] {
         let mut changed = baseline.clone();
         changed["proof"]["takenAt"] = json!(f.system.now() - offset);

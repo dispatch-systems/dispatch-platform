@@ -33,7 +33,8 @@ Standalone `backup` now requires that version's complete verified prepared candi
 refuses before capture if none exists. It never falls back to Production's installed backend
 for a restore drill. Before the capture, both refuse until the candidate's CI checks have
 passed, and until the release Production runs is downloaded from GitHub and is, by its digest,
-the runtime Production's health reports.
+the runtime Production's health reports. Readiness is checked after that download, right before
+the service stops, so a collection that started meanwhile is waited for, not interrupted.
 
 The coordinator exports the captured backup and config once, into a private directory under
 `/data/dispatch-release-verification/` on Dev. Extracted input is limited to 8 GiB and 100,000
@@ -77,7 +78,8 @@ once all of it passed. Older receipts cannot satisfy the Dev gate.
 
 Before publication, Production hashes every file of its backup and its current startup config,
 at the lowest priority, and both must equal what Dev checked: the backup is not copied again. A
-changed backup, candidate or startup config invalidates the proof.
+changed backup, candidate or startup config invalidates the proof, and so does Production
+running another release than the one that started on the upgraded copy.
 
 After source/CI/app checks and those hashes, Production is checked again. Only local gates
 follow that final readiness observation: candidate bytes, the evidence's original capture age

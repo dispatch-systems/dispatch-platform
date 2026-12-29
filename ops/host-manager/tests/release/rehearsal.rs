@@ -6,13 +6,16 @@ use crate::updater::STARTS_WITHIN;
     not(target_os = "linux"),
     ignore = "requires Linux Bubblewrap namespaces"
 )]
-fn final_readiness_refuses_late_config_changes_and_collections_after_the_backup() {
+fn final_readiness_refuses_what_changed_on_production_after_the_backup() {
     for (case, message) in [
         (
             "changeStartupOnReady",
             "startup config changed after Dev rehearsal",
         ),
         ("collectionsOnReady", "Collections are running"),
+        // A pending update installed: a rollback would put that one back, which never started
+        // on the upgraded data.
+        ("updateOnReady", "Production runs another release"),
     ] {
         let f = Fixture::migrating();
         let prepared = f.draft_after_v0_9_0();
@@ -31,17 +34,23 @@ fn final_readiness_refuses_late_config_changes_and_collections_after_the_backup(
 fn a_start_that_stops_fails_a_carry_over_or_outlasts_the_updater_is_refused() {
     let limit = STARTS_WITHIN as f64;
     let mut report = rehearsed();
-    report["seconds"] = json!(limit - 0.1);
+    report["seconds"] = json!(limit - 0.04);
     super::super::local::started("It", &report).unwrap();
     for (field, value, message) in [
         ("stopped", json!("migration_failed"), "It stopped"),
         ("carryOverFailures", json!([true]), "carry-over failed"),
         ("carryOverFailures", Value::Null, "carry-over failed"),
         ("seconds", json!(limit), "after 40 s"),
+        ("seconds", json!(-1), "after 40 s"),
         ("seconds", Value::Null, "timed no startup"),
+        ("missing", Value::Null, "It stopped"),
     ] {
         let mut refused = report.clone();
-        refused[field] = value;
+        if field == "missing" {
+            refused.as_object_mut().unwrap().shift_remove("stopped");
+        } else {
+            refused[field] = value;
+        }
         let error = super::super::local::started("It", &refused)
             .unwrap_err()
             .to_string();
@@ -136,7 +145,57 @@ fn the_release_production_runs_is_fetched_and_checked_before_production_stops() 
     f.system.listed.borrow_mut()[1]["assets"] = json!([]);
     refused("asset missing");
     f.system.listed.borrow_mut()[1]["assets"] = assets;
+    // A collection that starts during that download isn't interrupted by the capture either.
+    f.system.copy_control.borrow_mut()["collectionsOnDownload"] = json!(true);
+    let error = release.backup().unwrap_err().to_string();
+    assert!(error.contains("Collections are running"), "{error}");
+    let captured = || {
+        f.system
+            .calls
+            .borrow()
+            .iter()
+            .any(|c| c[0] == "ssh" && c.last().unwrap().contains("dispatch-backend backup"))
+    };
+    assert!(!captured());
+    f.system.copy_control.borrow_mut()["collectionsOnDownload"] = json!(false);
+    f.system.production.borrow_mut()["running"] = json!(0);
     release.backup().unwrap();
+    assert!(captured());
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "requires Linux Bubblewrap namespaces"
+)]
+fn a_saved_backup_is_used_only_while_production_runs_what_dev_rolled_back_to_and_no_copy_is_left() {
+    let f = Fixture::migrating();
+    let prepared = f.draft_after_v0_9_0();
+    let release = f.release();
+    release.backup().unwrap();
+    // An interrupted check since left Production's private data on Dev.
+    let left = release.staging.join("copy-interrupted");
+    io::private_directory(&left).unwrap();
+    let error = release.publish(&prepared).unwrap_err().to_string();
+    assert!(error.contains("Unfinished private Dev staging"), "{error}");
+    fs::remove_dir(left).unwrap();
+    // Production installed another release since: `--backup` takes a new one.
+    let running = f.system.running.replace("0".repeat(64));
+    let error = release.publish(&prepared).unwrap_err().to_string();
+    assert!(error.contains("Production runs another release"), "{error}");
+    assert!(error.contains("rerun with `--backup`"), "{error}");
+    let taking = Release {
+        take_backup: true,
+        ..f.release()
+    };
+    assert!(taking.require_backup(&prepared.commit).unwrap());
+    // Production that doesn't answer says nothing of the backup, so it takes none.
+    f.system.health_error.set(true);
+    assert!(taking.require_backup(&prepared.commit).is_err());
+    f.system.health_error.set(false);
+    assert!(!f.system.has_call(&["-F", "draft=false"]));
+    f.system.running.replace(running);
+    release.publish(&prepared).unwrap();
 }
 
 #[test]
@@ -181,7 +240,6 @@ fn a_backup_or_config_changed_since_dev_checked_it_never_publishes() {
     release.backup_unchanged(&prepared).unwrap();
     // The final readiness check can consume freshness after a successful rehearsal.
     f.system.copy_control.borrow_mut()["expireOnReady"] = json!(true);
-    f.system.calls.borrow_mut().clear();
     let error = release.publish(&prepared).unwrap_err().to_string();
     assert!(error.contains("capture timestamp"), "{error}");
     assert!(!f.system.has_call(&["-F", "draft=false"]));
