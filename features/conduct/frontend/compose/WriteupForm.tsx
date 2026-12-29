@@ -16,6 +16,7 @@ import { TemplateSection } from './TemplateSection.js';
 import { TierPicker } from './TierPicker.js';
 import {
   type Draft,
+  chooseTier,
   filled,
   filledOf,
   inputOf,
@@ -303,7 +304,10 @@ export function WriteupForm({
             atFinal={stood === 'final'}
             final={draft.final}
             suspension={draft.suspension}
-            change={(next) => edit(next)}
+            change={(choice) => {
+              setProblem('');
+              setState((current) => ({ ...current, draft: chooseTier(current.draft, choice) }));
+            }}
           />
           <TemplateSection
             label="1. Statement of the problem"

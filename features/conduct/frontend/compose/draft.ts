@@ -5,7 +5,7 @@ import type {
   ConductWriteup,
   WriteupInput,
 } from '../../api/index.js';
-import { blank, coachedLine, priorLine, suggestedTier } from '../tiers.js';
+import { blank, coachedLine, investigationLine, priorLine, suggestedTier } from '../tiers.js';
 import type { FinalChoice } from './TierPicker.js';
 
 // A writeup as it's being written, and how choosing who it's for and its category fills it.
@@ -20,6 +20,8 @@ export type Draft = {
   statement: string;
   prior: string;
   plan: string;
+  /** The separator we added with the sentence, absent for wording already in the plan. */
+  investigationGap?: '' | ' ';
 };
 
 /** What choosing a person and a category fills in. */
@@ -47,7 +49,38 @@ export const draftOf = (writeup: ConductWriteup): Draft => ({
   statement: writeup.statement,
   prior: writeup.prior,
   plan: writeup.plan,
+  investigationGap: savedGap(writeup),
 });
+
+const investigating = (draft: Draft) => draft.tier === 'final' && draft.final === 'investigation';
+
+/** A saved notice only has the printed text. Recognize the exact ending on a pending one. */
+function savedGap({ finalKind, plan }: ConductWriteup) {
+  if (finalKind !== 'investigation' || !plan.endsWith(investigationLine)) return undefined;
+  return plan.endsWith(` ${investigationLine}`) ? ' ' : '';
+}
+
+function originalPlan({ plan, investigationGap }: Draft) {
+  if (investigationGap === undefined) return plan;
+  const added = investigationGap + investigationLine;
+  return plan.replace(plan.includes(added) ? added : investigationLine, '');
+}
+
+/** Changing the tier or refilling the category can start or end an investigation. Leave
+ * the wording editable, including the sentence itself, until the selection changes. */
+export function chooseTier(
+  draft: Draft,
+  choice: Partial<Pick<Draft, 'tier' | 'final' | 'suspension'>>,
+  template?: string,
+): Draft {
+  const next = { ...draft, ...choice };
+  if (template === undefined && investigating(next) === investigating(draft)) return next;
+  const plan = template ?? originalPlan(draft);
+  if (!investigating(next) || plan.includes(investigationLine))
+    return { ...next, plan, investigationGap: undefined };
+  const investigationGap = plan && !/\s$/.test(plan) ? ' ' : '';
+  return { ...next, plan: plan + investigationGap + investigationLine, investigationGap };
+}
 
 /**
  * What a writeup for `person` in `category` starts as: the tier above where they stand in it,
@@ -85,16 +118,18 @@ export function refill(
   next: Filled | undefined,
 ): { draft: Draft; before: Filled } {
   if (!next) return { draft, before };
-  const untouched = (key: keyof Filled) => draft[key] === before[key];
+  const original =
+    draft.investigationGap === undefined
+      ? before.plan
+      : before.plan + draft.investigationGap + investigationLine;
+  const untouched = (key: keyof Filled) => draft[key] === (key === 'plan' ? original : before[key]);
   const pick = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : draft[key]);
   const base = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : before[key]);
   return {
     draft: {
-      ...draft,
-      tier: pick('tier'),
+      ...chooseTier(draft, { tier: pick('tier') }, untouched('plan') ? next.plan : undefined),
       statement: pick('statement'),
       prior: pick('prior'),
-      plan: pick('plan'),
     },
     before: {
       tier: base('tier'),

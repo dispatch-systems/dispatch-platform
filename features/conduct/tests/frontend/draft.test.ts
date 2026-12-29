@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { ConductWriteupRow, ConductContext } from '../../api/index.js';
 import {
+  chooseTier,
+  draftOf,
   emptyDraft,
   filled,
   filledOf,
+  inputOf,
   missing,
   refill,
   saysCoached,
@@ -131,6 +134,54 @@ test('a section above the server limit is rejected before saving', () => {
   };
   assert.equal(missing(draft), 'Each section can contain up to 4,000 characters.');
   assert.equal(missing({ ...draft, statement: 'x'.repeat(4000) }), undefined);
+});
+
+const investigation =
+  'DA is pending further investigation including termination for engaging in behavior that violates the companies rules of conduct and discipline policy and the companies workplace safety policy.';
+
+test('a pending Final ends corrective action with one editable sentence, including on save', () => {
+  const plan = 'Report to dispatch.\nReview the policy before the next route.';
+  const start = { ...emptyDraft(overview.today), plan, tier: 'final' as const };
+  const pending = chooseTier(start, { final: 'investigation' });
+  assert.equal(inputOf(pending).plan, `${plan} ${investigation}`);
+  const revised = { ...pending, plan: 'Meet tomorrow. ' + pending.plan };
+  const written = chooseTier(revised, { tier: 'written' });
+  assert.equal(written.plan, 'Meet tomorrow. ' + plan);
+  assert.equal(chooseTier(written, { tier: 'final' }).plan, revised.plan);
+  const edited = {
+    ...pending,
+    plan: pending.plan.replace('including termination', 'until Friday'),
+  };
+  assert.equal(chooseTier(edited, { final: 'suspension' }).plan, edited.plan);
+  const alreadyThere = chooseTier({ ...start, plan: pending.plan }, { final: 'investigation' });
+  assert.equal(alreadyThere.plan, pending.plan);
+  assert.equal(chooseTier(alreadyThere, { final: 'none' }).plan, pending.plan);
+});
+
+test('a pending sentence follows untouched category wording and suggested tier changes', () => {
+  const start = emptyDraft(overview.today);
+  const pending = chooseTier(start, { tier: 'final', final: 'investigation' });
+  assert.equal(pending.plan, investigation);
+  const first = refill(pending, filledOf(start), filled(overview.categories[0], context));
+  assert.equal(first.draft.plan, `Excessive Tardies plan. ${investigation}`);
+  const next = refill(first.draft, first.before, filled(overview.categories[1], context));
+  assert.equal(next.draft.plan, `Vehicle Damage plan. ${investigation}`);
+  const lower = refill(next.draft, next.before, { ...next.before, tier: 'written' });
+  assert.equal(lower.draft.plan, 'Vehicle Damage plan.');
+});
+
+test('editing a saved pending Final leaves it as written until the choice changes', () => {
+  const saved = {
+    ...writeup('w3', 'final', overview.today),
+    signedOn: null,
+    finalKind: 'investigation' as const,
+    statement: 'DA was late.',
+    prior: 'Discussed.',
+    plan: 'Arrive on time.',
+  };
+  assert.equal(draftOf(saved).plan, saved.plan);
+  const reopened = draftOf({ ...saved, plan: `${saved.plan} ${investigation}` });
+  assert.equal(chooseTier(reopened, { final: 'none' }).plan, saved.plan);
 });
 
 test('Last coached adds its line with the date to fill, and takes it out once filled', () => {

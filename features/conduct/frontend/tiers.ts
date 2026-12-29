@@ -62,5 +62,9 @@ export function priorLine(categoryName: string, earlier: readonly ConductWriteup
  * its date a blank to fill. */
 export const coachedLine = 'DA was last coached on [date].';
 
+/** The last sentence of corrective action when a final warning is pending investigation. */
+export const investigationLine =
+  'DA is pending further investigation including termination for engaging in behavior that violates the companies rules of conduct and discipline policy and the companies workplace safety policy.';
+
 /** The blanks a category's wording leaves to fill, as `[…]`. */
 export const blank = /\[[^\]\n]+\]/g;
