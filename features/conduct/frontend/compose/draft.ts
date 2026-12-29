@@ -59,6 +59,14 @@ export const draftOf = (writeup: ConductWriteup): Draft => ({
 
 const investigating = (draft: Draft) => draft.tier === 'final' && draft.final === 'investigation';
 
+/** Once the writer removes or rewrites the sentence, pasting the same words is a manual edit. */
+export function editDraft(draft: Draft, change: Partial<Draft>): Draft {
+  const next = { ...draft, ...change };
+  if (change.plan !== undefined && !change.plan.includes(investigationLine))
+    next.planTrailingSpace = undefined;
+  return next;
+}
+
 function appendInvestigation(plan: string) {
   const text = plan.trimEnd();
   return {
@@ -129,9 +137,11 @@ export function refill(
   const untouched = (key: keyof Filled) => draft[key] === (key === 'plan' ? original : before[key]);
   const pick = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : draft[key]);
   const base = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : before[key]);
+  // Refreshing the same wording must not put back a sentence the writer removed.
+  const template = untouched('plan') && next.plan !== before.plan ? next.plan : undefined;
   return {
     draft: {
-      ...chooseTier(draft, { tier: pick('tier') }, untouched('plan') ? next.plan : undefined),
+      ...chooseTier(draft, { tier: pick('tier') }, template),
       statement: pick('statement'),
       prior: pick('prior'),
     },

@@ -17,6 +17,7 @@ import { TierPicker } from './TierPicker.js';
 import {
   type Draft,
   chooseTier,
+  editDraft,
   filled,
   filledOf,
   inputOf,
@@ -113,7 +114,7 @@ export function WriteupForm({
   }, [keptAs, dirty, text]);
   const edit = (next: Partial<Draft>) => {
     setProblem('');
-    setState((current) => ({ ...current, draft: { ...current.draft, ...next } }));
+    setState((current) => ({ ...current, draft: editDraft(current.draft, next) }));
   };
   // Its line joins what the section was filled with too, so wording nobody typed over still
   // follows the category.

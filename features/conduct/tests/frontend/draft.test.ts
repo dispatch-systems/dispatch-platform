@@ -4,6 +4,7 @@ import type { ConductWriteupRow, ConductContext } from '../../api/index.js';
 import {
   chooseTier,
   draftOf,
+  editDraft,
   emptyDraft,
   filled,
   filledOf,
@@ -148,14 +149,13 @@ test('a pending Final ends corrective action with one editable sentence, includi
   const sameParagraph = chooseTier(spaced, { final: 'investigation' });
   assert.equal(sameParagraph.plan, `${plan} ${investigation}`);
   assert.equal(chooseTier(sameParagraph, { final: 'none' }).plan, spaced.plan);
-  const revised = { ...pending, plan: 'Meet tomorrow. ' + pending.plan };
+  const revised = editDraft(pending, { plan: 'Meet tomorrow. ' + pending.plan });
   const written = chooseTier(revised, { tier: 'written' });
   assert.equal(written.plan, 'Meet tomorrow. ' + plan);
   assert.equal(chooseTier(written, { tier: 'final' }).plan, revised.plan);
-  const edited = {
-    ...pending,
+  const edited = editDraft(pending, {
     plan: pending.plan.replace('including termination', 'until Friday'),
-  };
+  });
   assert.equal(inputOf(edited).investigationAdded, false);
   assert.equal(chooseTier(edited, { final: 'suspension' }).plan, edited.plan);
   const alreadyThere = chooseTier({ ...start, plan: pending.plan }, { final: 'investigation' });
@@ -167,6 +167,9 @@ test('a pending sentence follows untouched category wording and suggested tier c
   const start = { ...emptyDraft(overview.today), ...filled(overview.categories[0], context) };
   const pending = chooseTier(start, { final: 'investigation' });
   assert.equal(pending.plan, `Excessive Tardies plan. ${investigation}`);
+  const removed = editDraft(pending, { plan: start.plan });
+  const refreshed = refill(removed, filledOf(start), { ...filledOf(start), prior: 'Discussed.' });
+  assert.equal(refreshed.draft.plan, start.plan);
   const next = refill(pending, filledOf(start), filled(overview.categories[1], context));
   assert.equal(next.draft.plan, `Vehicle Damage plan. ${investigation}`);
   const lower = refill(
@@ -204,7 +207,7 @@ test('reopening identical pending Finals removes only the sentence added by the 
   const pending = chooseTier(start, { final: 'investigation' });
   const justAdded = draftOf({ ...saved, ...inputOf(pending) });
   assert.equal(chooseTier(justAdded, { final: 'none' }).plan, saved.plan);
-  const automatic = inputOf({ ...pending, plan: pending.plan + ' Meet Friday.' });
+  const automatic = inputOf(editDraft(pending, { plan: pending.plan + ' Meet Friday.' }));
   const plan = `${saved.plan} ${investigation} Meet Friday.`;
   const manual = inputOf(chooseTier({ ...start, plan }, { final: 'investigation' }));
   assert.equal(automatic.plan, plan);
@@ -213,6 +216,10 @@ test('reopening identical pending Finals removes only the sentence added by the 
   assert.equal(chooseTier(reopened, { final: 'suspension' }).plan, 'Arrive on time. Meet Friday.');
   const typed = draftOf({ ...saved, ...manual });
   assert.equal(chooseTier(typed, { final: 'suspension' }).plan, plan);
+  const cleared = editDraft(pending, { plan: '' });
+  const pasted = editDraft(cleared, { plan });
+  const replaced = draftOf({ ...saved, ...inputOf(pasted) });
+  assert.equal(chooseTier(replaced, { final: 'suspension' }).plan, plan);
 });
 
 test('Last coached adds its line with the date to fill, and takes it out once filled', () => {
