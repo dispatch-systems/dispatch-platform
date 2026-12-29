@@ -34,9 +34,10 @@ const KNOWN_FROM: i64 = 24 * 60 * 60;
 const ROLLBACK: &str = "systemd-run --user --wait --collect \
                         ~/dispatch-platform/public/management/dispatch-host host production \
                         --root ~/dispatch-platform/public --rollback";
-/// Prints when the service Production runs now started: `@` and seconds since the epoch.
-const SERVICE_STARTED: &str = "systemctl --user show dispatch-production.service \
-                               --timestamp=unix -P ExecMainStartTimestamp";
+/// Prints when the service Production runs now started, then the time there: `@` and seconds
+/// since the epoch, then seconds since it.
+const SERVICE_STARTED: &str = r#"echo "$(systemctl --user show dispatch-production.service \
+ --timestamp=unix -P ExecMainStartTimestamp) $(date +%s)""#;
 /// The event a migration that failed logs.
 const MIGRATION_FAILED: &str = "storage.migration_failed";
 
@@ -279,22 +280,29 @@ impl Release<'_> {
         watched?;
         told
     }
-    /// When the service Production runs now started, seconds since the epoch.
-    fn service_started(&self) -> Result<i64> {
+    /// When the service Production runs now started, seconds since the epoch, and how long it has
+    /// run, both by the clock there.
+    fn service_started(&self) -> Result<(i64, Duration)> {
         let printed = self.on_production(SERVICE_STARTED, 20)?;
-        Ok(printed.strip_prefix('@').ok_or("it names none")?.parse()?)
+        let (at, now) = printed
+            .strip_prefix('@')
+            .and_then(|printed| printed.split_once(' '))
+            .ok_or("it names none")?;
+        let at = at.parse()?;
+        let ran = now.parse::<i64>()?.saturating_sub(at).try_into()?;
+        Ok((at, Duration::from_secs(ran)))
     }
     /// Asks Production, which has just answered, how it does until it has run the release for ten
-    /// minutes, setting `since` to when the service that runs it started. Refused once it goes a
-    /// minute without answering well, once that service has started again, or when that can't be
-    /// told at the end.
+    /// minutes, setting `since` to when the service that answered then started, seconds since the
+    /// epoch. Refused once it goes a minute without answering well, once that service has started
+    /// again, or when it isn't seen to have stayed up by a minute after those ten.
     fn stays_well(&self, prepared: &Provenance, since: &mut Option<i64>) -> Result<()> {
         say(format!(
             "Watching Production until it has run {} for ten minutes",
             self.tag
         ));
         let began = self.system.monotonic();
-        let (mut well, mut told) = (began, began);
+        let mut well = began;
         loop {
             let answered = self.installed(prepared).is_some();
             // Once it answered or gave up, which can take a while: an outage lasts until then,
@@ -308,28 +316,27 @@ impl Release<'_> {
                 well = now;
             }
             // ssh fails now and then, which says nothing of how the release does.
-            let started = self.service_started();
-            if let Ok(at) = started {
-                require(
-                    *since.get_or_insert(at) == at,
-                    "its service started again meanwhile",
-                )?;
-                told = now;
-            }
-            let ran = since.map_or(now - began, |at| {
-                Duration::from_secs_f64((self.system.now() - at as f64).max(0.0))
-            });
-            if ran >= WATCHED {
-                match started {
-                    Ok(_) if answered => return Ok(()),
-                    Err(error) if now - told >= UNWELL => {
-                        return Err(
-                            format!("when its service started can't be read ({error})").into()
-                        );
+            let unread = match self.service_started() {
+                Ok((at, ran)) => {
+                    // The one that answered as the watch began has run at least as long, but for
+                    // the second both times are rounded by.
+                    let watched = now - began;
+                    let missing = watched.saturating_sub(ran + Duration::from_secs(1));
+                    since.get_or_insert(at - missing.as_secs() as i64);
+                    require(missing.is_zero(), "its service started again meanwhile")?;
+                    // It ran that long once ssh answered, which is after its health did.
+                    let ran = ran.saturating_sub(self.system.monotonic() - now);
+                    if answered && ran >= WATCHED {
+                        return Ok(());
                     }
-                    _ => {}
+                    String::new()
                 }
-            }
+                Err(error) => format!(": when its service started can't be read ({error})"),
+            };
+            require(
+                now - began < WATCHED + UNWELL,
+                &format!("a minute after those ten it wasn't seen to have stayed up{unread}"),
+            )?;
             self.system.sleep(WATCH_POLL);
         }
     }

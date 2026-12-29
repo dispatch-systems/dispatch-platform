@@ -94,10 +94,12 @@ struct Fake {
     log: RefCell<Vec<Value>>,
     /// When, on the release's clock, the service that runs the release started again.
     restarted: Cell<Option<Duration>>,
-    /// From when until when, on the release's clock, asking Production over ssh when its service
-    /// started times out, and asking its health.
-    untold: Cell<Option<(Duration, Duration)>>,
-    outage: Cell<Option<(Duration, Duration)>>,
+    /// Whether, at a second of the release's clock, asking Production over ssh when its service
+    /// started fails, and asking its health, and after how many seconds.
+    untold: Cell<fn(u64) -> Option<u64>>,
+    outage: Cell<fn(u64) -> Option<u64>>,
+    /// How many seconds asking when its service started takes otherwise.
+    telling: Cell<u64>,
     /// The runtime Dev's updater installed, which Dev's service reports to it.
     dev_runtime: RefCell<String>,
     /// The host tool the release runs as.
@@ -131,14 +133,11 @@ impl Fake {
         }
         Ok(())
     }
-    /// Fails once `timeout` passed when it's asked while `out`.
-    fn times_out(&self, out: &Cell<Option<(Duration, Duration)>>, timeout: u64) -> Result<()> {
+    /// Fails when `failing` says so, once the seconds it says passed.
+    fn fails(&self, failing: &Cell<fn(u64) -> Option<u64>>) -> Result<()> {
         let now = self.elapsed.get();
-        if out
-            .get()
-            .is_some_and(|(from, until)| (from..until).contains(&now))
-        {
-            self.elapsed.set(now + Duration::from_secs(timeout));
+        if let Some(after) = failing.get()(now.as_secs()) {
+            self.elapsed.set(now + Duration::from_secs(after));
             return Err("timed out".into());
         }
         Ok(())
@@ -516,9 +515,12 @@ impl System for Fake {
                 return self.run_there(script);
             } else {
                 assert!(script.contains("ExecMainStartTimestamp"));
-                self.times_out(&self.untold, timeout)?;
+                self.fails(&self.untold)?;
                 let restarted = self.restarted.get().filter(|at| self.elapsed.get() >= *at);
-                format!("@{}\n", NOW + restarted.unwrap_or_default().as_secs() as i64)
+                self.elapsed
+                    .set(self.elapsed.get() + Duration::from_secs(self.telling.get()));
+                let started = NOW + restarted.unwrap_or_default().as_secs() as i64;
+                format!("@{started} {}\n", self.now() as i64)
             }
             .into_bytes());
         } else if args[0] == "systemctl" {
@@ -528,7 +530,7 @@ impl System for Fake {
         };
         Ok(serde_json::to_vec(&value)?)
     }
-    fn request(&self, url: &str, _head: bool, _follow: bool, timeout: u64) -> Result<Response> {
+    fn request(&self, url: &str, _head: bool, _follow: bool, _timeout: u64) -> Result<Response> {
         let (status, bytes) = if url == format!("{DEV}/api/health") {
             (
                 200,
@@ -553,7 +555,7 @@ impl System for Fake {
             }
             (200, bytes.clone())
         } else if url.ends_with("/api/health") {
-            self.times_out(&self.outage, timeout)?;
+            self.fails(&self.outage)?;
             if self.health_error.get() {
                 return Err("network unavailable".into());
             }
@@ -849,8 +851,9 @@ impl Fixture {
             slack: RefCell::new((slack.clone(), slack)),
             log: RefCell::new(vec![]),
             restarted: Cell::new(None),
-            untold: Cell::new(None),
-            outage: Cell::new(None),
+            untold: Cell::new(|_| None),
+            outage: Cell::new(|_| None),
+            telling: Cell::new(0),
             dev_runtime: RefCell::new(String::new()),
             exe: temp.path().join("dispatch-host"),
             handover: RefCell::new(vec![]),

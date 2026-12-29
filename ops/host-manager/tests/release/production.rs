@@ -123,8 +123,10 @@ fn production_is_watched_for_ten_minutes_and_warnings_of_a_new_kind_come_first()
     ]);
     // Its tunnel drops a request now and then, and ssh can fail for longer.
     let second = Duration::from_secs;
-    f.system.untold.set(Some((second(0), second(90))));
-    f.system.outage.set(Some((second(200), second(225))));
+    f.system.untold.set(|at| (at < 90).then_some(20));
+    f.system
+        .outage
+        .set(|at| (200..225).contains(&at).then_some(20));
     let release = f.release();
     io::private_directory(&release.directory).unwrap();
     fs::write(&release.notes, "Notes").unwrap();
@@ -160,49 +162,73 @@ fn production_is_watched_for_ten_minutes_and_warnings_of_a_new_kind_come_first()
 
 #[test]
 fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_changes_nothing() {
-    let second = Duration::from_secs;
-    for (case, message) in [
-        ("outage", "went a minute without answering"),
+    let (out, again, unseen) = (
+        "went a minute without answering",
+        "its service started again",
+        "it wasn't seen to have stayed up",
+    );
+    // What goes wrong, with what the error says and by which second it does.
+    for (case, message, told) in [
+        ("outage", out, 400),
         // Over before the next time it's asked, with each time it was asked timing out.
-        ("a minute's outage", "went a minute without answering"),
-        ("outage as ssh fails too", "went a minute without answering"),
-        ("restart", "its service started again"),
+        ("a minute's outage", out, 400),
+        ("outage as ssh fails too", out, 100),
+        // Its last answer before that comes just short of ten minutes, and ssh's just after.
+        ("outage at the end", out, 700),
+        ("restart", again, 140),
+        ("restart as ssh fails", again, 140),
         // Whatever else fails then: reading its log, or saving the Slack app it makes.
-        ("restart and no log", "its service started again"),
-        ("outage and no Slack app", "went a minute without answering"),
-        ("untold", "when its service started can't be read"),
-        (
-            "untold at the end",
-            "when its service started can't be read",
-        ),
+        ("restart and no log", again, 140),
+        ("outage and no Slack app", out, 400),
+        ("ssh failing", unseen, 700),
+        ("ssh failing at the end", unseen, 700),
+        // Never well both ways at once, though neither fails for a minute.
+        ("taking turns at the end", unseen, 700),
     ] {
         let f = Fixture::new();
-        let outage =
-            |from: u64, until: u64| f.system.outage.set(Some((second(from), second(until))));
         let release = f.release();
         io::private_directory(&release.directory).unwrap();
         fs::write(&release.notes, "Notes").unwrap();
         // Where the Slack app is saved, in the way when it's a folder.
         let slack = release.directory.join("v1.0.0-slack-manifest.json");
+        let Fake {
+            outage,
+            untold,
+            restarted,
+            telling,
+            ..
+        } = &f.system;
         match case {
-            "outage" => outage(300, 900),
-            "a minute's outage" => outage(300, 355),
+            "outage" => outage.set(|at| (300..900).contains(&at).then_some(20)),
+            "a minute's outage" => outage.set(|at| (300..355).contains(&at).then_some(20)),
             "outage as ssh fails too" => {
-                f.system.untold.set(Some((second(0), second(60))));
-                outage(5, 65);
+                untold.set(|at| (at < 60).then_some(20));
+                outage.set(|at| (5..65).contains(&at).then_some(20));
             }
-            "restart" => f.system.restarted.set(Some(second(120))),
+            "outage at the end" => {
+                telling.set(12);
+                outage.set(|at| (595..2000).contains(&at).then_some(20));
+            }
+            "restart" => restarted.set(Some(Duration::from_secs(120))),
+            "restart as ssh fails" => {
+                untold.set(|at| (at < 90).then_some(20));
+                restarted.set(Some(Duration::from_secs(45)));
+            }
             "restart and no log" => {
-                f.system.restarted.set(Some(second(120)));
+                restarted.set(Some(Duration::from_secs(120)));
                 f.system.fail("log");
             }
             "outage and no Slack app" => {
-                outage(300, 900);
+                outage.set(|at| (300..900).contains(&at).then_some(20));
                 f.system.slack.borrow_mut().1 = json!({"changed":true});
                 fs::create_dir(&slack).unwrap();
             }
-            "untold" => f.system.untold.set(Some((second(0), second(900)))),
-            _ => f.system.untold.set(Some((second(400), second(900)))),
+            "ssh failing" => untold.set(|_| Some(20)),
+            "ssh failing at the end" => untold.set(|at| (at >= 400).then_some(20)),
+            _ => {
+                outage.set(|at| (at >= 600 && at / 10 % 2 == 1).then_some(0));
+                untold.set(|at| (at >= 600 && at / 10 % 2 == 0).then_some(0));
+            }
         }
         let error = release
             .execute(Stage::Publish, None)
@@ -224,14 +250,9 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
                 .any(|c| c[0] == "ssh" && c.last().unwrap().contains("--rollback"))
         );
         // Told as soon as it's plain, and run again once it's well, the release completes.
-        let told = match case {
-            "restart" | "restart and no log" => 140,
-            "untold" | "untold at the end" => 700,
-            _ => 400,
-        };
-        assert!(f.system.elapsed.get() < second(told), "{case}");
-        f.system.outage.set(None);
-        f.system.untold.set(None);
+        assert!(f.system.elapsed.get() < Duration::from_secs(told), "{case}");
+        outage.set(|_| None);
+        untold.set(|_| None);
         if slack.exists() {
             fs::remove_dir(&slack).unwrap();
         }
