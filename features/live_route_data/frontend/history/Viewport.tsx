@@ -42,6 +42,7 @@ function view(scene: MapLibreMap) {
   const box = scene.getContainer();
   return frame(lng, lat, scene.getZoom(), box.clientWidth, box.clientHeight);
 }
+const smooth = (t: number) => t * t * (3 - 2 * t);
 function move(scene: MapLibreMap, goal: Destination, animate: boolean) {
   const { clientWidth: w, clientHeight: h } = scene.getContainer();
   if (!w || !h) return;
@@ -64,8 +65,8 @@ function move(scene: MapLibreMap, goal: Destination, animate: boolean) {
   // Let long searches travel above the street grid. Nearby selections and
   // single-level steps stay on the same scale with no zoom-out detour.
   if (Math.hypot(point.x - w / 2, point.y - h / 2) > 2 * Math.max(w, h))
-    scene.flyTo({ ...target, duration: Math.max(ms, 850) });
-  else scene.easeTo({ ...target, duration: ms });
+    scene.flyTo({ ...target, duration: Math.max(ms, 850), easing: smooth });
+  else scene.easeTo({ ...target, duration: ms, easing: smooth });
 }
 function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecification {
   if (!source)
@@ -218,7 +219,7 @@ export function Viewport({
       }
       const fade = outgoing ? duration(190) : 0;
       const t = fade ? Math.min(1, (time - started) / fade) : 1;
-      const mix = t * t * (3 - 2 * t);
+      const mix = smooth(t);
       ctx.resetTransform();
       ctx.clearRect(0, 0, w, h);
       if (outgoing && mix < 1) {

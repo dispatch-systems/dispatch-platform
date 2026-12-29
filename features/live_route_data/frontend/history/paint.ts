@@ -10,6 +10,12 @@ const ranges = {
   Changes: ['#e47178', '#e1e6ed', '#54c195'],
 };
 export type Metric = keyof typeof ranges;
+const lightOutline = {
+  Copyable: '#33836f',
+  Numbered: '#3367ae',
+  Gaps: '#a1581c',
+  Changes: '#51667c',
+};
 const missing = '#d7dfe8';
 const houses = ['#ffd096', '#95bffc', '#83d9b2', missing];
 const changes = ['#49d191', '#fa9089', '#b6a3f0', missing];
@@ -261,8 +267,12 @@ export function paint(
           ctx.rect(x - size / 2, y - size / 2, size, size);
           ctx.globalAlpha = alpha * (dark ? 0.22 : 0.36);
           ctx.fill();
-          ctx.globalAlpha = alpha * 0.85;
-          ctx.strokeStyle = dark && ranges[metric].indexOf(color) > 2 ? '#d1e2ec' : color;
+          ctx.globalAlpha = alpha * (dark ? 0.85 : 0.75);
+          ctx.strokeStyle = dark
+            ? ranges[metric].indexOf(color) > 2
+              ? '#d1e2ec'
+              : color
+            : lightOutline[metric];
           ctx.lineWidth = 1.5;
           ctx.stroke();
           if (size > 50 && value !== undefined) {
@@ -273,8 +283,8 @@ export function paint(
             ctx.roundRect(x - w / 2, y - 12, w, 24, 12);
             ctx.fillStyle = color;
             ctx.fill();
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = edge;
+            ctx.lineWidth = dark ? 2 : 1.25;
+            ctx.strokeStyle = dark ? edge : lightOutline[metric];
             ctx.stroke();
             ctx.fillStyle = ranges[metric].indexOf(color) > 2 ? '#ffffff' : '#142c42';
             ctx.fillText(label, x, y);
