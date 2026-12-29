@@ -352,7 +352,8 @@ async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks(
     use crate::backend::map::{RouteTaskIndex, retry::Batch};
     use dispatch_core::Error;
     let (lists, mut detail) = fleet(3);
-    let drivers = shape::drivers(&lists).0;
+    let mut drivers = shape::drivers(&lists).0;
+    drivers[2].shown.completed = 0;
     let shift = ShiftCache::default();
     let gate = &shift.protection.tasks;
     for driver in &drivers {
@@ -378,19 +379,19 @@ async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks(
         rms_route_id: Some(id.into()),
         stops: HashMap::from([("stop".into(), tasks)]),
     };
-    let load = &drivers[2].enrichment;
-    load.remember_route(
+    drivers[2].remember_route(
         &route("doc", vec![task("kept", false), task("moved", false)]),
-        drivers[2].readiness,
         &shift,
     );
     let mut fresh = shape::drivers(&lists).0.remove(2);
     fresh.inherit_enrichment(&drivers[2]);
     fresh.shown.completed = fresh.shown.total;
-    let delivered = vec![task("kept", true), task("new", true)];
-    fresh
-        .enrichment
-        .remember_route(&route("doc", delivered.clone()), fresh.readiness, &shift);
+    let delivered = vec![
+        task("kept", true),
+        task("new", true),
+        task("undeliverable", false),
+    ];
+    fresh.remember_route(&route("doc", delivered.clone()), &shift);
     let mut index = Index::default();
     detail.id = fresh.id().into();
     index.remember(&detail, fresh.shown.assignment_at);
@@ -406,9 +407,7 @@ async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks(
         shift.missing_queries(&work),
         [task("kept", true).query.unwrap()]
     );
-    fresh
-        .enrichment
-        .remember_route(&route("other", delivered), fresh.readiness, &shift);
+    fresh.remember_route(&route("other", delivered), &shift);
     assert!(!fresh.enrichment.has_batch());
 }
 

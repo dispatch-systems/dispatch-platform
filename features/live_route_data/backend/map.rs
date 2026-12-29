@@ -592,9 +592,7 @@ impl Roster {
             .is_none();
         // The newest full read supersedes a partial plan, including equal-size rescues.
         if let Some(driver) = self.driver(itinerary_id) {
-            driver
-                .enrichment
-                .remember_route(&route, driver.readiness, &self.shift);
+            driver.remember_route(&route, &self.shift);
         }
         self.cache_detail(&detail, route, read, first);
         detail
