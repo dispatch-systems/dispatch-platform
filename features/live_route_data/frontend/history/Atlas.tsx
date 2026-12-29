@@ -54,7 +54,8 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   const data = useSurveyMap(v, period, fixture, changes || split);
   const { layer, tiles, points, buildings, inView, failure, loading } = data;
   const street = layer === 'buildings';
-  const current = selected && inView.find((b) => b.roof === selected.roof);
+  const current =
+    selected && inView.find((b) => b.id === selected.id && b.roof[0] === selected.roof[0]);
   const metric = changes && !split ? 'Changes' : changes ? 'Copyable' : measure;
   const stats = code ? index[code]! : compare(days, '', start, end);
   const shown = street ? inView.filter((b) => b.today) : [];
@@ -224,6 +225,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
       <Viewport
         local={local}
         position={position}
+        zoom={v.zoom}
         destination={target}
         data={{
           layer,
@@ -265,7 +267,11 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
               items={inView}
               choose={(b) => {
                 hit({ building: b });
-                focus({ center: cell(b.id, b.roof[1], b.roof[2]), zoom: Math.max(v.zoom, 18) });
+                focus({
+                  center: cell(b.id, b.roof[1], b.roof[2]),
+                  zoom: Math.max(v.zoom, 18),
+                  instant: true,
+                });
               }}
               close={() => browse(false)}
             />

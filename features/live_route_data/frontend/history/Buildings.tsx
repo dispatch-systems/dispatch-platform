@@ -11,11 +11,12 @@ export type Location = Place & { number?: string };
 export function SearchBox({ fixture, go }: { fixture: boolean; go: (place: Location) => void }) {
   const [text, write] = useState('');
   const [query, submit] = useState('');
-  const [, number, street, near] = /^(?:(\d{1,9})\s+)?([^,]+)(?:,\s*(.*))?$/.exec(query) ?? [];
+  const [, number, street, near] =
+    /^(?:(\d{1,9}(?:-[a-zA-Z0-9]+|[a-zA-Z])?)\s+)?([^,]+)(?:,\s*(.*))?$/.exec(query) ?? [];
   const find = street?.trim() ?? '';
   const valid = find.length >= 2;
   const lookup = new URLSearchParams({ find });
-  if (number) lookup.set('number', number);
+  if (number) lookup.set('number', String(parseInt(number, 10)));
   if (near) lookup.set('near', near);
   const result = usePlaces(valid && !fixture ? lookup.toString() : '');
   const places = fixture

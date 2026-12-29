@@ -51,12 +51,40 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
           [days[2], ['direct', '123', '123 Sample St', 'Public map', true]],
         ],
       ],
+      [
+        'M4000 2000h82v96h-82Z',
+        4041,
+        2048,
+        [[days[0], ['direct', '14-7', '14-7 Edge Ave, Test City', 'Public map', true]]],
+      ],
     ],
   };
   mkdirSync(join(dispatch.root, 'data/preview/route-maps'), { recursive: true });
   dispatch.database('data/preview/route-maps/history.sqlite', (db) => {
     db.exec(
-      'CREATE TABLE days(day TEXT PRIMARY KEY,report TEXT); CREATE TABLE cells(id INTEGER PRIMARY KEY,state TEXT,name TEXT,series TEXT); CREATE TABLE details(id INTEGER PRIMARY KEY,data BLOB)',
+      'CREATE TABLE days(day TEXT PRIMARY KEY,report TEXT); CREATE TABLE cells(id INTEGER PRIMARY KEY,state TEXT,name TEXT,series TEXT); CREATE TABLE details(id INTEGER PRIMARY KEY,data BLOB); CREATE TABLE places(term TEXT COLLATE NOCASE, id INTEGER, low INTEGER, high INTEGER)',
+    );
+    db.prepare('INSERT INTO places VALUES(?,?,?,?)').run('Edge Ave, Test City', 45291906, 14, 14);
+    db.prepare('INSERT INTO cells VALUES(?,?,?,?)').run(
+      45291906 + 16384,
+      'CA',
+      'East',
+      JSON.stringify([[days[0], 1, 1, 1]]),
+    );
+    const east = {
+      roads: [],
+      roofs: [
+        [
+          'M10 2000h60v96h-60Z',
+          40,
+          2048,
+          [[days[0], ['direct', '21', '21 Edge Ave, Test City', 'Public map', true]]],
+        ],
+      ],
+    };
+    db.prepare('INSERT INTO details VALUES(?,?)').run(
+      45291906 + 16384,
+      gzipSync(JSON.stringify(east)),
     );
     const add = db.prepare('INSERT INTO days VALUES(?,?)');
     for (const day of days)
@@ -101,9 +129,24 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
   await page.getByRole('button', { name: 'Before & after' }).click();
   await page.getByRole('button', { name: 'Close building' }).click();
   await page.locator('.md-surface').hover();
-  await page.mouse.wheel(0, 2800);
+  const surface = page.locator('.md-surface');
+  await expect(surface).toHaveAttribute('data-zoom', '18');
+  // MapLibre limits each wheel frame to one zoom level.
+  for (const level of [17, 16, 15, 14]) {
+    await page.mouse.wheel(0, 2800);
+    await expect(surface).toHaveAttribute('data-zoom', String(level));
+  }
   await expect(page.locator('.md-surface')).toHaveAttribute('data-layer', 'areas');
+  await expect(page.locator('.md-stats')).toContainText('Visible areas · 1');
   await page.locator('.md-surface').click();
   await expect(page.locator('.md-stats')).toContainText('In view · 1');
   expect(requests).toBe(1);
+  const search = page.getByRole('searchbox', { name: 'Address, city or ZIP' });
+  await search.fill('14-7 Edge');
+  await search.press('Enter');
+  await page.getByRole('button', { name: 'Edge Ave, Test City' }).click();
+  await expect(page.locator('.md-address')).toHaveText('14-7 Edge Ave, Test City');
+  await page.getByRole('button', { name: 'Building list' }).click();
+  await expect(page.getByRole('button', { name: /21 Edge Ave/ })).toBeVisible();
+  expect(requests).toBe(2);
 });

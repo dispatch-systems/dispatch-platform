@@ -173,7 +173,13 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
       for (const row of captions) names(...row);
       // Keep Alaska and Hawaii reachable in the contiguous-US overview.
       // Their shortcuts move the real camera to their geographic bounds.
-      if (layer === 'states' && v.zoom < 4.4 && v.left > 1800) {
+      if (
+        layer === 'states' &&
+        v.zoom < 4.4 &&
+        v.left > 1800 &&
+        v.left < 2550 &&
+        v.left + width / scale > 5100
+      ) {
         const small = width < 500;
         const w = small ? 60 : 104;
         for (const [i, code] of ['AK', 'HI'].entries()) {

@@ -20,6 +20,7 @@ type Props = {
   choose: (hit?: Hit) => void;
   reset: () => void;
   onGesture: () => void;
+  zoom: number;
   before: string;
   after: string;
   children?: ReactNode;
@@ -73,6 +74,7 @@ export function Viewport({
   choose,
   reset,
   onGesture,
+  zoom,
   before,
   after,
   children,
@@ -195,7 +197,13 @@ export function Viewport({
   }, [data, cut]);
   return (
     <div className="md-map">
-      <div className="md-surface" ref={target} aria-label="Coverage map" data-layer={data.layer} />
+      <div
+        className="md-surface"
+        ref={target}
+        aria-label="Coverage map"
+        data-layer={data.layer}
+        data-zoom={Math.floor(zoom)}
+      />
       <canvas ref={canvas} className="md-overlay" aria-hidden="true" />
       {data.split && (
         <>
