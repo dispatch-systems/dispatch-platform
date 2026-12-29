@@ -66,7 +66,34 @@ def history(previous, result, day):
             row[3].append([day, None])
             counts[10] += 1
         roofs.append(row)
-    return counts, packed(dict(roads=result["roads"], names=result["names"], roofs=roofs))
+    return counts, packed(dict(roads=result["roads"], names=result["names"], roofs=roofs)), roofs
+
+
+def place_names(name, state):
+    return {name.split("·")[0].strip() + ", " + state, *re.findall(r"\b[0-9]{5}\b", name)}
+
+
+def index_places(db, key, name, state, rows):
+    # One entry per public street in this tile, not one entry per address.
+    # Search returns candidate cells. The selected date and exact number are
+    # checked against the existing public history in the browser.
+    places = {alias: (0, 0) for alias in place_names(name, state)}
+    for _, _, _, events in rows:
+        for _, info in events:
+            if not info or not info[2]:
+                continue
+            match = re.match(r"([0-9]{1,9})\s+(.+)", info[2])
+            if not match:
+                continue
+            number, street = int(match[1]), match[2]
+            low, high = places.get(street, (number, number))
+            places[street] = (min(low, number), max(high, number))
+    db.executemany(
+        "INSERT INTO places VALUES(?,?,?,?) ON CONFLICT(term,id) DO UPDATE SET "
+        "low=min(low,excluded.low), high=max(high,excluded.high) "
+        "WHERE low>excluded.low OR high<excluded.high",
+        ((term, key, low, high) for term, (low, high) in places.items()),
+    )
 
 
 def archive_reader(file):
@@ -149,6 +176,10 @@ def publish(args, db, file, worker):
         );
         CREATE INDEX IF NOT EXISTS by_state ON cells(state, name, id);
         CREATE TABLE IF NOT EXISTS details(id INTEGER PRIMARY KEY, data BLOB);
+        CREATE TABLE IF NOT EXISTS places(
+            term TEXT COLLATE NOCASE, id INTEGER, low INTEGER, high INTEGER,
+            PRIMARY KEY(term,id)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS clusters(day TEXT PRIMARY KEY, data BLOB);
         CREATE TEMP TABLE included(id INTEGER PRIMARY KEY);
         BEGIN IMMEDIATE;
@@ -189,7 +220,7 @@ def publish(args, db, file, worker):
                 raise ValueError("Invalid area")
             key = x * 16384 + y
             db.execute("INSERT INTO included VALUES(?)", (key,))
-            stored = db.execute("SELECT state,signature,counts,series FROM cells WHERE id=?", (key,)).fetchone()
+            stored = db.execute("SELECT state,signature,counts,series,name FROM cells WHERE id=?", (key,)).fetchone()
             if stored and stored[0] != state:
                 raise ValueError("Changing a cell's state requires a new baseline")
             street = args.streets / f"{x}-{y}.pbf"
@@ -208,7 +239,13 @@ def publish(args, db, file, worker):
                 result = measure(worker, street, archive, x, y, extras)
                 row = db.execute("SELECT data FROM details WHERE id=?", (key,)).fetchone()
                 previous = json.loads(gzip.decompress(row[0]))["roofs"] if row else []
-                counts, data = history(previous, result, args.day)
+                counts, data, roofs = history(previous, result, args.day)
+                # Public street history is append-only. Only a renamed area
+                # can retire a search key. Avoid a second index over all streets.
+                if stored and stored[4] != name:
+                    db.executemany("DELETE FROM places WHERE term=? AND id=?",
+                                   ((term, key) for term in place_names(stored[4], state)))
+                index_places(db, key, name, state, roofs)
                 if len(data) > 4_000_000 or len(gzip.decompress(data)) > 16_000_000:
                     raise ValueError("Measurement tile exceeds serving limit")
                 if not row or row[0] != data:

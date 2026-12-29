@@ -25,11 +25,126 @@ fn unavailable() -> Error {
 enum View {
     Summary,
     Clusters(String),
+    Window(Window),
+    Places(String, usize, String),
     Areas(String, String, usize),
     Buildings(usize),
 }
 
+struct Window {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+    dates: Option<(String, String)>,
+}
+
+impl Window {
+    fn parse(q: &Value) -> Result<Self> {
+        validate::fields(q, &["x", "y", "width", "height", "from", "to"])?;
+        let x = query_number(q, "x", 16384, 0, 16383)?;
+        let y = query_number(q, "y", 16384, 0, 16383)?;
+        let width = query_number(q, "width", 0, 1, 64.min(16384 - x))?;
+        let height = query_number(q, "height", 0, 1, 64.min(16384 - y))?;
+        let dates = if q.get("from").is_some() || q.get("to").is_some() {
+            let from = validate::text(q, "from", 10, 10)?;
+            let to = validate::text(q, "to", 10, 10)?;
+            dispatch_core::foundation::clock::date(from)?;
+            dispatch_core::foundation::clock::date(to)?;
+            ensure(from <= to, "invalid_input", 400)?;
+            Some((from.into(), to.into()))
+        } else {
+            None
+        };
+        Ok(Self {
+            x,
+            y,
+            width,
+            height,
+            dates,
+        })
+    }
+
+    fn read(&self, tx: &Connection) -> Result<Reply> {
+        // Consecutive ids in one column are consecutive rows at zoom 14.
+        // At street scale just look up which cells exist. The tile itself
+        // supplies both dates, including when the owner switches dates.
+        let sql = if self.dates.is_some() {
+            "SELECT id,series FROM cells WHERE id BETWEEN ?1 AND ?2"
+        } else {
+            "SELECT id FROM cells WHERE id BETWEEN ?1 AND ?2"
+        };
+        let mut query = tx.prepare(sql).map_err(|_| unavailable())?;
+        let mut cells = Vec::new();
+        for x in self.x..self.x + self.width {
+            let first = x * 16384 + self.y;
+            let mut rows = query
+                .query([first, first + self.height - 1])
+                .map_err(|_| unavailable())?;
+            while let Some(row) = rows.next().map_err(|_| unavailable())? {
+                let id: u32 = row.get(0).map_err(|_| unavailable())?;
+                if let Some((from, to)) = &self.dates {
+                    let series: String = row.get(1).map_err(|_| unavailable())?;
+                    let events: Vec<(&str, u32, u32, u32)> =
+                        serde_json::from_str(&series).map_err(|_| unavailable())?;
+                    let at = |day: &str| {
+                        events
+                            .iter()
+                            .rev()
+                            .find(|e| e.0 <= day)
+                            .map(|e| [e.1, e.2, e.3])
+                            .unwrap_or_default()
+                    };
+                    cells.push(json!([id, at(from), at(to)]));
+                } else {
+                    cells.push(json!([id]));
+                }
+            }
+        }
+        Ok(Reply::json(Value::Array(cells)))
+    }
+}
+
+fn places(tx: &Connection, term: &str, number: usize, near: &str) -> Result<Reply> {
+    // Search the public prefix index. Never open a compressed building
+    // history on the server. Bound the work even for a common street.
+    let mut statement = tx.prepare(
+        "SELECT term,id,low,high FROM places WHERE term >= ?1 AND term < ?2 ORDER BY term,id LIMIT 512"
+    ).map_err(|_| unavailable())?;
+    let mut rows = statement
+        .query([term, &format!("{term}\u{10ffff}")])
+        .map_err(|_| unavailable())?;
+    let mut found = Vec::new();
+    while let Some(row) = rows.next().map_err(|_| unavailable())? {
+        let name: String = row.get(0).map_err(|_| unavailable())?;
+        let id: u32 = row.get(1).map_err(|_| unavailable())?;
+        let low: usize = row.get(2).map_err(|_| unavailable())?;
+        let high: usize = row.get(3).map_err(|_| unavailable())?;
+        if (number != 0 && !(low..=high).contains(&number))
+            || (!near.is_empty() && !name.to_ascii_lowercase().contains(near))
+        {
+            continue;
+        }
+        found.push(json!({"name": name, "id": id}));
+        if found.len() == 12 {
+            break;
+        }
+    }
+    Ok(Reply::json(Value::Array(found)))
+}
+
 fn request(q: &Value) -> Result<View> {
+    if q.get("x").is_some() {
+        return Ok(View::Window(Window::parse(q)?));
+    }
+    if q.get("find").is_some() {
+        validate::fields(q, &["find", "number", "near"])?;
+        return Ok(View::Places(
+            validate::text(q, "find", 2, 100)?.to_owned(),
+            query_number(q, "number", 0, 0, 999_999_999)?,
+            optional_text(q, "near", 80)?.to_ascii_lowercase(),
+        ));
+    }
     if q.get("day").is_some() {
         validate::fields(q, &["day"])?;
         let day = validate::text(q, "day", 10, 10)?;
@@ -133,6 +248,8 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             let size = file.metadata().map_err(|_| unavailable())?.len();
             Reply::json(json!({"days":days,"size":size,"base":base,"sample":fixture}))
         }
+        View::Window(window) => window.read(&tx)?,
+        View::Places(term, number, near) => places(&tx, &term, number, &near)?,
         View::Clusters(day) => {
             let data: Vec<u8> = tx
                 .query_row(
