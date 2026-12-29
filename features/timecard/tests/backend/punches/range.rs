@@ -41,14 +41,14 @@ fn live_selection_keeps_coverage_and_roster_without_refreshing_unmatched_days() 
             DailyRead::WithRoster,
         )
     };
+    let all = read(None)?;
+    assert_eq!(all["2026-09-07"].rows.len(), 2);
+    assert_eq!(all["2026-09-07"].rows["E1"]["name"], "Alex");
+    assert_eq!(all["2026-09-07"].rows["E2"]["name"], "Sam");
+    assert_eq!(all["2026-09-08"].rows["E2"]["name"], "Sam");
     let both = ["E2".into(), "E1".into(), "E2".into()];
-    for codes in [None, Some(&both[..])] {
-        let days = read(codes)?;
-        let rows = &days["2026-09-07"].rows;
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows["E1"]["name"], "Alex");
-        assert_eq!(rows["E2"]["name"], "Sam");
-        assert_eq!(days["2026-09-08"].rows["E2"]["name"], "Sam");
+    for (date, day) in read(Some(&both))? {
+        assert_eq!(day.rows, all[&date].rows);
     }
     let selected = ["E3".into(), "E1".into()];
     for (codes, includes_alex) in [
@@ -68,12 +68,22 @@ fn live_selection_keeps_coverage_and_roster_without_refreshing_unmatched_days() 
             assert_eq!(day.collected_at.is_some(), matched);
             if matched {
                 assert_eq!(day.rows.len(), 1);
-                assert_eq!(day.rows["E1"]["name"], "Alex");
+                assert_eq!(day.rows["E1"], all[date].rows["E1"]);
             } else {
                 assert!(day.rows.is_empty());
             }
         }
     }
+    // A corrected card replaces the old one while the same job is still running.
+    let corrected = json!({
+        "employeeCode":"E1","date":"2026-09-07","hours":7.5,"status":"Complete",
+        "punches":[{"in":"08:00","out":"15:30","hours":7.5}]
+    });
+    db.stage_paycom(&job.id, "worker", &roster[0], &[corrected])?;
+    let current = read(Some(&selected))?;
+    let card = &current["2026-09-07"].rows["E1"];
+    assert_eq!(card["punches"][0]["out"], "15:30");
+    assert_eq!(card, &read(None)?["2026-09-07"].rows["E1"]);
     // A running job on the previous connection must no longer supply even coverage.
     testing::change_connection(&db, &id, paycom::PROVIDER)?;
     assert!(read(Some(&selected))?.values().all(|day| {
