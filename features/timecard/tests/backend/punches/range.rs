@@ -47,7 +47,9 @@ fn live_selection_keeps_coverage_and_roster_without_refreshing_unmatched_days() 
     assert_eq!(all["2026-09-07"].rows["E2"]["name"], "Sam");
     assert_eq!(all["2026-09-08"].rows["E2"]["name"], "Sam");
     let both = ["E2".into(), "E1".into(), "E2".into()];
-    for (date, day) in read(Some(&both))? {
+    let filtered = read(Some(&both))?;
+    assert!(filtered.keys().eq(all.keys()));
+    for (date, day) in filtered {
         assert_eq!(day.rows, all[&date].rows);
     }
     let selected = ["E3".into(), "E1".into()];
