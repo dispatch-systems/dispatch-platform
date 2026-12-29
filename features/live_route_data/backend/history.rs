@@ -79,7 +79,7 @@ impl Window {
         for x in self.x..self.x + self.width {
             let first = x * 16384 + self.y;
             let mut rows = query
-                .query([first, first + self.height - 1])
+                .query([first as i64, (first + self.height - 1) as i64])
                 .map_err(|_| unavailable())?;
             while let Some(row) = rows.next().map_err(|_| unavailable())? {
                 let id: u32 = row.get(0).map_err(|_| unavailable())?;
@@ -118,9 +118,9 @@ fn places(tx: &Connection, term: &str, number: usize, near: &str) -> Result<Repl
     while let Some(row) = rows.next().map_err(|_| unavailable())? {
         let name: String = row.get(0).map_err(|_| unavailable())?;
         let id: u32 = row.get(1).map_err(|_| unavailable())?;
-        let low: usize = row.get(2).map_err(|_| unavailable())?;
-        let high: usize = row.get(3).map_err(|_| unavailable())?;
-        if (number != 0 && !(low..=high).contains(&number))
+        let low: i64 = row.get(2).map_err(|_| unavailable())?;
+        let high: i64 = row.get(3).map_err(|_| unavailable())?;
+        if (number != 0 && !(low..=high).contains(&(number as i64)))
             || (!near.is_empty() && !name.to_ascii_lowercase().contains(near))
         {
             continue;
