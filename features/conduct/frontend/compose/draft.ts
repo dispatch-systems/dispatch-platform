@@ -20,8 +20,8 @@ export type Draft = {
   statement: string;
   prior: string;
   plan: string;
-  /** The separator we added with the sentence, absent for wording already in the plan. */
-  investigationGap?: '' | ' ';
+  /** Whitespace replaced by the automatic sentence, restored when the choice changes. */
+  planTrailingSpace?: string;
 };
 
 /** What choosing a person and a category fills in. */
@@ -49,21 +49,27 @@ export const draftOf = (writeup: ConductWriteup): Draft => ({
   statement: writeup.statement,
   prior: writeup.prior,
   plan: writeup.plan,
-  investigationGap: savedGap(writeup),
+  // A saved notice keeps only the printed text. The writer may have added a follow-up.
+  planTrailingSpace:
+    writeup.finalKind === 'investigation' && writeup.plan.includes(investigationLine)
+      ? ''
+      : undefined,
 });
 
 const investigating = (draft: Draft) => draft.tier === 'final' && draft.final === 'investigation';
 
-/** A saved notice only has the printed text. Recognize the exact ending on a pending one. */
-function savedGap({ finalKind, plan }: ConductWriteup) {
-  if (finalKind !== 'investigation' || !plan.endsWith(investigationLine)) return undefined;
-  return plan.endsWith(` ${investigationLine}`) ? ' ' : '';
+function appendInvestigation(plan: string) {
+  const text = plan.trimEnd();
+  return {
+    plan: text ? `${text} ${investigationLine}` : investigationLine,
+    planTrailingSpace: plan.slice(text.length),
+  };
 }
 
-function originalPlan({ plan, investigationGap }: Draft) {
-  if (investigationGap === undefined) return plan;
-  const added = investigationGap + investigationLine;
-  return plan.replace(plan.includes(added) ? added : investigationLine, '');
+function originalPlan({ plan, planTrailingSpace }: Draft) {
+  if (planTrailingSpace === undefined) return plan;
+  const spaced = ` ${investigationLine}`;
+  return plan.replace(plan.includes(spaced) ? spaced : investigationLine, planTrailingSpace);
 }
 
 /** Changing the tier or refilling the category can start or end an investigation. Leave
@@ -77,9 +83,8 @@ export function chooseTier(
   if (template === undefined && investigating(next) === investigating(draft)) return next;
   const plan = template ?? originalPlan(draft);
   if (!investigating(next) || plan.includes(investigationLine))
-    return { ...next, plan, investigationGap: undefined };
-  const investigationGap = plan && !/\s$/.test(plan) ? ' ' : '';
-  return { ...next, plan: plan + investigationGap + investigationLine, investigationGap };
+    return { ...next, plan, planTrailingSpace: undefined };
+  return { ...next, ...appendInvestigation(plan) };
 }
 
 /**
@@ -119,9 +124,7 @@ export function refill(
 ): { draft: Draft; before: Filled } {
   if (!next) return { draft, before };
   const original =
-    draft.investigationGap === undefined
-      ? before.plan
-      : before.plan + draft.investigationGap + investigationLine;
+    draft.planTrailingSpace === undefined ? before.plan : appendInvestigation(before.plan).plan;
   const untouched = (key: keyof Filled) => draft[key] === (key === 'plan' ? original : before[key]);
   const pick = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : draft[key]);
   const base = <K extends keyof Filled>(key: K) => (untouched(key) ? next[key] : before[key]);

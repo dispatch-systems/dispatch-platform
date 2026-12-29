@@ -144,6 +144,10 @@ test('a pending Final ends corrective action with one editable sentence, includi
   const start = { ...emptyDraft(overview.today), plan, tier: 'final' as const };
   const pending = chooseTier(start, { final: 'investigation' });
   assert.equal(inputOf(pending).plan, `${plan} ${investigation}`);
+  const spaced = { ...start, plan: plan + ' \n\n' };
+  const sameParagraph = chooseTier(spaced, { final: 'investigation' });
+  assert.equal(sameParagraph.plan, `${plan} ${investigation}`);
+  assert.equal(chooseTier(sameParagraph, { final: 'none' }).plan, spaced.plan);
   const revised = { ...pending, plan: 'Meet tomorrow. ' + pending.plan };
   const written = chooseTier(revised, { tier: 'written' });
   assert.equal(written.plan, 'Meet tomorrow. ' + plan);
@@ -196,6 +200,11 @@ test('editing a saved pending Final leaves it as written until the choice change
   assert.equal(draftOf(saved).plan, saved.plan);
   const reopened = draftOf({ ...saved, plan: `${saved.plan} ${investigation}` });
   assert.equal(chooseTier(reopened, { final: 'none' }).plan, saved.plan);
+  const withFollowUp = draftOf({ ...saved, plan: `${saved.plan} ${investigation} Meet Friday.` });
+  assert.equal(
+    chooseTier(withFollowUp, { final: 'suspension' }).plan,
+    'Arrive on time. Meet Friday.',
+  );
 });
 
 test('Last coached adds its line with the date to fill, and takes it out once filled', () => {
