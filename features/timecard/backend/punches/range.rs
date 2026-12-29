@@ -145,12 +145,13 @@ pub(crate) fn daily_sources(
         }
     }
     let now = dispatch_core::db::iso();
-    for (date, live) in store.live_results_range(id, paycom::PROVIDER, from, to)? {
+    for (date, live) in store.live_days(id, paycom::PROVIDER, from, to, codes)? {
         let Some(source) = days.get_mut(&date) else {
             continue;
         };
+        source.available |= live.available;
         let mut collecting = false;
-        for (metadata, items) in live {
+        for (metadata, items) in live.runs {
             if with_roster {
                 for employee in metadata["roster"].as_array().into_iter().flatten() {
                     Arc::make_mut(&mut source.roster).insert(
@@ -159,13 +160,9 @@ pub(crate) fn daily_sources(
                     );
                 }
             }
-            source.available |= !items.is_empty();
+            collecting |= !items.is_empty();
             for row in items {
-                let code = s(&row, "employeeCode");
-                if wanted(code) {
-                    source.rows.insert(code.to_owned(), row);
-                    collecting = true;
-                }
+                source.rows.insert(s(&row, "employeeCode").to_owned(), row);
             }
         }
         // A running collection's rows are as of now.
@@ -205,3 +202,7 @@ fn load_rosters(db: &Db, ids: &str, days: &mut BTreeMap<String, DailySource>) ->
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/backend/punches/range.rs"]
+mod tests;
