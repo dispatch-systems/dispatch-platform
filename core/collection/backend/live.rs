@@ -6,11 +6,19 @@ use crate::{
     collection::registry::Provider,
     db::{self, Db, Store, s},
 };
+use jiff::ToSpan;
 use rusqlite::params;
 use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
 pub type LiveResults = Vec<(Arc<Value>, Vec<Value>)>;
+
+#[derive(Default)]
+pub struct LiveDay {
+    pub runs: LiveResults,
+    /// Any guarded run has staged an item for this day, even outside the selection.
+    pub available: bool,
+}
 
 // No collection survives a restart, so neither do its live rows.
 pub fn reset(db: &Db) -> Result<()> {
@@ -41,11 +49,26 @@ impl Store {
         from: &str,
         to: &str,
     ) -> Result<BTreeMap<String, LiveResults>> {
+        Ok(self
+            .live_days(dsp, provider, from, to, None)?
+            .into_iter()
+            .map(|(date, day)| (date, day.runs))
+            .collect())
+    }
+    /// Selects items by key, keeping every covered run's metadata. None reads all items.
+    pub fn live_days(
+        &self,
+        dsp: &str,
+        provider: Provider,
+        from: &str,
+        to: &str,
+        keys: Option<&[String]>,
+    ) -> Result<BTreeMap<String, LiveDay>> {
         let parse = |date: &str| crate::foundation::clock::date(date);
         let start = parse(from)?;
         let end = parse(to)?;
         let db = self.collector(dsp, provider)?;
-        let mut out: BTreeMap<String, LiveResults> = BTreeMap::new();
+        let mut out: BTreeMap<String, LiveDay> = BTreeMap::new();
         for (job, owner) in self.jobs.query_as::<(String, String)>(
             "SELECT id,lease_owner FROM jobs WHERE dsp_id=? AND kind=? \
             AND status='running' AND lease_until>?",
@@ -60,28 +83,21 @@ impl Store {
                 if to < s(&metadata, "from") || from > s(&metadata, "to") {
                     continue;
                 }
-                let mut items: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-                for (date, data) in db.query_as::<(String, String)>(
-                    "SELECT date,data FROM collection_live_items WHERE job_id=? \
-                     AND date BETWEEN ? AND ? ORDER BY date,item_key",
-                    [&job, from, to],
-                )? {
-                    items
-                        .entry(date)
-                        .or_default()
-                        .push(serde_json::from_str(&data)?);
-                }
+                let days: Vec<_> = start
+                    .series(1.day())
+                    .take_while(|day| *day <= end)
+                    .map(|day| day.to_string())
+                    .filter(|day| {
+                        day.as_str() >= s(&metadata, "from") && day.as_str() <= s(&metadata, "to")
+                    })
+                    .collect();
+                let mut items = run_items(&db, &job, from, to, &days, keys)?;
                 let metadata = Arc::new(metadata);
-                let mut date = start;
-                while date <= end {
-                    let day = date.to_string();
-                    if day.as_str() >= s(&metadata, "from") && day.as_str() <= s(&metadata, "to") {
-                        out.entry(day.clone())
-                            .or_default()
-                            .push((metadata.clone(), items.remove(&day).unwrap_or_default()));
-                    }
-                    let Ok(next) = date.tomorrow() else { break };
-                    date = next;
+                for date in days {
+                    let rows = items.remove(&date);
+                    let day = out.entry(date).or_default();
+                    day.available |= rows.is_some();
+                    day.runs.push((metadata.clone(), rows.unwrap_or_default()));
                 }
             }
         }
@@ -94,6 +110,46 @@ impl Store {
         )?;
         Ok(())
     }
+}
+
+/// A date with staged items but no selected key gets an empty entry. Dates without
+/// any items are absent. Both answers come from the same SQLite snapshot.
+fn run_items(
+    db: &Db,
+    job: &str,
+    from: &str,
+    to: &str,
+    days: &[String],
+    keys: Option<&[String]>,
+) -> Result<BTreeMap<String, Vec<Value>>> {
+    let rows: Vec<(String, Option<String>)> = match keys {
+        None => db.query_as(
+            "SELECT date,data FROM collection_live_items WHERE job_id=? \
+             AND date BETWEEN ? AND ? ORDER BY date,item_key",
+            [job, from, to],
+        )?,
+        // Equalities on job and date let SQLite seek each item_key in the primary key.
+        Some(keys) => db.query_as(
+            "SELECT d.value,i.data FROM json_each(?2) d \
+             LEFT JOIN collection_live_items i ON i.job_id=?1 AND i.date=d.value \
+             AND i.item_key IN (SELECT value FROM json_each(?3)) \
+             WHERE i.item_key IS NOT NULL OR EXISTS (SELECT 1 FROM collection_live_items \
+             WHERE job_id=?1 AND date=d.value) ORDER BY d.value,i.item_key",
+            params![
+                job,
+                serde_json::to_string(days)?,
+                serde_json::to_string(keys)?
+            ],
+        )?,
+    };
+    let mut items: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for (date, data) in rows {
+        let day = items.entry(date).or_default();
+        if let Some(data) = data {
+            day.push(serde_json::from_str(&data)?);
+        }
+    }
+    Ok(items)
 }
 
 /// A live run's metadata, while the run is still `owner`'s.
