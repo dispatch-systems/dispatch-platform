@@ -50,7 +50,7 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
   const first = useFirstArea(fixture ? '' : jump);
   const panel = useRef<HTMLElement>(null);
   const index = useMemo(
-    () => Object.fromEntries(codes.map((k) => [k, compare(days, k, start, end)])),
+    () => Object.fromEntries(['', ...codes].map((k) => [k, compare(days, k, start, end)])),
     [days, start, end],
   );
   const openingTile = pending && pending === opening.current;
@@ -67,24 +67,34 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
   const current =
     selected && inView.find((b) => b.id === selected.id && b.roof[0] === selected.roof[0]);
   const metric = changes && !split ? 'Changes' : changes ? 'Copyable' : measure;
-  const stats = code ? index[code]! : compare(days, '', start, end);
-  const shown = street ? inView.filter((b) => b.today) : [];
+  const stats = index[code]!;
   const areas = layer === 'areas';
-  const counts = (areas ? points : []).reduce(
-    (sum, [, old, now]) => {
-      sum.n += now[0];
-      sum.copy += now[1];
-      sum.number += now[2];
-      sum.net += now[1] - old[1];
-      return sum;
-    },
-    { n: 0, copy: 0, number: 0, net: 0 },
-  );
-  const summary = areas ? counts : stats;
-  const n = street ? shown.length : summary.n;
-  const copy = street ? shown.filter((b) => b.today?.[0] === 'direct').length : summary.copy;
-  const numbered = street ? shown.filter((b) => b.today?.[4]).length : summary.number;
-  const net = street ? copy - inView.filter((b) => b.prior?.[0] === 'direct').length : summary.net;
+  const {
+    n,
+    copy,
+    number: numbered,
+    net,
+  } = useMemo(() => {
+    if (!areas && !street) return stats;
+    const summary = { n: 0, copy: 0, number: 0, net: 0 };
+    if (areas) {
+      for (const [, prior, today] of points) {
+        summary.n += today[0];
+        summary.copy += today[1];
+        summary.number += today[2];
+        summary.net += today[1] - prior[1];
+      }
+    } else {
+      for (const { today, prior } of inView) {
+        if (today) summary.n++;
+        if (today?.[4]) summary.number++;
+        if (today?.[0] === 'direct') summary.copy++;
+        if (prior?.[0] === 'direct') summary.net--;
+      }
+      summary.net += summary.copy;
+    }
+    return summary;
+  }, [areas, street, stats, points, inView]);
   const previous = useRef(code);
   useLayoutEffect(() => {
     if (previous.current === code) return;

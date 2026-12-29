@@ -60,6 +60,15 @@ test('progressive results keep existing routes, clear resolved issues and reject
   };
   const full = applyOverview(base, delta);
   assert.deepEqual(full?.routes, [one, two]);
+  const carried = applyOverview(full, { ...delta, base: undefined, updatedAt: 2, routes: null });
+  assert.equal(carried?.updatedAt, 2);
+  assert.equal(carried?.routes, full?.routes);
+  const changed = applyOverview(base, { ...delta, updatedAt: 2 });
+  assert.deepEqual(changed?.routes, [one, two]);
+  assert.equal(
+    applyOverview(changed, { ...delta, base: 'b', updatedAt: 3, routes: [] })?.routes,
+    changed?.routes,
+  );
   const cleared = { ...base, base: 'b', cursor: 'c', loaded: 2, routes: [{ ...one, stops: [] }] };
   assert.deepEqual(applyOverview(full, cleared)?.routes, [...cleared.routes, two]);
   assert.equal(applyOverview(base, cleared), undefined);

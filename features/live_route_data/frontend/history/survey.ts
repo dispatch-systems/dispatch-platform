@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import type { Area, Block, Cell, Info, Roof, Totals } from '../../api/history.js';
-import { useBlocks, useCells, useClusters } from '../../api/client.js';
+import { useBlocks } from './blocks.js';
+import { useCells, useClusters } from '../../api/client.js';
 import { sampleArea, sampleBlock } from './demo.js';
 import { at, change, codes, type Period } from './model.js';
 import { cell, project, viewport, type Frame } from './frame.js';

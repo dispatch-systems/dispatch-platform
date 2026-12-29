@@ -8,15 +8,9 @@ import {
   useFleet,
   useRoute,
 } from '../api/client.js';
-import {
-  FleetCard,
-  FleetIssues,
-  OverviewControls,
-  useFleetMap,
-  type FleetPoint,
-  type IssueFilter,
-} from './Overview.js';
+import { FleetCard, FleetIssues, OverviewControls, useFleetMap } from './Overview.js';
 import type { LiveParcelDetails, LiveStop } from '../api/index.js';
+import { selectedPoint, type FleetPoint, type IssueFilter } from './fleet-points.js';
 import { demo } from './demo.js';
 import { Fleet, Legend, Summary } from './Fleet.js';
 import { HoverStore } from './hover.js';
@@ -141,7 +135,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const { index, points, counts, reasonCounts, error } = useFleetMap(
+  const { index, groups, issues, counts, reasonCounts, error } = useFleetMap(
     data,
     sample,
     mode,
@@ -150,7 +144,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     issueFilter,
     reasons,
   );
-  const selected = pointKey ? points.find((p) => p.key === pointKey) : undefined;
+  const selected = selectedPoint(groups, pointKey);
   const selectPoint = useCallback((point?: FleetPoint) => setPointKey(point?.key), []);
   const changeMode = (next: FleetMode) => {
     if (next === mode) return;
@@ -238,7 +232,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         mode={mode}
         count={drivers.length}
         matchingPackages={counts[issueFilter]}
-        matchingStops={points.length}
+        matchingStops={issues.length}
         reasonFilters={
           reasonCounts.size > 0 && (
             <ReasonFilters
@@ -270,7 +264,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         >
           {mode === 'issues' ? (
             <FleetIssues
-              points={points}
+              points={issues}
               counts={counts}
               filter={issueFilter}
               reasons={reasons}
@@ -331,7 +325,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
           driver ? detail.loading : mode !== 'drivers' && !index && !error && !!drivers.length
         }
         mode={mode}
-        overview={!driver && mode !== 'drivers' ? points : undefined}
+        overview={!driver && mode !== 'drivers' ? groups : undefined}
         partial={!!index && index.loaded < drivers.length}
         selectedPoint={selected}
         selectPoint={selectPoint}

@@ -1,16 +1,6 @@
-import {
-  memo,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-  type RefObject,
-} from 'react';
-import { createPortal } from 'react-dom';
-import { ArrowLeft, Minus, Plus, Scan, Package } from 'lucide-react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { MapTooltips } from './MapTooltips.js';
+import { ArrowLeft, Minus, Plus, Scan } from 'lucide-react';
 import {
   Map as MapLibreMap,
   type GeoJSONSource,
@@ -18,23 +8,12 @@ import {
 } from 'maplibre-gl';
 import type { LiveDriver, LivePoint, LiveStop } from '../../api/index.js';
 import type { FleetMode } from '../../api/client.js';
-import { modeNames, type FleetPoint } from '../Overview.js';
+import { modeNames } from '../Overview.js';
+import type { FleetPoint, FleetGroups } from '../fleet-points.js';
+import { markerProjector, markerDiff, type MarkerRecord, type Markers } from './markers.js';
 import { useMapOverlay } from './useMapOverlay.js';
 import type { HoverStore } from '../hover.js';
-import {
-  formatDistance,
-  initials,
-  nextStop,
-  pace,
-  paceLabel,
-  stopLocations,
-  stopState,
-  valid,
-  type DeliveryScan,
-  type Pace,
-  type StopLocationGroup,
-  type StopState,
-} from '../model.js';
+import { stopLocations, stopState, valid, type DeliveryScan } from '../model.js';
 import { AddressCard } from './AddressCard.js';
 import { duration, focus, moveCamera, reveal, type CameraTarget } from './camera.js';
 import { installMarkerIcons } from './marker-icon.js';
@@ -56,17 +35,6 @@ import {
 } from './style.js';
 import { sampleBounds, tileSource, transformTileRequest } from './tiles.js';
 
-type MarkerRecord = {
-  id: string;
-  kind: 'driver' | 'van' | 'stop';
-  lngLat: [number, number];
-  title: string;
-  packages?: number;
-  stop?: LiveStop;
-  point?: FleetPoint;
-  feature: MarkerFeature;
-};
-
 type FleetCamera = CameraTarget & {
   key: 'overview' | FleetMode;
   width: number;
@@ -79,7 +47,7 @@ type Props = {
   addressData: boolean;
   loading: boolean;
   mode: FleetMode;
-  overview?: FleetPoint[];
+  overview?: FleetGroups;
   partial: boolean;
   selectPoint: (point?: FleetPoint) => void;
   selectedPoint?: FleetPoint;
@@ -96,20 +64,6 @@ type Props = {
   chooseDriver: (id?: string) => void;
   chooseStop: (stop: LiveStop) => void;
   legend: ReactNode;
-};
-
-const PACE_COLORS: Record<Pace, { color: string; textColor: string }> = {
-  ahead: { color: '#088357', textColor: '#ffffff' },
-  behind: { color: '#ffcf33', textColor: '#513601' },
-  late: { color: '#d42f42', textColor: '#ffffff' },
-  done: { color: '#2062e5', textColor: '#ffffff' },
-  unknown: { color: '#687280', textColor: '#ffffff' },
-};
-
-const STATE_COLORS: Record<StopState, string> = {
-  left: '#088357',
-  issue: '#d42f42',
-  completed: '#687280',
 };
 
 const darkTheme = () => document.documentElement.dataset.theme === 'dark';
@@ -137,11 +91,7 @@ function positionTip(
   node.style.setProperty('--tip-offset', Math.max(118 - x, Math.min(width - 118 - x, 0)) + 'px');
 }
 
-function buildActiveGeoJson(
-  byId: Map<string, MarkerRecord>,
-  stopId?: string,
-  hoveredId?: string,
-): MarkerCollection {
+function buildActiveGeoJson(byId: Markers, stopId?: string, hoveredId?: string): MarkerCollection {
   const features: MarkerFeature[] = [];
   if (stopId) {
     const active = byId.get(stopId);
@@ -187,160 +137,6 @@ function setGeoJson(
   if (source) void source.setData(data);
 }
 
-const MapTooltips = memo(function MapTooltips({
-  hover,
-  stop,
-  cardKey,
-  groups,
-  multiLocation,
-  scans,
-  focusLoc,
-  onHoverLoc,
-  onToggleLoc,
-  byId,
-  overlay,
-  syncRef,
-}: {
-  hover: HoverStore;
-  stop?: LiveStop;
-  cardKey?: string;
-  groups: StopLocationGroup[];
-  multiLocation: boolean;
-  scans: DeliveryScan[];
-  focusLoc?: string;
-  onHoverLoc: (key?: string) => void;
-  onToggleLoc: (key: string) => void;
-  byId: Map<string, MarkerRecord>;
-  overlay: HTMLDivElement;
-  syncRef: RefObject<() => void>;
-}) {
-  const stopId = stop?.id;
-  const hoveredId = useSyncExternalStore(hover.subscribe, hover.get);
-  const tips: MarkerRecord[] = [];
-  if (stopId) {
-    const active = byId.get(stopId);
-    if (active && active.kind === 'stop') tips.push(active);
-  }
-  if (hoveredId && hoveredId !== stopId && hoveredId !== cardKey) {
-    const hovered = byId.get(hoveredId);
-    if (hovered && hovered.kind !== 'van') tips.push(hovered);
-  }
-  const singlePlanned =
-    stop && !multiLocation
-      ? (groups[0]?.planned ?? (valid(stop.position) ? stop.position : null))
-      : null;
-  const showSinglePlanned = !!(singlePlanned && scans.length);
-  const plannedGroups = multiLocation ? groups.filter((g) => valid(g.planned)) : [];
-
-  useLayoutEffect(() => {
-    syncRef.current();
-  }, [
-    tips.length,
-    stopId,
-    hoveredId,
-    byId,
-    groups,
-    multiLocation,
-    scans,
-    showSinglePlanned,
-    syncRef,
-  ]);
-
-  if (!tips.length && !scans.length && !plannedGroups.length) return null;
-  return createPortal(
-    <>
-      {tips.map((tip) => (
-        <div
-          key={tip.id}
-          className="lr-tip-anchor"
-          data-marker={tip.id}
-          data-kind={tip.kind}
-          style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
-        >
-          <span className="lr-tip" role="status">
-            <span>{tip.title}</span>
-            {tip.packages != null && (
-              <>
-                <Package size={13} />
-                {tip.packages}
-              </>
-            )}
-          </span>
-        </div>
-      ))}
-      {showSinglePlanned && (
-        <div className="lr-loc-anchor" data-loc="planned" style={{ zIndex: 6 }}>
-          <span className="lr-loc-pill lr-loc-planned">Planned</span>
-        </div>
-      )}
-      {plannedGroups.map((group) => {
-        const hot = focusLoc === group.key;
-        const dim = !!focusLoc && focusLoc !== group.key;
-        return (
-          <div
-            key={`planned-${group.key}`}
-            className="lr-loc-anchor"
-            data-loc={`planned-${group.index - 1}`}
-            data-dim={dim || undefined}
-            style={{ zIndex: hot ? 8 : 6 }}
-          >
-            <button
-              type="button"
-              className="lr-loc-sq"
-              data-hot={hot || undefined}
-              aria-label={`Planned location ${group.index}: ${group.address}`}
-              onPointerEnter={() => onHoverLoc(group.key)}
-              onPointerLeave={() => onHoverLoc(undefined)}
-              onClick={(e) => {
-                e.stopPropagation();
-                onToggleLoc(group.key);
-              }}
-            >
-              {group.index}
-            </button>
-          </div>
-        );
-      })}
-      {scans.map((scan, index) => {
-        const hot = multiLocation && focusLoc === scan.locKey;
-        const dim = multiLocation && !!focusLoc && focusLoc !== scan.locKey;
-        return (
-          <div
-            key={`actual-${index}`}
-            className="lr-loc-anchor"
-            data-loc={`actual-${index}`}
-            data-dim={dim || undefined}
-            style={{ zIndex: hot ? 8 : 6 }}
-          >
-            {multiLocation ? (
-              <button
-                type="button"
-                className="lr-loc-pill lr-loc-actual lr-loc-interactive"
-                data-far={scan.far || undefined}
-                data-hot={hot || undefined}
-                onPointerEnter={() => onHoverLoc(scan.locKey)}
-                onPointerLeave={() => onHoverLoc(undefined)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onToggleLoc(scan.locKey);
-                }}
-              >
-                <span className="lr-loc-pill-num">{scan.locIndex}</span>
-                <span>Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}</span>
-              </button>
-            ) : (
-              <span className="lr-loc-pill lr-loc-actual" data-far={scan.far || undefined}>
-                Actual{scan.feet != null ? ` · ${formatDistance(scan.feet)}` : ''}
-              </span>
-            )}
-          </div>
-        );
-      })}
-    </>,
-    overlay,
-  );
-});
-
 // The WebGL scene, interaction handlers and camera survive selection, polls and list changes.
 export const RouteMap = memo(function RouteMap({
   fixture,
@@ -385,79 +181,10 @@ export const RouteMap = memo(function RouteMap({
   const finishFit = useRef(false);
 
   const fleetDrivers = overview ? undefined : drivers;
-  const { markersGeoJson, byId } = useMemo(() => {
-    const features: MarkerFeature[] = [];
-    const lookup = new Map<string, MarkerRecord>();
-    const nextId = nextStop(stops)?.id;
-    for (const d of driver ? [driver] : (fleetDrivers ?? [])) {
-      if (!valid(d.position)) continue;
-      const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
-      const kind = driver ? 'van' : 'driver';
-      const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
-      const palette = PACE_COLORS[pace(d)];
-      const feature: MarkerFeature = {
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: lngLat },
-        properties: {
-          id: d.id,
-          kind,
-          label: initials(d.name),
-          color: palette.color,
-          textColor: palette.textColor,
-          priority: kind === 'van' ? 6 : 1,
-        },
-      };
-      features.push(feature);
-      lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
-    }
-    for (const s of overview ?? stops) {
-      if (!valid(s.position)) continue;
-      const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
-      const state = 'state' in s ? s.state : stopState(s);
-      const point = 'key' in s ? s : undefined;
-      const id = point?.key ?? s.id;
-      const isNext = !point && s.id === nextId;
-      const title = [point?.driver.route, s.number, s.address].filter(Boolean).join(' · ');
-      const feature: MarkerFeature = {
-        type: 'Feature',
-        geometry: { type: 'Point', coordinates: lngLat },
-        properties: {
-          id,
-          dense: (point && mode === 'all') || undefined,
-          kind: 'stop',
-          label: String(s.number),
-          color: STATE_COLORS[state],
-          textColor: '#ffffff',
-          priority: isNext ? 5 : state === 'issue' ? 4 : state === 'left' ? 3 : 2,
-          next: isNext || undefined,
-        },
-      };
-      features.push(feature);
-      lookup.set(id, {
-        id,
-        kind: 'stop',
-        lngLat,
-        title,
-        packages: 'packages' in s ? s.packages.length : undefined,
-        stop: 'packages' in s ? s : undefined,
-        point,
-        feature,
-      });
-    }
-    return {
-      markersGeoJson: features.length
-        ? ({ type: 'FeatureCollection', features } satisfies MarkerCollection)
-        : EMPTY_GEOJSON,
-      byId: lookup,
-    };
-  }, [fleetDrivers, driver, stops, overview, mode]);
-
-  const fitted = useMemo<(LivePoint | null)[]>(
-    () =>
-      driver
-        ? [driver.position, ...stops.map((s) => s.position)]
-        : (overview ?? fleetDrivers ?? []).map((d) => d.position),
-    [driver, fleetDrivers, stops, overview],
+  const project = useMemo(() => markerProjector(), []);
+  const byId = useMemo(
+    () => project(mode, stops, fleetDrivers, driver, overview),
+    [project, mode, stops, fleetDrivers, driver, overview],
   );
 
   const locInfo = useMemo(
@@ -469,8 +196,6 @@ export const RouteMap = memo(function RouteMap({
   const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
   const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(scans, focusLoc), [scans, focusLoc]);
 
-  const markersRef = useRef(markersGeoJson);
-  markersRef.current = markersGeoJson;
   const byIdRef = useRef(byId);
   byIdRef.current = byId;
   const stopRef = useRef(stop);
@@ -508,7 +233,12 @@ export const RouteMap = memo(function RouteMap({
     );
     const scene = new MapLibreMap({
       container,
-      style: emptyStyle(darkTheme(), markersRef.current, initialActive, deliveryRef.current),
+      style: emptyStyle(
+        darkTheme(),
+        byIdRef.current.collection(),
+        initialActive,
+        deliveryRef.current,
+      ),
       attributionControl: false,
       dragRotate: false,
       pitchWithRotate: false,
@@ -727,7 +457,7 @@ export const RouteMap = memo(function RouteMap({
           streetStyle(
             darkTheme(),
             sourceRef.current,
-            markersRef.current,
+            byIdRef.current.collection(),
             activeData,
             deliveryRef.current,
             versionRef.current.houseNumbersVersion,
@@ -739,7 +469,7 @@ export const RouteMap = memo(function RouteMap({
         );
       } else {
         scene.setStyle(
-          emptyStyle(darkTheme(), markersRef.current, activeData, deliveryRef.current),
+          emptyStyle(darkTheme(), byIdRef.current.collection(), activeData, deliveryRef.current),
         );
       }
     };
@@ -802,11 +532,22 @@ export const RouteMap = memo(function RouteMap({
     if (sourceRef.current) syncStyle.current();
   }, [houseNumbersVersion, addition]);
 
-  // Push GeoJSON markers to GPU only when drivers/stops change (never on hover).
+  // The style always starts with a complete collection. Only advance an
+  // incremental base on the same source. Large replacements are cheaper in bulk.
+  const rendered = useRef<{ source: GeoJSONSource; markers: Markers }>(undefined);
   useLayoutEffect(() => {
-    setGeoJson(map.current, MARKERS_SOURCE, markersGeoJson);
+    const source = map.current?.getSource<GeoJSONSource>(MARKERS_SOURCE);
+    if (!source) return;
+    const prior = rendered.current;
+    const diff = prior?.source === source ? markerDiff(prior.markers, byId) : undefined;
+    rendered.current = { source, markers: byId };
+    if (!diff || (diff.add.length + diff.remove.length) * 2 > byId.count) {
+      void source.setData(byId.collection());
+    } else if (diff.add.length || diff.remove.length) {
+      void source.updateData(diff);
+    }
     syncActiveRef.current();
-  }, [markersGeoJson]);
+  }, [byId]);
 
   // Push delivery scan overlay when the selected stop or its scans change.
   useLayoutEffect(() => {
@@ -844,14 +585,15 @@ export const RouteMap = memo(function RouteMap({
     if (last.current === navigation) {
       if (finishFit.current && !partial) {
         finishFit.current = false;
-        pendingCamera.current = focus(scene, fitted, true);
+        pendingCamera.current = focus(scene, byId.positions(), true);
       }
       return;
     }
     // Keep the whole dispatch area in view during a cold fill. Fit to
     // the stops once when complete, unless the dispatcher took control.
     finishFit.current = !!overview && partial && !selectedPoint;
-    const hasPoints = fitted.some(valid);
+    const fitted = byId.positions();
+    const hasPoints = fitted.length > 0;
     const saved = fleetCamera.current;
     if (!driver && saved && (drivers.length || overview)) {
       fleetCamera.current = undefined;
@@ -896,7 +638,7 @@ export const RouteMap = memo(function RouteMap({
     drivers,
     driver,
     stops,
-    fitted,
+    byId,
     loading,
     mode,
     overview,
@@ -974,7 +716,7 @@ export const RouteMap = memo(function RouteMap({
           aria-label="Fit map"
           onClick={() => {
             finishFit.current = false;
-            if (map.current) pendingCamera.current = focus(map.current, fitted, true);
+            if (map.current) pendingCamera.current = focus(map.current, byId.positions(), true);
           }}
         >
           <Scan />

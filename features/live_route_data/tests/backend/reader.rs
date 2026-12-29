@@ -934,11 +934,14 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     let a2 = open(&first_id).await.unwrap();
     assert!(Arc::ptr_eq(&a1, &a2));
     assert_ne!(a1.id, b1.id);
+    let before = map::overview::read(&store, &state, &member, "all", None, false).unwrap();
     // A new poll clears cached routes so the next open reads fresh stops.
     let counts: std::collections::HashMap<_, _> = refreshed.publish(&dsp).into_iter().collect();
     // The full detail cache expires, but neither route should vanish from All stops.
     let fleet = map::overview::read(&store, &state, &member, "all", None, false).unwrap();
     assert_eq!(fleet.loaded, 2);
+    assert_eq!(fleet.cursor, before.cursor);
+    assert_ne!(fleet.updated_at, before.updated_at);
     assert_eq!(
         fleet.left + fleet.completed + fleet.issues,
         a1.stops.len() + b1.stops.len()
@@ -956,6 +959,8 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
         .await
         .unwrap();
     let fresh = new_roster.fleet.unwrap();
+    assert!(routes.map_scope.is_some());
+    assert_eq!(routes.map_scope, fresh.map_scope);
     assert_eq!(fresh.drivers[0].position_at, Some(sample));
     assert_eq!(
         fresh.drivers[0].assignment_at,
@@ -999,7 +1004,9 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
     assert!(!counts.refreshing && counts.loaded == 0);
     let issues = view("issues", None);
     assert!(issues.refreshing);
-    let all = view("all", None);
+    let all = view("all", Some(&fleet.cursor));
+    assert_ne!(all.cursor, fleet.cursor);
+    assert!(all.base.is_none() && all.routes.unwrap().is_empty());
     assert_eq!(all.loaded, 0);
     // Serving the last request proves the first response was already committed.
     tokio::time::timeout(Duration::from_secs(10), server)

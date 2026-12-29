@@ -7,7 +7,7 @@ import {
   type Place,
   type Cell,
 } from './history.js';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
@@ -69,33 +69,53 @@ export type FleetView = LiveRoutes & { active: AbortSignal; assignments: LiveDri
 
 export type FleetMode = 'drivers' | 'all' | 'issues';
 
-// Keep one comparison base inside the mounted view. A new roster, session or
-// tab must get its own answer before any stop from it can be displayed.
+// A poll may retain the same map scope only when the server carried every
+// projection forward. A new tab, session, load or connection starts empty.
+function overviewReader(path: string, active: AbortSignal, scope: string) {
+  let previous: { snapshot: LiveOverview; scope: string; active: AbortSignal } | undefined;
+  return async (signal: AbortSignal, updatedAt: number | null) => {
+    const request = AbortSignal.any([active, signal]);
+    const url = previous ? path + '&since=' + encodeURIComponent(previous.snapshot.cursor) : path;
+    const answer = await api<LiveOverview>(url, undefined, request);
+    request.throwIfAborted();
+    if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
+    const snapshot = applyOverview(previous?.snapshot, answer);
+    if (!snapshot) {
+      previous = undefined;
+      throw new Error('Route unavailable.');
+    }
+    if (previous?.snapshot !== snapshot) previous = { snapshot, scope, active };
+    return previous;
+  };
+}
+
 export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) {
   const { updatedAt, active } = data;
   const path =
     enabled && !data.fixture && data.drivers.length ? '/api/dsp/live-route-stops?view=' + mode : '';
-  const scope = path + '@' + updatedAt;
+  const scope = path + '@' + (data.mapScope ?? updatedAt);
   const [filling, setFilling] = useState<string>();
-  const read = useMemo(() => {
-    let previous: LiveOverview | undefined;
-    return async (signal: AbortSignal) => {
-      const request = AbortSignal.any([active, signal]);
-      const base = previous;
-      const url = base ? path + '&since=' + encodeURIComponent(base.cursor) : path;
-      const answer = await api<LiveOverview>(url, undefined, request);
-      request.throwIfAborted();
-      if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
-      previous = applyOverview(base, answer);
-      if (!previous) throw new Error('Route unavailable.');
-      setFilling(answer.refreshing || answer.loaded < data.assignments.length ? scope : undefined);
-      return previous;
-    };
-  }, [path, active, updatedAt, data.assignments.length, scope]);
+  const reader = useMemo(() => overviewReader(path, active, scope), [path, active, scope]);
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const result = await reader(signal, updatedAt);
+      const { refreshing, loaded } = result.snapshot;
+      setFilling(refreshing || loaded < data.assignments.length ? scope : undefined);
+      return result;
+    },
+    [reader, updatedAt, data.assignments.length, scope],
+  );
   const poll = mode === 'drivers' ? 30_000 : filling === scope ? 4_000 : 15_000;
-  const result = useData<LiveOverview>(path, poll, undefined, scope, false, read);
+  const result = useData(path, poll, undefined, scope, false, read);
   return {
-    data: path && !active.aborted && !result.error ? result.data : undefined,
+    data:
+      path &&
+      !active.aborted &&
+      !result.error &&
+      result.data?.active === active &&
+      result.data.scope === scope
+        ? result.data.snapshot
+        : undefined,
     error: result.error,
   };
 }
@@ -360,7 +380,7 @@ export async function fetchAddressTile(
   return { x, y, data: await unzip(tile), extra: undefined };
 }
 
-const surveyPath = '/api/platform/map-data';
+export const surveyPath = '/api/platform/map-data';
 export async function previewStreet(z: string, x: string, y: string, signal: AbortSignal) {
   const url = surveyPath + '?street=' + z + '&x=' + x + '&y=' + y;
   return unzip(await picture(url, signal));
@@ -407,72 +427,20 @@ export function useCells(query: string) {
   return useData<Cell[]>(query ? surveyPath + '?' + query : '', -1);
 }
 
-type Entry = { block: Block; bytes: number };
-export function useBlocks(query: string, target?: number) {
-  // Only a mounted owner map can reuse decoded tiles. Cancel superseded
-  // reads, cap concurrency, and discard the cache on page exit or error.
-  const cache = useRef(new Map<number, Entry>());
-  const visible = useBlockRead(cache.current, query);
-  // Resolve a chosen destination without moving the viewport to an interim
-  // grid center. Share decoded blocks and let the visible window go first.
-  const shortcut = useBlockRead(
-    cache.current,
-    target === undefined || visible.loading || visible.data?.has(target) ? '' : target,
-  );
-  return { ...visible, shortcut };
+export function blockIds(path: string, signal: AbortSignal) {
+  return mapRead(signal, () => api<[number][]>(path, undefined, signal));
 }
 
-function useBlockRead(tiles: Map<number, Entry>, query: string | number) {
-  const path =
-    typeof query === 'number'
-      ? surveyPath + '?tile=' + query
-      : query
-        ? surveyPath + '?' + query
-        : '';
-  const load = useCallback(
-    async (signal: AbortSignal) => {
-      try {
-        const rows: [number][] =
-          typeof query === 'number'
-            ? [[query]]
-            : await mapRead(signal, () => api<[number][]>(path, undefined, signal));
-        signal.throwIfAborted();
-        const visible = new Map<number, Block>();
-        const pending = rows.values();
-        const worker = async () => {
-          for (const [id] of pending) {
-            let entry = tiles.get(id);
-            if (!entry) {
-              const file = await mapRead(signal, () => picture(surveyPath + '?tile=' + id, signal));
-              const bytes = await unzip(file);
-              signal.throwIfAborted();
-              entry = {
-                block: JSON.parse(new TextDecoder().decode(bytes)) as Block,
-                bytes: bytes.byteLength,
-              };
-            }
-            visible.set(id, entry.block);
-            tiles.delete(id);
-            tiles.set(id, entry);
-            let held = 0,
-              count = 0;
-            for (const [key, item] of Array.from(tiles).reverse()) {
-              held += item.bytes;
-              if (++count > 16 || held > 12_000_000) tiles.delete(key);
-            }
-          }
-        };
-        await Promise.all([worker(), worker()]);
-        return visible;
-      } catch (error) {
-        if (!signal.aborted) tiles.clear();
-        throw error;
-      }
-    },
-    [path, query, tiles],
-  );
-  return useData(path, -1, undefined, path, false, load);
+export async function fetchBlock(id: number, signal: AbortSignal) {
+  const file = await mapRead(signal, () => picture(surveyPath + '?tile=' + id, signal));
+  const bytes = await unzip(file);
+  signal.throwIfAborted();
+  return {
+    block: JSON.parse(new TextDecoder().decode(bytes)) as Block,
+    bytes: bytes.byteLength,
+  };
 }
+
 export function useLookups() {
   return useData<Lookups>(surveyPath + '/lookups', -1);
 }

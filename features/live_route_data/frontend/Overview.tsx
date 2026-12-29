@@ -2,40 +2,22 @@ import { useMemo, type ReactNode } from 'react';
 import { ArrowRight, MapPin, TriangleAlert, Users, X } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { useOverview, type FleetMode, type FleetView } from '../api/client.js';
-import type {
-  LiveDriver,
-  LiveIssueKind,
-  LiveMapStop,
-  LiveOverview,
-  LivePackageIssue,
-} from '../api/index.js';
+import type { LiveOverview } from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
-import { formatReason, issueCode, issueNames, matchesDriver, states, stopState } from './model.js';
+import { states, stopState } from './model.js';
+import {
+  categories,
+  filters,
+  issueLabel,
+  fleetProjector,
+  type FleetPoint,
+  type IssueFilter,
+} from './fleet-points.js';
 
-export type FleetPoint = LiveMapStop & { driver: LiveDriver; key: string };
 const modes = ['drivers', 'all', 'issues'] as const;
 export const modeNames = { drivers: 'Drivers', all: 'All stops', issues: 'Issues' };
 const icons = { drivers: Users, all: MapPin, issues: TriangleAlert };
-const categories = {
-  all: 'All',
-  missing: 'Missing',
-  reattemptable: 'Reattemptable',
-  undeliverable: 'Undeliverable',
-  returned: 'Returned',
-  pickupFailed: 'Pickup failed',
-  other: 'Other',
-} satisfies Record<'all' | LiveIssueKind, string>;
-export type IssueFilter = keyof typeof categories;
-const filters = Object.keys(categories) as IssueFilter[];
-
-function issueLabel(p: LivePackageIssue) {
-  const label = categories[p.kind];
-  if (!p.reason || p.reason === 'OBJECT_MISSING') return label;
-  const reason = formatReason(p.reason);
-  return p.kind === 'other' || reason === label ? reason : label + ' · ' + reason;
-}
-
 function example(sample: ReturnType<typeof demo>, details: boolean): LiveOverview {
   const { drivers, updatedAt } = sample;
   let completed = 0,
@@ -104,65 +86,12 @@ export function useFleetMap(
   const index = local ?? result.data;
   const routes = index?.routes;
   const drivers = sample?.drivers ?? data.assignments;
-  const { points, counts, reasonCounts } = useMemo(() => {
-    const counts: Record<IssueFilter, number> = {
-      all: 0,
-      missing: 0,
-      reattemptable: 0,
-      undeliverable: 0,
-      returned: 0,
-      pickupFailed: 0,
-      other: 0,
-    };
-    // Keep a selected reason clearable even if the next refresh has no matches.
-    const reasonCounts = new Map(reasons.map((code) => [code, 0]));
-    if (!details || !routes) return { points: [], counts, reasonCounts };
-    const byId = new Map(drivers.map((d) => [d.id, d]));
-    const pins: FleetPoint[] = [];
-    for (const route of routes) {
-      const driver = byId.get(route.id);
-      if (!driver || driver.assignmentAt !== route.assignmentAt) continue;
-      const matched = !query || matchesDriver(driver, query);
-      for (const stop of route.stops) {
-        let exceptions: LivePackageIssue[] | undefined;
-        if (mode === 'issues') {
-          if (stop.state !== 'issue') continue;
-          const whole =
-            matched ||
-            stop.address?.toLowerCase().includes(query) ||
-            String(stop.number).startsWith(query.replace(/^#/, ''));
-          exceptions = stop.exceptions?.filter((p) => {
-            const code = issueCode(p.reason ?? '') || categories[p.kind];
-            if (
-              !whole &&
-              !p.tracking?.toLowerCase().includes(query) &&
-              !code.toLowerCase().includes(query) &&
-              !issueNames.get(code)?.toLowerCase().includes(query) &&
-              !issueLabel(p).toLowerCase().includes(query) &&
-              !p.reason?.toLowerCase().includes(query)
-            )
-              return false;
-            // Each group counts matches for the other group so more choices stay available.
-            const statusMatch = filter === 'all' || filter === p.kind;
-            if (statusMatch) reasonCounts.set(code, (reasonCounts.get(code) ?? 0) + 1);
-            if (reasons.length && !reasons.includes(code)) return false;
-            counts.all++;
-            counts[p.kind]++;
-            return statusMatch;
-          });
-          if (!exceptions?.length) continue;
-        } else if (!matched) continue;
-        pins.push({
-          ...stop,
-          exceptions,
-          driver,
-          key: JSON.stringify([driver.id, driver.assignmentAt, stop.id]),
-        });
-      }
-    }
-    return { points: pins, counts, reasonCounts };
-  }, [routes, drivers, mode, query, details, filter, reasons]);
-  return { index, points, counts, reasonCounts, error: result.error };
+  const project = useMemo(() => fleetProjector(), []);
+  const resultPoints = useMemo(
+    () => project(details ? routes : null, drivers, mode, query, filter, reasons),
+    [project, routes, drivers, mode, query, details, filter, reasons],
+  );
+  return { index, ...resultPoints, error: result.error };
 }
 
 export function OverviewControls({

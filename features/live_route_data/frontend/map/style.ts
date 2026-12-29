@@ -386,7 +386,7 @@ export function emptyStyle(
     version: 8,
     'font-faces': { Inter: interFontUrl() },
     sources: {
-      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [MARKERS_SOURCE]: { type: 'geojson', promoteId: 'id', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
       [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
     },
@@ -785,7 +785,7 @@ export function streetStyle(
           maxzoom: 16,
         },
       }),
-      [MARKERS_SOURCE]: { type: 'geojson', data: markers },
+      [MARKERS_SOURCE]: { type: 'geojson', promoteId: 'id', data: markers },
       [ACTIVE_MARKERS_SOURCE]: { type: 'geojson', data: active },
       [DELIVERY_SOURCE]: { type: 'geojson', data: delivery },
     },

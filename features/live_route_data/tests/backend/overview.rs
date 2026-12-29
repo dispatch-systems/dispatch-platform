@@ -6,7 +6,7 @@ use serde_json::json;
 #[tokio::test]
 async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itineraries() {
     use crate::backend::{
-        map::{Day, Publication, scan_routes},
+        map::{Day, Publication, scan::scan_routes},
         reader::tests::{read_live, response, stand_in_with},
     };
     use dispatch_core::{
@@ -100,7 +100,11 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         assert_eq!(answer.loaded, 2);
         assert!(!answer.refreshing);
         assert_eq!(answer.package_issues, 1);
-        let stops = answer.routes.unwrap().into_iter().flat_map(|r| r.stops);
+        let stops = answer
+            .routes
+            .unwrap()
+            .into_iter()
+            .flat_map(|r| r.stops.clone());
         if view == "all" {
             assert_eq!(
                 stops.count(),
@@ -222,6 +226,75 @@ fn fleet(size: usize) -> (routes::Lists, LiveRouteDetail) {
 }
 
 #[tokio::test(start_paused = true)]
+async fn continuous_maps_share_only_visible_changes_and_reset_when_a_load_expires() {
+    let (lists, mut detail) = fleet(2);
+    let drivers = shape::drivers(&lists).0;
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let mut first = Index::default();
+    for d in &drivers {
+        detail.id = d.id().into();
+        first.remember(&detail, d.shown.assignment_at);
+    }
+    let all = first.snapshot(1, "all", None, true, false).unwrap();
+    let issues = first.snapshot(1, "issues", None, true, false).unwrap();
+    let mut next = Index::default();
+    next.inherit(&mut first, &drivers, &old);
+    let assignment = drivers[1].shown.assignment_at;
+    next.remember(&detail, assignment);
+    let unchanged = next
+        .snapshot(2, "all", Some(&all.cursor), true, false)
+        .unwrap();
+    assert_eq!(unchanged.updated_at, 2);
+    assert_eq!(unchanged.cursor, all.cursor);
+    assert!(unchanged.routes.is_none());
+    // A late request against the retired poll must not fork the live cursor.
+    assert_ne!(first.scope().unwrap(), next.scope().unwrap());
+    let exception = detail.stops[0]
+        .packages
+        .iter_mut()
+        .find(|p| p.exception.is_some())
+        .unwrap();
+    exception.tracking = Some("replacement".into());
+    next.remember(&detail, assignment);
+    let unchanged = next
+        .snapshot(2, "all", Some(&all.cursor), true, false)
+        .unwrap();
+    assert_eq!(unchanged.routes.unwrap().len(), 0);
+    let changed = next
+        .snapshot(2, "issues", Some(&issues.cursor), true, false)
+        .unwrap();
+    let rows = changed.routes.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, detail.id);
+    assert_eq!(
+        rows[0].stops[0].exceptions.as_ref().unwrap()[0]
+            .tracking
+            .as_deref(),
+        Some("replacement")
+    );
+    for parcel in &mut detail.stops[0].packages {
+        parcel.exception = None;
+        parcel.status = "delivered";
+    }
+    next.remember(&detail, assignment);
+    let cleared = next
+        .snapshot(2, "issues", Some(&changed.cursor), true, false)
+        .unwrap();
+    let rows = cleared.routes.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].stops.is_empty());
+    assert_eq!(cleared.package_issues, 1);
+    assert_eq!(cleared.completed, 1);
+    tokio::time::advance(EXPIRE).await;
+    let mut expired = Index::default();
+    expired.inherit(&mut next, &drivers, &old);
+    let empty = expired
+        .snapshot(3, "issues", Some(&cleared.cursor), true, false)
+        .unwrap();
+    assert!(empty.base.is_none() && empty.routes.unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn slow_failed_itineraries_leave_a_turn_for_untried_routes_across_polls() {
     let shift = ShiftCache::default();
     let (mut lists, mut detail) = fleet(6);
@@ -242,7 +315,7 @@ async fn slow_failed_itineraries_leave_a_turn_for_untried_routes_across_polls() 
     }
     let old = drivers.iter().map(|d| (d.id(), d)).collect();
     let mut next = Index::default();
-    next.inherit(&index, &drivers, &old);
+    next.inherit(&mut index, &drivers, &old);
     for poll in [&mut index, &mut next] {
         let Some(Work::Read(driver, _)) = poll.work(&drivers, None, Some(&shift)) else {
             panic!("untried route must get a turn");
@@ -265,7 +338,7 @@ async fn slow_failed_itineraries_leave_a_turn_for_untried_routes_across_polls() 
     // Another failed retry must also leave room for a healthy refresh.
     tokio::time::advance(RECHECK).await;
     let mut later = Index::default();
-    later.inherit(&next, &drivers, &old);
+    later.inherit(&mut next, &drivers, &old);
     for id in ["route-5", "route-1"] {
         let Some(Work::Read(driver, _)) = later.work(&drivers, None, Some(&shift)) else {
             panic!("expected {id} to get a turn");
@@ -288,7 +361,7 @@ async fn recovery_and_totes_get_turns_even_when_refreshes_never_run_out() {
     for attempt in 0..146 {
         if attempt > 0 && attempt % 12 == 0 {
             let mut next = Index::default();
-            next.inherit(&index, &drivers, &old);
+            next.inherit(&mut index, &drivers, &old);
             index = next;
         }
         let Some(Work::Read(driver, Demand::Scheduled)) = index.work(&drivers, None, Some(&shift))
@@ -337,7 +410,7 @@ async fn a_sweep_longer_than_expiry_reaches_every_load_and_gives_totes_a_turn() 
     for minute in 0..12 {
         if minute > 0 {
             let mut next = Index::default();
-            next.inherit(&index, &drivers, &old);
+            next.inherit(&mut index, &drivers, &old);
             index = next;
         }
         for _ in 0..12 {
@@ -369,7 +442,7 @@ async fn a_sweep_longer_than_expiry_reaches_every_load_and_gives_totes_a_turn() 
     }
     assert_eq!(seen.len(), 144);
     let mut next = Index::default();
-    next.inherit(&index, &drivers, &old);
+    next.inherit(&mut index, &drivers, &old);
     assert_eq!(next.routes.len(), 120);
     assert!(!next.routes.contains_key("route-0"));
     let Some(Work::Totes(driver)) = next.work(&drivers, None, Some(&shift)) else {
@@ -407,7 +480,7 @@ async fn changed_exceptions_are_refreshed_before_older_progress() {
         d.inherit_enrichment(old[d.id()]);
     }
     let mut next = Index::default();
-    next.inherit(&index, &current, &old);
+    next.inherit(&mut index, &current, &old);
     for id in ["route-1", "route-2", "route-0"] {
         let Some(Work::Read(driver, _)) = next.work(&current, None, Some(&shift)) else {
             panic!("missing refresh for {id}");
@@ -468,7 +541,7 @@ async fn a_scheduled_fleet_is_ready_before_the_first_view_and_rechecks_changed_l
         }
     }
     let mut refreshed = Index::default();
-    refreshed.inherit(&index, &next, &old);
+    refreshed.inherit(&mut index, &next, &old);
     assert_eq!(refreshed.routes.len(), 71);
     for _ in 0..2 {
         let Some(Work::Read(d, Demand::Scheduled)) = refreshed.work(&next, None, Some(&shift))
@@ -509,6 +582,6 @@ async fn a_scheduled_fleet_is_ready_before_the_first_view_and_rechecks_changed_l
     );
     tokio::time::advance(EXPIRE).await;
     let mut expired = Index::default();
-    expired.inherit(&index, &next, &old);
+    expired.inherit(&mut index, &next, &old);
     assert!(expired.routes.is_empty());
 }
