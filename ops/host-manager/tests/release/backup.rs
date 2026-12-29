@@ -1,5 +1,4 @@
 use super::*;
-use crate::release::local::Check;
 
 #[test]
 #[cfg_attr(
@@ -62,7 +61,7 @@ fn migrations_publish_only_after_a_recent_production_backup_that_restores() {
     assert!(
         calls
             .iter()
-            .any(|c| c[0] == "/usr/bin/bwrap" && c.last().unwrap() == "upgrade")
+            .any(|c| c[0] == "/usr/bin/bwrap" && c.last().unwrap() == "/check.py")
     );
     assert!(calls.iter().filter(|c| c[0] == "ssh").all(|c| {
         let script = c.last().unwrap();
@@ -77,7 +76,7 @@ fn migrations_publish_only_after_a_recent_production_backup_that_restores() {
             .is_none()
     );
     let recorded = io::read_json(&receipt).unwrap();
-    assert_eq!(recorded["format"], 2);
+    assert_eq!(recorded["format"], 3);
     assert_eq!(recorded["executor"], "dispatch-dev");
     assert_eq!(recorded["commit"], prepared.commit);
     assert_eq!(recorded["archiveSha256"], prepared.archive_sha256);
@@ -117,7 +116,7 @@ fn publishing_with_backup_backs_production_up_once_it_can_take_the_release() {
     assert_eq!(result["stage"], "complete");
     assert_eq!(
         result["backup"],
-        json!({"destination":"/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
+        json!({"destination":BACKED_UP,
             "databases":4})
     );
     let published = f
@@ -149,6 +148,7 @@ fn a_release_without_migrations_needs_no_backup_or_rehearsal() {
 )]
 fn backup_receipts_bind_dev_candidate_and_original_capture_time() {
     let f = Fixture::migrating();
+    f.released(None);
     let prepared = f.prepare();
     let release = f.release();
     release.backup().unwrap();
@@ -156,11 +156,7 @@ fn backup_receipts_bind_dev_candidate_and_original_capture_time() {
         serde_json::from_value(serde_json::to_value(&prepared).unwrap()).unwrap();
     changed_candidate.archive_sha256 = "0".repeat(64);
     let error = release
-        .dev_copy(
-            "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
-            &changed_candidate,
-            Check::Inventory,
-        )
+        .dev_copy(BACKED_UP, &changed_candidate, f.temp.path())
         .err()
         .unwrap()
         .to_string();
@@ -170,7 +166,7 @@ fn backup_receipts_bind_dev_candidate_and_original_capture_time() {
     );
     let baseline = io::read_json(&release.backup_path()).unwrap();
     for (field, value) in [
-        ("format", json!(1)),
+        ("format", json!(2)),
         ("executor", json!("dispatch-production")),
         ("version", json!("0.9.0")),
         ("commit", json!("b".repeat(40))),
@@ -182,6 +178,26 @@ fn backup_receipts_bind_dev_candidate_and_original_capture_time() {
         changed[field] = value;
         io::write_json(&release.backup_path(), &changed).unwrap();
         assert!(release.checked_backup(&prepared).is_err(), "{field}");
+    }
+    // Nor one whose saved startups don't prove both releases start.
+    for (start, field, value) in [
+        ("upgrade", "stopped", json!("migration_failed")),
+        ("upgrade", "seconds", json!(40.0)),
+        ("rollback", "seconds", json!(-1.0)),
+        ("rollback", "carryOverFailures", json!([true])),
+        ("rollback", "", Value::Null),
+    ] {
+        let mut changed = baseline.clone();
+        if field.is_empty() {
+            changed["proof"][start] = value;
+        } else {
+            changed["proof"][start][field] = value;
+        }
+        io::write_json(&release.backup_path(), &changed).unwrap();
+        assert!(
+            release.checked_backup(&prepared).is_err(),
+            "{start} {field}"
+        );
     }
     for offset in [-1.0, 6.0 * 3600.0 + 1.0] {
         let mut changed = baseline.clone();

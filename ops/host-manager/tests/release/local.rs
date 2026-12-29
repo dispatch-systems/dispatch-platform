@@ -1,5 +1,4 @@
 use super::*;
-use crate::release::local::Check;
 
 // Each case changes one otherwise passing input at the real host/backend boundary.
 #[test]
@@ -36,7 +35,8 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
         ("unlisted", "unlisted data"),
     ] {
         let f = Fixture::migrating();
-        let prepared = f.prepare();
+        f.released(None);
+        f.prepare();
         let release = f.release();
         match case {
             "legacyCustody" => {
@@ -113,32 +113,7 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
             }
             _ => unreachable!(),
         }
-        let error = if [
-            "config",
-            "native",
-            "emptyMode",
-            "runtimeMode",
-            "files",
-            "key",
-        ]
-        .contains(&case)
-        {
-            release
-                .dev_copy(
-                    "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
-                    &prepared,
-                    if ["config", "native", "emptyMode", "runtimeMode"].contains(&case) {
-                        Check::Upgrade
-                    } else {
-                        Check::Restore
-                    },
-                )
-                .err()
-                .unwrap()
-                .to_string()
-        } else {
-            release.backup().unwrap_err().to_string()
-        };
+        let error = release.backup().unwrap_err().to_string();
         assert!(error.contains(message), "{case}: {error}");
         assert!(!release.backup_path().exists(), "{case}");
         if ["host", "sandbox", "custody"].contains(&case) {
@@ -166,6 +141,7 @@ fn dev_checks_refuse_before_capture_or_receipt_and_clean_private_staging() {
 )]
 fn cleanup_failure_keeps_private_custody_and_never_records_passing_evidence() {
     let f = Fixture::migrating();
+    f.released(None);
     f.prepare();
     let release = f.release();
     f.system.copy_control.borrow_mut()["cleanupFail"] = json!(true);
@@ -207,15 +183,10 @@ fn cleanup_failure_keeps_private_custody_and_never_records_passing_evidence() {
 )]
 fn dev_rehearsal_accepts_files_above_the_previous_limit() {
     let f = Fixture::migrating();
-    let prepared = f.prepare();
+    f.released(None);
+    f.prepare();
     f.system.copy_control.borrow_mut()["largeFile"] = json!(true);
-    f.release()
-        .dev_copy(
-            "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
-            &prepared,
-            Check::Upgrade,
-        )
-        .unwrap();
+    f.release().backup().unwrap();
 }
 
 // A Production config that names no provider mode starts on its real providers, so its
@@ -227,17 +198,12 @@ fn dev_rehearsal_accepts_files_above_the_previous_limit() {
 )]
 fn dev_rehearsal_takes_a_config_that_names_no_provider_mode() {
     let f = Fixture::migrating();
-    let prepared = f.prepare();
+    f.released(None);
+    f.prepare();
     fs::write(
         f.system.snapshot.join("config/platform.env"),
         "DISPATCH_ENVIRONMENT=production\n",
     )
     .unwrap();
-    f.release()
-        .dev_copy(
-            "/srv/dispatch/backups/2026-10-14-091500-before-v1.0.0",
-            &prepared,
-            Check::Upgrade,
-        )
-        .unwrap();
+    f.release().backup().unwrap();
 }

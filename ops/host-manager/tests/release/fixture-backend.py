@@ -59,9 +59,14 @@ if command == "restore":
 elif command == "upgrade-check":
     assert args == ["/work/upgrade"]
     assert os.environ["DISPATCH_STATE_ROOT"] == "/work/upgrade"
-    assert os.environ["DISPATCH_ARTIFACT_ROOT"] == "/runtime"
+    runtime = os.environ["DISPATCH_ARTIFACT_ROOT"]
+    assert Path(sys.argv[0]).is_relative_to(runtime)
     assert "HOME" not in os.environ
-    report = control["report"]
+    # The release Production runs starts on the very copy the candidate upgraded.
+    upgraded = Path("/work/upgrade/upgraded")
+    assert upgraded.exists() == (runtime == "/running")
+    upgraded.touch()
+    report = control["reports"][runtime]
     print(json.dumps(report))
     sys.exit(1 if report["stopped"] is not None and not control.get("successExit") else 0)
 else:

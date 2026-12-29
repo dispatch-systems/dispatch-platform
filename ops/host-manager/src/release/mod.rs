@@ -35,17 +35,18 @@ const HELP: &str = "Dispatch release [publish|status|backup|dry-run] [X.Y.Z] --r
             default). A new Production relay app has the release run its own checks first, which
             build it and reuse the tests main's checks passed for the commit. A release
             that brings migrations publishes only after a backup made for it in the last six
-            hours, and once a copy of that backup starts under the release's backend on
-            Dev in an isolated sandbox.
+            hours, a copy of which started in an isolated sandbox on Dev: under the release's
+            backend, within the time Production's updater gives it, and then under the
+            release Production runs, as a rollback would.
             --backup takes that backup when it's missing, as backup does, once Production
-            passes its checks, then publishes. It stops Production for about a second, so pass
-            it only with the owner's approval.
+            passes its checks, then publishes. It stops Production while it copies, some
+            seconds for each gigabyte, so pass it only with the owner's approval.
             --after COMMIT first waits for Dev to serve COMMIT, its hash or the start of it,
             then hands the release to the host tool Dev installed with it, when that isn't the
             one running.
   status    Inspect GitHub, saved assets and public health without changing release state.
-  backup    Back Production up for the release over ssh, stopping it for about a second,
-            restore and check it on Dev with the prepared candidate, and record it.
+  backup    Back Production up for the release over ssh, stopping it while it copies,
+            restore, check and start it on Dev with the prepared candidate, and record it.
   dry-run   Rehearse what only a release runs, for the commit publish would release: its own
             checks when it has any, the package, the smoke check and a verified GitHub draft,
             then delete the draft, its checks branch and its files. It never publishes or

@@ -30,8 +30,8 @@ manifest=$(set -a; . "$public/config/platform.env"; set +a; cd "$public/live"
  ./services/rust/dispatch-backend slack-manifest 2>/dev/null) || manifest=null"#;
 
 /// Reads what decides whether Production can take a release now: its updater's last failure,
-/// the gh it verifies releases with, its service and update timer, its own health, its disk's
-/// free space and the collections a restart would interrupt, with its Slack app manifest.
+/// the gh it verifies releases with, its service and update timer, its own health and the
+/// runtime it runs, its disk's free space and the collections a restart would interrupt, with its Slack app manifest.
 fn check_script() -> String {
     format!(
         r#"set -eu
@@ -43,13 +43,14 @@ jobs=public/"data/production/jobs.sqlite"
 def state(unit):
     return subprocess.run(["systemctl","--user","is-active",unit],capture_output=True,text=True).stdout.strip()
 try:
-    health=json.load(urllib.request.urlopen("http://127.0.0.1:5180/api/health",timeout=10)).get("status")
+    answer=json.load(urllib.request.urlopen("http://127.0.0.1:5180/api/health",timeout=10))
+    health,release=answer.get("status"),answer.get("release")
 except Exception as error:
-    health=str(error)
+    health,release=str(error),None
 running=sqlite3.connect(f"file:{{jobs}}?mode=ro",uri=True).execute("SELECT count(*) FROM jobs WHERE status IN (?,?)",("running","waiting_verification")).fetchone()[0] if jobs.exists() else 0
 print(json.dumps({{"failure":json.loads(failure.read_text()) if failure.exists() else None,
 "gh":os.access("/usr/local/bin/gh",os.X_OK),"service":state("dispatch-production.service"),
-"timer":state("dispatch-production-update.timer"),"health":health,
+"timer":state("dispatch-production-update.timer"),"health":health,"release":release,
 "free":shutil.disk_usage(public).free,"running":running,"slackManifest":json.loads(sys.argv[2]),
 "startupConfigSha256":hashlib.sha256((public/"config/platform.env").read_bytes()).hexdigest()}}))' "$public" "$manifest""#
     )
@@ -164,9 +165,9 @@ fn problems(found: &Value) -> Vec<String> {
 impl Release<'_> {
     /// Refuses to publish while Production couldn't take the release, naming each problem and
     /// what to do about it. Collections running there, which installing would interrupt, are
-    /// waited out for up to `COLLECTIONS_WAIT` when nothing else is wrong. What it found is kept
-    /// for after the install.
-    pub(super) fn check_production(&self) -> Result<()> {
+    /// waited out for up to `COLLECTIONS_WAIT` when nothing else is wrong. Answers what it found,
+    /// which is kept for after the install.
+    pub(super) fn check_production(&self) -> Result<Value> {
         say("Checking Production before publishing");
         let deadline = self.system.monotonic() + COLLECTIONS_WAIT;
         let mut waiting = false;
@@ -208,7 +209,7 @@ impl Release<'_> {
             "Production can take the release, with {} free",
             gigabytes(free)
         ));
-        Ok(())
+        Ok(found)
     }
     /// Tells Production to install the published release at once: its updater's own checks see it
     /// as GitHub's latest only a minute or two later. Those install it when this doesn't, so
