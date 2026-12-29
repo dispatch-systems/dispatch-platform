@@ -1,7 +1,7 @@
 // Only the local fixture server opts in. Generate all three scales from the
 // same synthetic buildings so a drill-down agrees with its state totals.
 import type { Area, Block, Counts, Info, Survey } from '../../api/history.js';
-import { codes } from './model.js';
+import { codes, states } from './model.js';
 const days = Array.from({ length: 14 }, (_, i) => '2026-12-' + (14 + i));
 const total = 240;
 const streets = [
@@ -80,9 +80,13 @@ export function example(): Survey {
     })),
   };
 }
+export function sampleId(code: string) {
+  const [x, y] = states[code]![2];
+  return code === 'CA' ? 45291906 : Math.floor(x) * 16384 + Math.floor(y);
+}
 export function sampleArea(code: string, days: Survey['days']): Area {
   return {
-    id: codes.indexOf(code),
+    id: sampleId(code),
     name: code === 'CA' ? 'Ventura · 93001' : 'Oak Avenue',
     series: days.map((d) => {
       const [n, c, h] = d.states[code]!;

@@ -1,5 +1,13 @@
-import { buckets, type Lookups, type Survey, type Areas, type Block } from './history.js';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  buckets,
+  type Lookups,
+  type Survey,
+  type Areas,
+  type Block,
+  type Place,
+  type Cell,
+} from './history.js';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { longPoll } from '../../../core/shell/frontend/runtime/long-poll.js';
 import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
@@ -384,17 +392,61 @@ export function useClusters(day: string) {
   );
   return useData<Areas>(path, -1, undefined, path, false, load);
 }
-export function useBlock(tile?: number) {
-  const path = tile === undefined ? '' : surveyPath + '?tile=' + tile;
+export function usePlaces(query: string) {
+  return useData<Place[]>(query ? surveyPath + '?' + query : '', -1);
+}
+
+export function useCells(query: string) {
+  return useData<Cell[]>(query ? surveyPath + '?' + query : '', -1);
+}
+
+type Entry = { block: Block; bytes: number };
+export function useBlocks(query: string) {
+  // Only a mounted owner map can reuse decoded tiles. Cancel superseded
+  // reads, cap concurrency, and discard the cache on page exit or error.
+  const cache = useRef(new Map<number, Entry>());
+  const path = query ? surveyPath + '?' + query : '';
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const bytes = await unzip(await picture(path, signal));
-      signal.throwIfAborted();
-      return JSON.parse(new TextDecoder().decode(bytes)) as Block;
+      const tiles = cache.current;
+      try {
+        const rows = await mapRead(signal, () => api<[number][]>(path, undefined, signal));
+        signal.throwIfAborted();
+        const visible = new Map<number, Block>();
+        const pending = rows.values();
+        const worker = async () => {
+          for (const [id] of pending) {
+            let entry = tiles.get(id);
+            if (!entry) {
+              const file = await mapRead(signal, () => picture(surveyPath + '?tile=' + id, signal));
+              const bytes = await unzip(file);
+              signal.throwIfAborted();
+              entry = {
+                block: JSON.parse(new TextDecoder().decode(bytes)) as Block,
+                bytes: bytes.byteLength,
+              };
+            }
+            visible.set(id, entry.block);
+            tiles.delete(id);
+            tiles.set(id, entry);
+            let held = 0;
+            for (const [key, item] of Array.from(tiles).reverse()) {
+              held += item.bytes;
+              if (held > 12_000_000 || (tiles.size > 16 && key === tiles.keys().next().value))
+                tiles.delete(key);
+            }
+          }
+        };
+        await Promise.all([worker(), worker()]);
+        return visible;
+      } catch (error) {
+        if (!signal.aborted) tiles.clear();
+        throw error;
+      }
     },
     [path],
   );
-  return useData<Block>(path, -1, undefined, path, false, load);
+  return useData(path, -1, undefined, path, false, load);
 }
 export function useLookups() {
   return useData<Lookups>(surveyPath + '/lookups', -1);

@@ -1,15 +1,12 @@
 import type { Counts, Day, Info, Roof } from '../../api/history.js';
+import type { XY, Rect } from './frame.js';
 import boundaries from './states.json';
 
-export const states = boundaries as unknown as Record<
-  string,
-  [string, string, [number, number, number?, number?]]
->;
+export const states = boundaries as unknown as Record<string, [string, string, XY, Rect]>;
 export const codes = Object.keys(states).sort((a, b) => states[a]![0].localeCompare(states[b]![0]));
 export const tabs = [
   ['coverage', 'Coverage'],
   ['changes', 'Changes'],
-  ['buildings', 'Buildings'],
   ['gaps', 'Gaps'],
   ['history', 'History'],
   ['diagnostics', 'Diagnostics'],

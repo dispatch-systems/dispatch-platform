@@ -1,16 +1,6 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  MapPinned,
-  House,
-  TrendingUp,
-  CircleDashed,
-  Plus,
-  Minus,
-  RefreshCw,
-} from 'lucide-react';
+import { ChevronLeft, ChevronRight, MapPinned } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { amount, date, percent, signed, tone, type Period, type Comparison } from './model.js';
+import { date, type Period } from './model.js';
 
 export function Segments({
   options,
@@ -54,67 +44,6 @@ export function Metric({
       </span>
       <strong className={color}>{value}</strong>
       <small>{detail}</small>
-    </div>
-  );
-}
-export function Metrics({ stats: s, changes = false }: { stats: Comparison; changes?: boolean }) {
-  const net = (
-    <Metric
-      title="Net copyable"
-      value={signed(s.net)}
-      color={tone(s.net)}
-      detail={s.pp === undefined ? '—' : signed(Number(s.pp.toFixed(2))) + ' pp'}
-      icon={TrendingUp}
-    />
-  );
-  return (
-    <div className="md-metrics">
-      {changes ? (
-        <>
-          <Metric
-            title="Gained"
-            value={amount(s.gained)}
-            color="md-up"
-            detail="Existing buildings"
-            icon={Plus}
-          />
-          <Metric
-            title="Lost"
-            value={amount(s.lost)}
-            color="md-down"
-            detail="Existing buildings"
-            icon={Minus}
-          />
-          <Metric
-            title="Corrections"
-            value={amount(s.corrected)}
-            detail="Public addresses"
-            icon={RefreshCw}
-          />
-          {net}
-        </>
-      ) : (
-        <>
-          <Metric
-            title="Copyable"
-            value={percent(s.copy, s.n)}
-            detail={amount(s.copy) + ' of ' + amount(s.n)}
-          />
-          <Metric
-            title="House numbers"
-            value={percent(s.number, s.n)}
-            detail={amount(s.number) + ' numbered'}
-            icon={House}
-          />
-          {net}
-          <Metric
-            title="Gaps"
-            value={amount(s.gap)}
-            detail={percent(s.gap, s.n) + ' of buildings'}
-            icon={CircleDashed}
-          />
-        </>
-      )}
     </div>
   );
 }

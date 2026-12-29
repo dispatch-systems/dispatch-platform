@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { ChevronRight, MapPinned, X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, List, Maximize2, Minimize2, MapPin } from 'lucide-react';
 import {
   amount,
   codes,
@@ -11,354 +11,275 @@ import {
   type Comparison,
   type Period,
 } from './model.js';
-import { Bar, Metrics, Rows, Segments } from './common.js';
-import { Progress } from './Progress.js';
-import { Viewport } from './Viewport.js';
-import { frame, origin, type Frame } from './frame.js';
-import type { Area } from '../../api/history.js';
-import { useAreas, useClusters } from '../../api/client.js';
-import { sampleArea } from './demo.js';
-import { DataState } from '../../../../core/shell/frontend/ui/index.js';
+import { Dates, Rows } from './common.js';
+import { Viewport, type Destination } from './Viewport.js';
+import { cell, frame } from './frame.js';
+import { BuildingCard, BuildingList, SearchBox, type Location } from './Buildings.js';
+import { useSurveyMap, type Building } from './survey.js';
+import { legend, type Metric, type Hit } from './paint.js';
+import { useAreas } from '../../api/client.js';
+import { sampleId } from './demo.js';
 
-const colors = {
-  Copyable: ['#d9f1e9', '#aee6d4', '#76d0b2', '#46b693', '#178968', '#08604e'],
-  Numbered: ['#e0ebff', '#bfdbff', '#8dbcf8', '#5695fc', '#2867d6', '#173f97'],
-  Gaps: ['#fff2cf', '#ffe0a0', '#ffc771', '#f6a143', '#be651e', '#8a410e'],
-  Changes: ['#de737d', '#f8bda9', '#e1e6ed', '#abe5cc', '#56c092', '#10845f'],
-};
-function swatch(metric: string, ratio: number | undefined) {
-  if (ratio === undefined) return ['#e8ecf1', '#5f6c7a'];
-  const steps =
-    metric === 'Changes'
-      ? [-0.5, 0, 0.000001, 0.25, 0.6]
-      : metric === 'Gaps'
-        ? [8, 15, 20, 25, 35]
-        : [65, 75, 80, 85, 90];
-  const i = steps.filter((n) => ratio >= n).length;
-  return [colors[metric as keyof typeof colors][i], i > 3 ? 'white' : '#173044'];
-}
-function rate(metric: string, n: number, c: number, h: number) {
-  return n ? (100 * (metric === 'Gaps' ? n - c : metric === 'Numbered' ? h : c)) / n : undefined;
-}
-
-// Albers USA, matching the inset projection of the Census state boundaries.
-function pin(code: string, id: number) {
-  const x = Math.floor(id / 16384) + 0.5,
-    y = (id % 16384) + 0.5;
-  const lon = (x / 16384) * 360 - 180,
-    lat = (Math.atan(Math.sinh(Math.PI * (1 - y / 8192))) * 180) / Math.PI;
-  const [p1, p2, cx, cy, rot, z, ox, oy] =
-    code === 'AK'
-      ? ([55, 65, -2, 58.5, 154, 0.35, -0.307, 0.201] as const)
-      : code === 'HI'
-        ? ([8, 18, -3, 19.9, 157, 1, -0.205, 0.212] as const)
-        : ([29.5, 45.5, -0.6, 38.7, 96, 1, 0, 0] as const);
-  const r = Math.PI / 180,
-    n = (Math.sin(p1 * r) + Math.sin(p2 * r)) / 2,
-    c = 1 + Math.sin(p1 * r) * Math.sin(p2 * r);
-  const project = (l: number, t: number) => {
-    const radius = Math.sqrt(c - 2 * n * Math.sin(t * r)) / n;
-    return [radius * Math.sin(l * r * n), radius * Math.cos(l * r * n)] as const;
-  };
-  const [a, b] = project(cx, cy),
-    [d, e] = project(((lon + rot + 540) % 360) - 180, lat);
-  return [(ox + z * (d - a)) * 1300 + 487.5, (oy + z * (e - b)) * 1300 + 305];
-}
 type Props = {
   period: Period;
   changes: boolean;
   fixture: boolean;
+  local: boolean;
+  initial?: number;
   choose: (code: string) => void;
-  open: (tab: string, tile?: number) => void;
 };
-export function Atlas({ period, changes, fixture, choose, open }: Props) {
+export function Atlas({ period, changes, fixture, local, initial, choose }: Props) {
   const { days, code, start, end } = period;
-  const [measure, pick] = useState('Copyable');
-  const [mode, setMode] = useState(changes ? 'Net change' : 'States');
-  const [rank, sort] = useState('Gains');
-  const areas = mode === 'Areas';
-  const split = mode === 'Before & after';
-  const metric = changes && !split ? 'Changes' : measure;
-  const labels =
-    metric === 'Changes'
-      ? ['< −0.5 pp', 'Loss', 'Steady', '< +0.25', '+0.25–0.6', '+0.6 pp']
-      : metric === 'Gaps'
-        ? ['<8%', '8–15', '15–20', '20–25', '25–35', '35%+']
-        : ['<65%', '65–75', '75–80', '80–85', '85–90', '90%+'];
+  const before = days[start]!.day,
+    after = days[end]!.day;
+  const [measure, pick] = useState<Metric>('Copyable');
+  const [split, swipe] = useState(false);
+  const [full, fill] = useState(false);
+  const [list, browse] = useState(false);
+  const [selected, select] = useState<Building>();
+  const [pending, seek] = useState<Location>();
+  const [target, focus] = useState<Destination>(() =>
+    initial === undefined ? { code } : { center: cell(initial), zoom: 17.4 },
+  );
+  const [v, position] = useState(() => frame(-96, 38, 3, 800, 500));
+  const [jump, request] = useState('');
+  const first = useAreas(fixture ? '' : jump, '', 0);
+  const panel = useRef<HTMLElement>(null);
   const index = useMemo(
     () => Object.fromEntries(codes.map((k) => [k, compare(days, k, start, end)])),
     [days, start, end],
   );
+  const data = useSurveyMap(v, period, fixture, changes || split);
+  const { layer, tiles, points, buildings, inView, failure, loading } = data;
+  const street = layer === 'buildings';
+  const current = selected && inView.find((b) => b.roof === selected.roof);
+  const metric = changes && !split ? 'Changes' : changes ? 'Copyable' : measure;
   const stats = code ? index[code]! : compare(days, '', start, end);
-  const regional = useAreas(areas && !fixture ? code : '', '', 0);
-  const clusters = useClusters(areas && !fixture && !code ? days[end]!.day : '');
-  const list = code ? regional : clusters;
-  const ranked = codes
-    .filter((k) => (rank === 'Gains' ? index[k]!.net > 0 : index[k]!.net < 0))
-    .sort((a, b) => (index[b]!.net - index[a]!.net) * (rank === 'Gains' ? 1 : -1))
-    .slice(0, 5);
-  function areaView() {
-    if (!areas || !code) return origin;
-    const [x, y] = states[code]![2];
-    const zoom = ['TX', 'CA', 'AK'].includes(code) ? 3 : 5;
-    return frame(origin, zoom, ((490 - x) * zoom) / 1080, ((307 - y) * zoom) / 635);
-  }
-  function draw(old: boolean, view: Frame, points: Area[]) {
-    const map = codes.map((k) => {
-      const s = index[k]!,
-        d = old ? s.before : s;
-      const ratio = metric === 'Changes' ? s.pp : rate(metric, d.n, d.copy, d.number);
-      const [name, path, [x, y, lx, ly]] = states[k]!;
-      const [fill, ink] = swatch(metric, ratio);
-      return { k, name, path, x, y, lx, ly, fill, ink, ratio };
-    });
-    return (
-      <svg viewBox="-50 -10 1080 635" aria-label="United States coverage">
-        <g
-          transform={
-            'translate(' +
-            (490 + 1080 * view.x) +
-            ' ' +
-            (307 + 635 * view.y) +
-            ') scale(' +
-            view.zoom +
-            ') translate(-490 -307)'
-          }
-        >
-          {map.map(({ k, name, path, fill, ratio }) => (
-            <path
-              key={k}
-              d={path}
-              fill={areas ? '#e1e8ee' : fill}
-              stroke={code === k ? '#204d96' : 'white'}
-              strokeWidth={code === k ? 3 : 1.6}
-              vectorEffect="non-scaling-stroke"
-              className="md-land"
-              onClick={() => choose(k)}
-            >
-              <title>
-                {name} ·{' '}
-                {ratio === undefined
-                  ? 'Not measured'
-                  : ratio.toFixed(metric === 'Changes' ? 2 : 1) +
-                    (metric === 'Changes' ? ' pp' : '%')}
-              </title>
-            </path>
-          ))}
-          {!areas &&
-            map.map(({ k, x, y, lx, ly, fill, ink }) => (
-              <g key={k} className="md-label" onClick={() => choose(k)}>
-                {lx && ly && (
-                  <>
-                    <path d={'M' + x + ' ' + y + 'L' + lx + ' ' + ly} stroke="#83919d" />
-                    <rect x={lx - 21} y={ly - 12} width="42" height="24" rx="5" fill={fill} />
-                  </>
-                )}
-                <text
-                  x={lx ?? x}
-                  y={(ly ?? y) + 5}
-                  textAnchor="middle"
-                  fontSize="15"
-                  fontWeight="700"
-                  fill={ink}
-                >
-                  {k}
-                </text>
-              </g>
-            ))}
-          {areas &&
-            points.map((area) => {
-              const entry = area.series.findLast((s) => s[0] <= days[end]!.day);
-              if (!entry) return null;
-              const [, n, c, h] = entry;
-              const state = area.state ?? code;
-              const [x, y] = fixture ? states[state]![2] : pin(state, area.id);
-              return (
-                <circle
-                  key={area.id}
-                  cx={x}
-                  cy={y}
-                  r={7 / Math.sqrt(view.zoom)}
-                  stroke="#263f59"
-                  fill={swatch(metric, rate(metric, n, c, h))[0]}
-                  className="md-land"
-                  onClick={() => (code ? open('buildings', area.id) : choose(state))}
-                >
-                  <title>
-                    {area.name} · {percent(c, n)}
-                  </title>
-                </circle>
-              );
-            })}
-        </g>
-      </svg>
+  const shown = street ? inView.filter((b) => b.today) : [];
+  const n = street ? shown.length : stats.n;
+  const copy = street ? shown.filter((b) => b.today?.[0] === 'direct').length : stats.copy;
+  const numbered = street ? shown.filter((b) => b.today?.[4]).length : stats.number;
+  const net = street ? copy - inView.filter((b) => b.prior?.[0] === 'direct').length : stats.net;
+  const previous = useRef(code);
+  useLayoutEffect(() => {
+    if (previous.current === code) return;
+    previous.current = code;
+    focus({ code });
+    select(undefined);
+    browse(false);
+    seek(undefined);
+    request('');
+  }, [code]);
+
+  useEffect(() => {
+    if (!jump) return;
+    const id = fixture ? sampleId(jump) : first.data?.areas[0]?.id;
+    if (id === undefined) return;
+    request('');
+    focus({ center: cell(id), zoom: 17.4 });
+  }, [first.data, fixture, jump]);
+  useEffect(() => {
+    if (!pending || !tiles?.has(pending.id)) return;
+    const exact = (s?: string) =>
+      s?.toLowerCase() === (pending.number + ' ' + pending.name).toLowerCase();
+    const match = buildings.find(
+      (b) => b.id === pending.id && (exact(b.today?.[2]) || exact(b.prior?.[2])),
     );
+    if (match) {
+      select(match);
+      seek(undefined);
+      focus({ center: cell(match.id, match.roof[1], match.roof[2]), zoom: 18.5 });
+    }
+  }, [buildings, pending, tiles]);
+  useEffect(() => {
+    const changed = () => fill(document.fullscreenElement === panel.current);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.fullscreenElement) fill(false);
+    };
+    document.addEventListener('fullscreenchange', changed);
+    document.addEventListener('keydown', key);
+    return () => {
+      document.removeEventListener('fullscreenchange', changed);
+      document.removeEventListener('keydown', key);
+    };
+  }, []);
+  async function fullscreen() {
+    if (full) {
+      if (document.fullscreenElement === panel.current) await document.exitFullscreen();
+      fill(false);
+    } else {
+      try {
+        await panel.current?.requestFullscreen();
+      } catch {
+        fill(true);
+      }
+    }
   }
+  function hit(item?: Hit) {
+    seek(undefined);
+    browse(false);
+    select(undefined);
+    if (!item) return;
+    if ('building' in item) select(item.building);
+    else if ('id' in item) focus({ center: cell(item.id), zoom: layer === 'regions' ? 13 : 17.4 });
+    else if (item.code !== code) choose(item.code);
+    else focus({ center: states[item.code]![2], zoom: Math.max(7, v.zoom + 1) });
+  }
+  function reset() {
+    hit();
+    request('');
+    choose('');
+    focus({ code: '' });
+  }
+  const error = failure || first.error;
+  const unavailable =
+    !error && !loading && ((street && !tiles?.size) || (layer === 'areas' && !points.length));
+  const action = full ? 'Exit full screen' : 'Full screen';
   return (
-    <>
-      <Metrics stats={stats} changes={changes} />
-      <div className="md-duo">
-        <section className="md-panel md-atlas">
-          <div className="md-line">
-            {changes ? (
-              <h2>Copyable</h2>
-            ) : (
-              <Segments
-                label="Coverage metric"
-                options={['Copyable', 'Numbered', 'Gaps']}
-                value={measure}
-                choose={pick}
-              />
-            )}
-            <Segments
-              label="Map layer"
-              options={changes ? ['Net change', 'Before & after'] : ['States', 'Areas']}
-              value={mode}
-              choose={(v) => {
-                setMode(v);
-              }}
-            />
-          </div>
-          <DataState
-            data={
-              !areas
-                ? { areas: [], more: false }
-                : fixture
-                  ? {
-                      areas: (code ? [code] : codes).map((state) => ({
-                        ...sampleArea(state, days),
-                        state,
-                      })),
-                      more: false,
-                    }
-                  : list.data
-            }
-            error={list.error}
-            retry={list.refresh}
-          >
-            {(data) => (
-              <>
-                <Viewport
-                  key={areas ? code : 'national'}
-                  initial={areaView()}
-                  draw={(old, v) => draw(old, v, data.areas)}
-                  split={split}
-                  before={days[start]!.day}
-                  after={days[end]!.day}
-                />
-                {areas && data.more && (
-                  <button className="md-link" onClick={() => open('buildings')}>
-                    Browse all areas
-                  </button>
-                )}
-              </>
-            )}
-          </DataState>
-          <div className="md-legend">
-            {[...colors[metric as keyof typeof colors], '#e8ecf1'].map((color, i) => (
-              <span key={color}>
-                <i style={{ background: color }} />
-                {labels[i] ?? 'Not measured'}
-              </span>
-            ))}
-          </div>
-        </section>
-        <div className="md-stack">
-          {code ? (
-            <>
-              <section className="md-panel">
-                <div className="md-line">
-                  <h2>{states[code]![0]}</h2>
-                  <button
-                    aria-label="All states"
-                    onClick={() => {
-                      choose('');
-                      if (areas) setMode('States');
-                    }}
-                  >
-                    <X size={17} />
-                  </button>
-                </div>
-                <strong className="md-big">{percent(stats.copy, stats.n)}</strong>
-                <small>
-                  {stats.n
-                    ? amount(stats.copy) + ' of ' + amount(stats.n) + ' copyable'
-                    : 'Not measured'}
-                </small>
-                <Bar value={stats.copy / stats.n} />
-                <Rows
-                  items={[
-                    ['Numbered', amount(stats.number)],
-                    ['Number only', amount(stats.only)],
-                    ['Neither', amount(stats.n - stats.number)],
-                  ]}
-                />
-                <button
-                  className="md-primary"
-                  disabled={!stats.n}
-                  onClick={() => open('buildings')}
-                >
-                  <MapPinned size={16} />
-                  View buildings
-                </button>
-              </section>
-              <section className="md-panel">
-                <h2>Change</h2>
-                <Deltas stats={stats} />
-              </section>
-            </>
-          ) : (
-            <>
-              <section className="md-panel">
-                <div className="md-line">
-                  <h2>{changes ? 'Net change' : 'Coverage goal'}</h2>
-                  <b className="md-chip">{changes ? 'Copyable' : '90%'}</b>
-                </div>
-                <div className="md-line">
-                  <strong className="md-big">
-                    {changes ? signed(stats.net) : percent(stats.copy, stats.n)}
-                  </strong>
-                  <b className={tone(stats.pp ?? 0)}>
-                    {stats.pp === undefined ? '—' : signed(Number(stats.pp.toFixed(2))) + ' pp'}
-                  </b>
-                </div>
-                <Bar value={stats.copy / (stats.n * 0.9)} />
-                <small>
-                  {amount(Math.max(0, Math.ceil(stats.n * 0.9) - stats.copy))} matches to 90%
-                </small>
-              </section>
-              <section className="md-panel">
-                <div className="md-line">
-                  <h2>By state</h2>
-                  <Segments
-                    label="State ranking"
-                    options={['Gains', 'Losses']}
-                    value={rank}
-                    choose={sort}
-                  />
-                </div>
-                {ranked.map((k) => (
-                  <button className="md-rank" key={k} onClick={() => choose(k)}>
-                    <b>{k}</b>
-                    <span>{states[k]![0]}</span>
-                    <strong className={tone(index[k]!.net)}>{signed(index[k]!.net)}</strong>
-                    <ChevronRight size={16} />
-                  </button>
-                ))}
-                {!ranked.length && <small>No {rank.toLowerCase()}</small>}
-                <button className="md-link" onClick={() => open('gaps')}>
-                  Review gaps <ChevronRight size={14} />
-                </button>
-              </section>
-            </>
+    <section className="md-panel md-atlas" ref={panel} data-full={full}>
+      <div className="md-tools">
+        <SearchBox
+          fixture={fixture}
+          go={(p) => {
+            hit();
+            if (p.number) seek(p);
+            focus({ center: cell(p.id), zoom: p.number ? 16 : 15.5 });
+          }}
+        />
+        {full && <Dates period={period} />}
+        <div className="md-tools-right">
+          {code && !street && !!stats.n && (
+            <button className="md-action" onClick={() => request(code)}>
+              <MapPin size={15} />
+              View buildings
+            </button>
           )}
+          {street && (
+            <button
+              className="md-action"
+              aria-label="Building list"
+              title="Building list"
+              onClick={() => {
+                select(undefined);
+                browse(!list);
+              }}
+              aria-pressed={list}
+            >
+              <List size={17} />
+            </button>
+          )}
+          {!changes && (
+            <select
+              aria-label="Coverage metric"
+              value={measure}
+              onChange={(e) => pick(e.target.value as Metric)}
+            >
+              {['Copyable', 'Numbered', 'Gaps'].map((k) => (
+                <option key={k}>{k}</option>
+              ))}
+            </select>
+          )}
+          <button
+            className="md-action md-compare"
+            disabled={before === after && !split}
+            aria-pressed={split}
+            onClick={() => swipe(!split)}
+          >
+            <ArrowLeftRight size={15} />
+            Before &amp; after
+          </button>
+          <button
+            className="md-action"
+            aria-label={action}
+            title={action}
+            onClick={() => void fullscreen()}
+          >
+            {full ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
         </div>
       </div>
-      <Progress period={period} open={() => open('history')} />
-      <a className="md-credit" href="https://github.com/topojson/us-atlas">
-        U.S. Atlas · Census boundaries
-      </a>
-    </>
+      <Viewport
+        local={local}
+        position={position}
+        destination={target}
+        data={{
+          layer,
+          tiles: failure ? undefined : tiles,
+          points: failure ? [] : points,
+          buildings,
+          index,
+          metric,
+          split,
+          selected: current,
+          local,
+        }}
+        choose={hit}
+        reset={reset}
+        before={before}
+        after={after}
+      >
+        {error ? (
+          <button className="md-notice" onClick={failure ? failure.refresh : first.refresh}>
+            Coverage unavailable · Retry
+          </button>
+        ) : loading || first.loading ? (
+          <span className="md-notice">Loading coverage…</span>
+        ) : unavailable ? (
+          <span className="md-notice">Not measured</span>
+        ) : pending && tiles?.has(pending.id) ? (
+          <button className="md-notice" onClick={() => seek(undefined)}>
+            No exact match · Close
+          </button>
+        ) : null}
+        {street &&
+          !failure &&
+          (list ? (
+            <BuildingList
+              items={inView}
+              choose={(b) => {
+                hit({ building: b });
+                focus({ center: cell(b.id, b.roof[1], b.roof[2]), zoom: Math.max(v.zoom, 18) });
+              }}
+              close={() => browse(false)}
+            />
+          ) : current ? (
+            <BuildingCard
+              key={current.id + ':' + current.roof[0]}
+              building={current}
+              before={before}
+              after={after}
+              close={() => select(undefined)}
+            />
+          ) : null)}
+      </Viewport>
+      <div className="md-summary">
+        <div className="md-stats">
+          <b>{street ? 'In view' : (states[code]?.[0] ?? 'United States')}</b>
+          <span>
+            Copyable <strong>{percent(copy, n)}</strong>
+          </span>
+          <span>
+            Numbered <strong>{percent(numbered, n)}</strong>
+          </span>
+          {before !== after && !!n && (
+            <span>
+              Net <strong className={tone(net)}>{signed(net)}</strong>
+            </span>
+          )}
+        </div>
+        <div className="md-legend">
+          {legend(metric, street).map(({ name, color }) => (
+            <span key={name}>
+              <i style={{ background: color }} />
+              {name}
+            </span>
+          ))}
+        </div>
+      </div>
+      <span className="md-credit">
+        U.S. Atlas · OpenFreeMap · OpenMapTiles · © OpenStreetMap contributors · Overture Maps
+      </span>
+    </section>
   );
 }
 export function Deltas({ stats: s }: { stats: Comparison }) {

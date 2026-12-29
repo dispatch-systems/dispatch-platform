@@ -1,21 +1,66 @@
-export type Frame = { x: number; y: number; zoom: number };
-export const origin: Frame = { x: 0, y: 0, zoom: 1 };
-// Offsets are fractions of the unscaled viewport. Scaling around the current
-// center keeps a selected house in view and never pans beyond the tile.
-export function frame(view: Frame, zoom: number, dx = 0, dy = 0): Frame {
-  const z = Math.max(1, Math.min(16, zoom));
-  const limit = (z - 1) / 2;
-  const move = (initial: number, delta: number) =>
-    Math.max(-limit, Math.min(limit, (initial * z) / view.zoom + delta));
-  return { zoom: z, x: move(view.x, dx), y: move(view.y, dy) };
+// Same Web Mercator camera as Live Routes, north up. The survey grid is
+// always zoom 14, including when a block is shown at building scale.
+export const side = 16384;
+export type XY = [number, number];
+export type Rect = [number, number, number, number];
+export const country: Rect = [2500, 5610, 5180, 7040];
+export function lngLat(x: number, y: number): XY {
+  return [
+    (x / side) * 360 - 180,
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / side))) * 180) / Math.PI,
+  ];
 }
-
-// SVG meets the short dimension. Clamp both axes to the *visible* rectangle,
-// including the space on either side of a square street tile on a wide screen.
-export function fit(view: Frame, width: number, height: number): Frame {
-  const clamp = (offset: number, span: number) => {
-    const limit = Math.max(0, (view.zoom - span) / 2);
-    return Math.max(-limit, Math.min(limit, offset));
+export function grid(lng: number, lat: number): XY {
+  return [
+    ((lng + 180) * side) / 360,
+    ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * side) / 2,
+  ];
+}
+export function cell(id: number, x = 2048, y = 2048): XY {
+  return [Math.floor(id / side) + x / 4096, (id % side) + y / 4096];
+}
+export type Frame = {
+  left: number;
+  top: number;
+  scale: number;
+  width: number;
+  height: number;
+  zoom: number;
+};
+export function frame(
+  lng: number,
+  lat: number,
+  zoom: number,
+  width: number,
+  height: number,
+): Frame {
+  const [x, y] = grid(lng, lat),
+    scale = 512 * 2 ** (zoom - 14);
+  return {
+    left: x - width / (2 * scale),
+    top: y - height / (2 * scale),
+    scale,
+    width,
+    height,
+    zoom,
   };
-  return { zoom: view.zoom, x: clamp(view.x, width), y: clamp(view.y, height) };
+}
+export function viewport(v: Frame) {
+  const floor = (n: number) => Math.max(0, Math.min(side - 1, Math.floor(n)));
+  const x = floor(v.left),
+    y = floor(v.top);
+  const width = floor(v.left + v.width / v.scale) + 1 - x;
+  const height = floor(v.top + v.height / v.scale) + 1 - y;
+  const layer =
+    v.zoom < 5.4
+      ? 'states'
+      : v.zoom < 10.5 || width > 64 || height > 64
+        ? 'regions'
+        : v.zoom < 15 || width * height > 12
+          ? 'areas'
+          : 'buildings';
+  return { layer, query: 'x=' + x + '&y=' + y + '&width=' + width + '&height=' + height };
+}
+export function project(v: Frame, [x, y]: XY): XY {
+  return [(x - v.left) * v.scale, (y - v.top) * v.scale];
 }

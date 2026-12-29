@@ -1,39 +1,34 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { test, expect, login } from '../../../../core/shell/tests/support/fixtures.js';
+import { test, expect, login, atPage } from '../../../../core/shell/tests/support/fixtures.js';
 
-test('a comparison survives drilling into a state and a cancelled pan cannot keep moving the map', async ({
+test('a comparison survives drilling into a state, changing layers and cancelling the divider', async ({
   page,
 }) => {
   await login(page);
   await page.getByRole('link', { name: 'Map Data', exact: true }).click();
+  await atPage(page, 'platform:map-data');
   await page.getByRole('tab', { name: 'Changes', exact: true }).click();
   await page.getByRole('combobox', { name: 'From date' }).selectOption({ index: 3 });
   await page.getByRole('combobox', { name: 'Region' }).selectOption('CA');
+  const map = page.locator('.md-surface');
   await page.getByRole('button', { name: 'View buildings' }).click();
+  await expect(map).toHaveAttribute('data-layer', 'buildings');
   await expect(page.getByRole('combobox', { name: 'From date' })).toHaveValue('3');
   await page.getByRole('button', { name: 'Before & after' }).click();
   const slider = page.getByRole('slider', { name: 'Compare days' });
   await slider.press('ArrowRight');
-  await expect(slider).toHaveValue('48');
+  await expect(slider).toHaveValue('51');
   await page.getByRole('button', { name: 'Zoom in' }).click();
-  const map = page.locator('.md-surface');
-  const svg = map.locator('svg').first();
-  const view = () => svg.getAttribute('viewBox');
-  const prior = await view();
-  const pointer = {
-    pointerId: 1,
-    isPrimary: true,
-    clientX: 35,
-    clientY: 30,
-    button: 0,
-    buttons: 1,
-  };
-  await map.dispatchEvent('pointerdown', pointer);
-  await map.dispatchEvent('pointercancel', pointer);
-  await map.dispatchEvent('pointermove', { ...pointer, clientX: 90 });
-  expect(await view()).toBe(prior);
+  await page.getByRole('tab', { name: 'Coverage', exact: true }).click();
+  await expect(map).toHaveAttribute('data-layer', 'buildings');
+  await slider.dispatchEvent('pointerdown', { pointerId: 1, isPrimary: true, buttons: 1 });
+  await slider.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
+  await slider.dispatchEvent('pointermove', { pointerId: 1, clientX: 20, clientY: 20 });
+  await expect(slider).toHaveValue('51');
+  await page.getByRole('button', { name: 'Reset map' }).click();
+  await expect(map).toHaveAttribute('data-layer', 'states');
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -71,7 +66,7 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
         }),
       );
     db.prepare('INSERT INTO cells VALUES(?,?,?,?)').run(
-      42,
+      45291906,
       'CA',
       'Test area',
       JSON.stringify([
@@ -79,20 +74,23 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
         [days[2], 1, 1, 1],
       ]),
     );
-    db.prepare('INSERT INTO details VALUES(?,?)').run(42, gzipSync(JSON.stringify(block)));
+    db.prepare('INSERT INTO details VALUES(?,?)').run(45291906, gzipSync(JSON.stringify(block)));
   });
   let requests = 0;
   page.on('request', (r) => {
     if (r.url().includes('/api/platform/map-data?tile=')) requests++;
   });
   await login(page);
-  await page.goto('/#map-data?tab=buildings&state=CA');
+  await page.goto('/#map-data?tile=45291906');
+  await atPage(page, 'platform:map-data');
+  await page.getByRole('button', { name: 'Building list' }).click();
+  await page.getByRole('button', { name: /123 Sample St/ }).click();
   await expect(page.locator('.md-address')).toHaveText('123 Sample St');
   await page.getByRole('button', { name: 'Before & after' }).click();
   await page.getByRole('slider', { name: 'Compare days' }).press('ArrowRight');
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await page.getByRole('button', { name: 'Previous day' }).click();
-  await expect(page.locator('.md-address')).toHaveText('Building 1');
+  await expect(page.locator('.md-address')).toHaveText('Number 123');
   await page.getByRole('button', { name: 'Next day' }).click();
   await expect(page.locator('.md-address')).toHaveText('123 Sample St');
   expect(requests).toBe(1);

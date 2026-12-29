@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Header, Tabs, DataState, Empty } from '../../../../core/shell/frontend/ui/index.js';
 import {
@@ -10,7 +10,6 @@ import type { Survey } from '../../api/history.js';
 import { states, codes, tabs, type Period } from './model.js';
 import { Dates } from './common.js';
 import { Atlas } from './Atlas.js';
-import { Buildings } from './Buildings.js';
 import { Diagnostics, Gaps, History, Storage } from './Reports.js';
 import { example } from './demo.js';
 import './history.css';
@@ -21,6 +20,7 @@ function addressed(q: URLSearchParams) {
   return {
     tab: tabs.some((item) => item[0] === tab) ? tab : 'coverage',
     code: codes.includes(code) ? code : '',
+    tile: q.get('tile') ?? '',
     from: q.get('from') ?? '',
     to: q.get('to') ?? '',
   };
@@ -44,23 +44,22 @@ export function MapDataPage() {
 }
 function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void }) {
   const [place, go] = useHashQuery(addressed);
-  const [initial, set] = useState<{ id?: number; changes: boolean }>({ changes: false });
   const { days } = survey;
   const { tab } = place;
   const to = days.findIndex((d) => d.day === place.to),
     end = to < 0 ? days.length - 1 : to;
   const from = days.findIndex((d) => d.day === place.from),
     start = from < 0 ? Math.max(0, end - 1) : Math.min(from, end);
-  const defaultCode = days[end]?.states.CA ? 'CA' : (codes.find((k) => days[end]?.states[k]) ?? '');
-  const code = place.code || (tab === 'buildings' ? defaultCode : '');
+  const code = place.code;
+  const initial =
+    /^\d+$/.test(place.tile) && Number(place.tile) < 16384 ** 2 ? Number(place.tile) : undefined;
   function update(change: Partial<typeof place>) {
     const next = { ...place, ...change };
     go(next);
     const { code: state, ...params } = next;
     replaceHashQuery(Object.fromEntries(Object.entries({ ...params, state }).filter(([, v]) => v)));
   }
-  function open(next: string, id?: number) {
-    if (next === 'buildings') set({ id, changes: tab === 'changes' });
+  function open(next: string) {
     update({ tab: next, code });
   }
   const period: Period = {
@@ -91,11 +90,10 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
                 aria-label="Region"
                 value={code}
                 onChange={(e) => {
-                  set({ changes: false });
-                  update({ code: e.target.value });
+                  update({ code: e.target.value, tile: '' });
                 }}
               >
-                {tab !== 'buildings' && <option value="">United States</option>}
+                <option value="">United States</option>
                 {codes.map((k) => (
                   <option key={k} value={k}>
                     {states[k]![0]}
@@ -118,20 +116,12 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
           <Empty title="No map measurements" />
         ) : tab === 'coverage' || tab === 'changes' ? (
           <Atlas
-            key={tab}
             period={period}
             changes={tab === 'changes'}
             fixture={!!survey.fixture}
-            choose={(k) => update({ code: k })}
-            open={open}
-          />
-        ) : tab === 'buildings' ? (
-          <Buildings
-            key={code}
-            period={period}
-            fixture={!!survey.fixture}
-            initial={initial.id}
-            changes={initial.changes}
+            local={!!survey.fixture || !!survey.sample}
+            initial={initial}
+            choose={(k) => update({ code: k, tile: '' })}
           />
         ) : tab === 'history' ? (
           <History period={period} open={() => open('changes')} />
@@ -139,8 +129,7 @@ function Dashboard({ survey, refresh }: { survey: Survey; refresh: () => void })
           <Gaps
             period={period}
             inspect={(k) => {
-              set({ changes: false });
-              update({ code: k, tab: 'buildings' });
+              update({ code: k, tab: 'coverage', tile: '' });
             }}
           />
         ) : (
