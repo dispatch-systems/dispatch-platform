@@ -21,7 +21,20 @@ pub(super) struct Backup {
     commit: String,
     runtime_digest: String,
     archive_sha256: String,
+    /// The runtime Production ran, which started on the upgraded copy after the candidate.
+    pub running_digest: String,
     pub proof: local::CopyProof,
+}
+
+impl Backup {
+    /// Refuses once Production runs another release than the one that started on the upgraded
+    /// copy: that one is what a rollback would put back.
+    pub(super) fn rolls_back_to(&self, runs: &Value) -> Result<()> {
+        require(
+            *runs == self.running_digest,
+            "Production runs another release than the one Dev rolled back to",
+        )
+    }
 }
 
 pub(super) fn fresh(now: f64, taken: f64) -> Result<()> {
@@ -139,7 +152,9 @@ impl Release<'_> {
         }
         let recorded = self.backup_path().try_exists()?;
         let problem = if recorded {
+            let runs = self.production_health()?["release"].take();
             self.checked_backup(&self.prepared(Some(commit))?)
+                .and_then(|backup| backup.rolls_back_to(&runs))
                 .err()
                 .map(|e| e.to_string())
         } else {
@@ -184,6 +199,7 @@ impl Release<'_> {
                 && artifact::hex(&backup.proof.config_sha256, 64),
             "Backup receipt does not prove this candidate on Dev",
         )?;
+        backup.proof.both_started()?;
         self.backup_destination(&backup.destination)?;
         fresh(self.system.now(), backup.proof.taken_at)?;
         Ok(backup)
@@ -214,6 +230,9 @@ impl Release<'_> {
         let folder = tempfile::tempdir_in(&self.directory)?;
         let running = folder.path().join("running");
         let before = self.unpack_running(&running)?;
+        // Last, so stopping Production for the copy never interrupts a collection, fills a short
+        // disk or lands on a failing updater.
+        self.check_production()?;
         say("Capturing Production's backup; Dev alone restores and checks it");
         let taken = reported(
             &self
@@ -229,10 +248,15 @@ impl Release<'_> {
             "The backup didn't restore every captured file",
         )?;
         fresh(self.system.now(), proof.taken_at)?;
+        let seconds = |start: &Value| start["seconds"].as_f64().unwrap_or_default();
         say(format!(
-            "On a copy of Production's data {} started in {} s, within the updater's {} s, and \
-             {before}, which a rollback puts back, started on it afterwards in {} s",
-            self.version, proof.upgrade["seconds"], STARTS_WITHIN, proof.rollback["seconds"]
+            "On a copy of Production's data {} started in {:.1} s, within the updater's \
+             {STARTS_WITHIN} s, and {}, which a rollback puts back, started on it afterwards in \
+             {:.1} s",
+            self.version,
+            seconds(&proof.upgrade),
+            before.version,
+            seconds(&proof.rollback)
         ));
         let backup = Backup {
             format: 3,
@@ -242,6 +266,7 @@ impl Release<'_> {
             commit: prepared.commit,
             runtime_digest: prepared.runtime_digest,
             archive_sha256: prepared.archive_sha256,
+            running_digest: before.digest,
             proof,
         };
         io::write_json(&self.backup_path(), &serde_json::to_value(&backup)?)?;

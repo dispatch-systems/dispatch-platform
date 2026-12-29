@@ -483,6 +483,9 @@ impl System for Fake {
                     if self.copy_control.borrow()["changeStartupOnReady"] == true {
                         fs::write(self.snapshot.join("config/platform.env"), "DISPATCH_ENVIRONMENT=production\nDISPATCH_PROVIDER_MODE=native\nCHANGED=1\n")?;
                     }
+                    if self.copy_control.borrow()["updateOnReady"] == true {
+                        self.running.replace("0".repeat(64));
+                    }
                     if self.copy_control.borrow()["collectionsOnReady"] == true {
                         self.production.borrow_mut()["running"] = json!(1);
                     }
@@ -491,8 +494,9 @@ impl System for Fake {
                 if self.collections_end.get().is_some_and(|end| self.elapsed.get() >= end) {
                     report["running"] = json!(0);
                 }
+                report["release"] = self.production_health()["release"].take();
                 report["slackManifest"] = self.slack.borrow().0.clone();
-                report["startupConfigSha256"] = json!(artifact::file_hash(&self.snapshot.join("config/platform.env"))?);
+                report["startupConfigSha256"] = json!(artifact::file_hash(&self.snapshot.join("config/platform.env")).ok());
                 report.to_string()
             } else if script.contains(" --release 1.0.0") {
                 self.maybe_fail("tell")?;
@@ -528,6 +532,11 @@ impl System for Fake {
                 "release":*self.dev_runtime.borrow()}))?,
             )
         } else if let Some(bytes) = self.attached.borrow().get(url) {
+            if url.ends_with("/dispatch-platform-0.9.0.tar.gz")
+                && self.copy_control.borrow()["collectionsOnDownload"] == true
+            {
+                self.production.borrow_mut()["running"] = json!(1);
+            }
             (200, bytes.clone())
         } else if url.ends_with("/api/health") {
             let now = self.elapsed.get();

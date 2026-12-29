@@ -592,24 +592,21 @@ impl Release<'_> {
         // as must a release published since this one was prepared that its app no longer follows.
         self.checked_source(prepared)?;
         self.app_follows()?;
-        if needs_backup {
-            self.dev_preflight()?;
+        let migrates = !self.new_migrations(&prepared.commit)?.is_empty();
+        if migrates {
+            self.no_staging_left()?;
         }
-        self.check_production()?;
-        // Only once Production can take the release, so stopping it for the copy never
-        // interrupts a collection, fills a short disk or lands on a failing updater.
         let backup = needs_backup.then(|| self.backup()).transpose()?;
         self.checked_source(prepared)?;
         self.app_follows()?;
-        let rehearsed = !self.new_migrations(&prepared.commit)?.is_empty();
-        if rehearsed {
+        if migrates {
             self.backup_unchanged(prepared)?;
         }
         // Dev's checks and hashing the backup can take minutes. Readiness belongs after all
         // of them; only local candidate/config/freshness validation follows it.
         self.check_production()?;
         self.prepared(Some(&prepared.commit))?;
-        if rehearsed {
+        if migrates {
             self.ready_rehearsal(prepared)?;
         }
         self.api(
@@ -633,7 +630,7 @@ impl Release<'_> {
         say(format!("Published {}", io::text(&release, "html_url")));
         Ok((release, backup))
     }
-    pub(super) fn fetch(&self, origin: &str, path: &str) -> Result<Vec<u8>> {
+    fn fetch(&self, origin: &str, path: &str) -> Result<Vec<u8>> {
         let response = self
             .system
             .request(&format!("{origin}{path}"), false, true, 20)?;
@@ -645,16 +642,19 @@ impl Release<'_> {
             .filter(|bytes| !bytes.is_empty())
             .ok_or_else(|| format!("{origin} response empty or oversized").into())
     }
+    /// What Production's health answers.
+    pub(super) fn production_health(&self) -> Result<Value> {
+        Ok(serde_json::from_slice(
+            &self.fetch(&self.origins.production, "/api/health")?,
+        )?)
+    }
     /// What Production's health answers once it runs the prepared release and is ready.
     pub(super) fn installed(&self, prepared: &Provenance) -> Option<Value> {
-        let bytes = self.fetch(&self.origins.production, "/api/health").ok()?;
-        serde_json::from_slice(&bytes)
-            .ok()
-            .filter(|health: &Value| {
-                health["release"] == prepared.runtime_digest
-                    && health["status"] == "ready"
-                    && health["environment"] == "production"
-            })
+        self.production_health().ok().filter(|health| {
+            health["release"] == prepared.runtime_digest
+                && health["status"] == "ready"
+                && health["environment"] == "production"
+        })
     }
     pub(super) fn verify_production(&self, prepared: &Provenance, release: &Value) -> Result<()> {
         say("Waiting for Production to install the release");

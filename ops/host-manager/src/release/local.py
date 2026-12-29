@@ -51,7 +51,7 @@ def start(runtime):
     began = time.monotonic()
     report = run(["/bin/bash", "--noprofile", "--norc", "-c", START, "start", runtime],
                  {"PATH": "/usr/bin:/bin"})
-    seconds = round(time.monotonic() - began, 1)
+    seconds = time.monotonic() - began
     if (not isinstance(report["carryOverFailures"], list)
             or not isinstance(report["errors"], list)
             or not isinstance(report["migrations"], dict)

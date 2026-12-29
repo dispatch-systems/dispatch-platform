@@ -29,6 +29,21 @@ pub(super) struct CopyProof {
     /// How the release Production runs started on that copy afterwards, as a rollback would.
     pub rollback: Value,
 }
+impl CopyProof {
+    /// Refuses unless both releases started whole on the copy, and in time.
+    pub(super) fn both_started(&self) -> Result<()> {
+        started("The release", &self.upgrade)?;
+        require(
+            !self.rollback.is_null(),
+            "The release Production runs didn't start on the data this one upgraded, so rolling \
+             back would fail",
+        )?;
+        started(
+            "The release Production runs, on the data this one upgraded,",
+            &self.rollback,
+        )
+    }
+}
 
 /// The digest of a backup's files, each by its path and SHA-256.
 pub(super) fn content(inventory: &BTreeMap<String, String>) -> Result<String> {
@@ -39,7 +54,7 @@ pub(super) fn content(inventory: &BTreeMap<String, String>) -> Result<String> {
 /// time Production's updater gives it.
 pub(super) fn started(release: &str, report: &Value) -> Result<()> {
     require(
-        report["stopped"].is_null(),
+        report.get("stopped").is_some_and(Value::is_null),
         &format!("{release} stopped while starting on Dev"),
     )?;
     require(
@@ -50,9 +65,9 @@ pub(super) fn started(release: &str, report: &Value) -> Result<()> {
     )?;
     let seconds = report["seconds"].as_f64().ok_or("Dev timed no startup")?;
     require(
-        seconds < STARTS_WITHIN as f64,
+        (0.0..STARTS_WITHIN as f64).contains(&seconds),
         &format!(
-            "{release} took {seconds} s to start on Dev: Production's updater puts the release \
+            "{release} took {seconds:.1} s to start on Dev: Production's updater puts the release \
              before back after {STARTS_WITHIN} s"
         ),
     )
@@ -65,6 +80,19 @@ impl Release<'_> {
                 == "dispatch-dev",
             "Backup verification requires the physical dispatch-dev host",
         )?;
+        self.no_staging_left()?;
+        require(
+            self.system.available_space(&self.staging)? >= 2 * INPUT_BYTES + RESERVE_BYTES,
+            "Dev backup staging requires at least 24 GiB free",
+        )?;
+        let args = sandbox();
+        let mut check: Vec<&str> = args.iter().map(String::as_str).collect();
+        check.extend(["--", "/usr/bin/true"]);
+        self.command(&check, None, 30).map_err(|_| "Dev sandbox unavailable; approve installation/permissions before retrying; no fallback")?;
+        Ok(())
+    }
+    /// Refuses while an interrupted check's copy of Production's private data is still on Dev.
+    pub(super) fn no_staging_left(&self) -> Result<()> {
         let custody = self.staging.clone();
         io::private_directory(&custody)?;
         // Interrupted copies from the previous location still require explicit cleanup.
@@ -86,23 +114,12 @@ impl Release<'_> {
                 "Unfinished private Dev staging in {}; obtain approval to inspect and clean it before retrying",
                 custody.display()
             ),
-        )?;
-        require(
-            self.system.available_space(&custody)? >= 2 * INPUT_BYTES + RESERVE_BYTES,
-            "Dev backup staging requires at least 24 GiB free",
-        )?;
-        let args = sandbox();
-        let mut check: Vec<&str> = args.iter().map(String::as_str).collect();
-        check.extend(["--", "/usr/bin/true"]);
-        self.command(&check, None, 30).map_err(|_| "Dev sandbox unavailable; approve installation/permissions before retrying; no fallback")?;
-        Ok(())
+        )
     }
 
-    /// Unpacks into `runtime` the release Production runs, which a rollback puts back, answering
-    /// its version.
-    pub(super) fn unpack_running(&self, runtime: &Path) -> Result<String> {
-        let health: Value =
-            serde_json::from_slice(&self.fetch(&self.origins.production, "/api/health")?)?;
+    /// Unpacks into `runtime` the release Production runs, which a rollback puts back.
+    pub(super) fn unpack_running(&self, runtime: &Path) -> Result<artifact::Manifest> {
+        let health = self.production_health()?;
         let version = io::text(&health["source"], "version");
         releases::version(&version)?;
         let release = all_releases(self.system)?
@@ -118,15 +135,16 @@ impl Release<'_> {
             &archive,
         )?;
         artifact::unpack(&archive, runtime)?;
+        let manifest = artifact::verify(runtime, None)?;
         require(
-            artifact::verify(runtime, None)?.digest == health["release"],
+            manifest.digest == health["release"],
             "GitHub's release differs from the one Production runs",
         )?;
         fs::set_permissions(
             runtime.join("services/rust/dispatch-backend"),
             fs::Permissions::from_mode(0o700),
         )?;
-        Ok(version)
+        Ok(manifest)
     }
 
     /// Copies the backup at `destination` to Dev, restores it and checks its databases, then on
@@ -233,26 +251,17 @@ impl Release<'_> {
                 found["integrity"] == true,
                 "The restored backup failed its integrity check",
             )?;
-            let (upgrade, rollback) = (found["upgrade"].clone(), found["rollback"].clone());
-            started("The release", &upgrade)?;
-            require(
-                !rollback.is_null(),
-                "The release Production runs didn't start on the data this one upgraded, so \
-                 rolling back would fail",
-            )?;
-            started(
-                "The release Production runs, on the data this one upgraded,",
-                &rollback,
-            )?;
-            Ok(CopyProof {
+            let proof = CopyProof {
                 content_sha256: content,
                 config_sha256: config,
                 taken_at,
                 files: found["files"].as_u64().unwrap_or(0),
                 databases,
-                upgrade,
-                rollback,
-            })
+                upgrade: found["upgrade"].clone(),
+                rollback: found["rollback"].clone(),
+            };
+            proof.both_started()?;
+            Ok(proof)
         })();
         if fs::remove_dir_all(&work).is_err() {
             return Err(format!(
