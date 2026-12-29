@@ -305,7 +305,7 @@ async fn task_errors_are_distinguished_from_a_failing_location_service() {
     ));
     assert!(
         reader
-            .read_locations(&scope, &authorized, &["driver-1".into()])
+            .read_locations(&scope, &authorized, &["driver-1".into(), "driver-2".into()])
             .await
             .is_err()
     );
