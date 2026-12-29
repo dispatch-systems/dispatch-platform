@@ -1,6 +1,7 @@
 //! What is read of a day's routes on Cortex, each kept as Amazon sent it: its two lists, the
 //! itineraries page's and the newer routes page's, which a live read keeps alone, and every
 //! itinerary they name, which a collection keeps with them.
+use super::outline::Outline;
 use crate::discovery::{CollectionRequest, Discovery, Scope};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use dispatch_core::{Error, Result, db::now, ensure, text_enum};
@@ -20,9 +21,8 @@ pub const MAX_BODY: usize = 32 * 1024 * 1024;
 /// Uncompressed provider responses retained for one day. A day of 83 itineraries held 125 MB;
 /// this bounds their combined parse, compression and storage amplification.
 pub const MAX_CAPTURE_BYTES: usize = 512 * 1024 * 1024;
-/// How hard zstd works at a response: a day's are 4.9 MB for 8.15 as Amazon sends them, for about
-/// a second's work.
-const ZSTD_LEVEL: i32 = 9;
+/// New route archives favor a fast write. The framing and reader are the same at every level.
+const ARCHIVE_LEVEL: i32 = 1;
 
 /// Adds one response to a day's total without allowing overflow or a partial capture.
 pub(super) fn add_capture_bytes(total: usize, additional: usize) -> Result<usize> {
@@ -147,10 +147,17 @@ pub struct Compressed {
 impl Compressed {
     /// `text`, packed here, no longer than a response may be (`MAX_BODY`).
     pub fn of_text(text: &str) -> Result<Self> {
+        Self::compress(text, ARCHIVE_LEVEL)
+    }
+    /// Non-archived reads (the live map and meal evidence) keep their own packing.
+    pub(super) fn temporary(text: &str) -> Result<Self> {
+        Self::compress(text, 9)
+    }
+    fn compress(text: &str, level: i32) -> Result<Self> {
         ensure(text.len() <= MAX_BODY, "routes_source_too_large", 502)?;
         Ok(Self {
             encoding: Encoding::Zstd,
-            body: zstd::bulk::compress(text.as_bytes(), ZSTD_LEVEL)?,
+            body: zstd::bulk::compress(text.as_bytes(), level)?,
             bytes: text.len(),
         })
     }
@@ -325,71 +332,6 @@ impl Capture {
         Ok(carried)
     }
 }
-/// Only what validation reads of an itinerary: whose it is and how many stops and
-/// tasks it has, without building the rest of its tree.
-#[derive(Deserialize)]
-pub(super) struct Outline {
-    #[serde(rename = "itineraryDetails")]
-    details: OutlineDetails,
-}
-#[derive(Deserialize)]
-struct OutlineDetails {
-    #[serde(rename = "itineraryId")]
-    itinerary: Value,
-    #[serde(rename = "transporterId")]
-    transporter: Value,
-    #[serde(default, rename = "companyId")]
-    provider: Value,
-    #[serde(default, rename = "serviceAreaId")]
-    area: Value,
-    #[serde(default, rename = "localDate")]
-    date: Value,
-    stops: Option<Vec<OutlineStop>>,
-}
-#[derive(Deserialize)]
-struct OutlineStop {
-    tasks: Option<Vec<serde::de::IgnoredAny>>,
-}
-impl Outline {
-    /// A route file always belongs to the listed pair. A single route read outside
-    /// a collection must also agree with the live list wherever it names its scope.
-    pub(super) fn check(
-        text: &str,
-        id: &str,
-        transporter: &str,
-        scope: Option<&Scope>,
-    ) -> Result<()> {
-        let read: Self =
-            serde_json::from_str(text).map_err(|_| Error::new("routes_capture_invalid", 502))?;
-        let details = read.details;
-        let stops = details.stops.unwrap_or_default();
-        ensure(
-            details.itinerary == id
-                && details.transporter == transporter
-                && stops.len() <= MAX_STOPS,
-            "routes_scope_mismatch",
-            502,
-        )?;
-        if let Some(scope) = scope {
-            let day = dispatch_core::foundation::clock::date(&scope.date)?;
-            ensure(
-                (details.provider.is_null() || details.provider == scope.provider)
-                    && (details.area.is_null() || details.area == scope.service_area_id)
-                    && (details.date.is_null()
-                        || details.date == scope.date
-                        || details.date == json!([day.year(), day.month(), day.day()])),
-                "routes_scope_mismatch",
-                502,
-            )?;
-        }
-        let tasks: usize = stops
-            .iter()
-            .map(|stop| stop.tasks.as_ref().map_or(0, Vec::len))
-            .sum();
-        ensure(tasks <= MAX_TASKS, "routes_source_too_large", 502)
-    }
-}
-
 /// An identifier as the API spells them.
 pub fn token(value: &str, max: usize) -> bool {
     !value.is_empty()
@@ -450,14 +392,38 @@ impl Capture {
     /// The capture, once `validate` passes it against `request`, checked away from the threads
     /// serving requests: the checks inflate and read every itinerary.
     pub async fn checked(self, request: &Request) -> Result<Self> {
+        self.checked_with(request, Self::validate).await
+    }
+    /// Only a fresh native day has already checked each outline as the response arrived.
+    pub(super) async fn checked_native(self, request: &Request) -> Result<Self> {
+        self.checked_with(request, Self::validate_day).await
+    }
+    async fn checked_with(
+        self,
+        request: &Request,
+        validate: fn(&Self, &Request) -> Result<()>,
+    ) -> Result<Self> {
         let request = request.clone();
-        tokio::task::spawn_blocking(move || self.validate(&request).map(|()| self))
+        tokio::task::spawn_blocking(move || validate(&self, &request).map(|()| self))
             .await
             .map_err(|_| Error::new("routes_capture_invalid", 502))?
     }
     /// That it is the day `request` names, read as it asks, and whole: every itinerary its lists
     /// name, each its driver's.
     pub fn validate(&self, request: &Request) -> Result<()> {
+        self.validate_day(request)?;
+        for captured in &self.itineraries {
+            Outline::check(
+                &captured.detail.text()?,
+                &captured.id,
+                &captured.transporter_id,
+                None,
+            )?;
+        }
+        Ok(())
+    }
+    /// Check the request, aggregate budget and ordered membership independently of the bodies.
+    fn validate_day(&self, request: &Request) -> Result<()> {
         ensure(self.version == 1, "routes_capture_invalid", 502)?;
         self.lists.validate(request)?;
         ensure(self.mode == request.mode, "routes_scope_mismatch", 502)?;
@@ -474,7 +440,6 @@ impl Capture {
                 "routes_scope_mismatch",
                 502,
             )?;
-            Outline::check(&captured.detail.text()?, id, transporter, None)?;
         }
         Ok(())
     }

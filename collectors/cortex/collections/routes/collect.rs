@@ -179,7 +179,10 @@ where
     let read = match reader.read(scope, request.mode, context.check).await {
         Ok(capture) => {
             progress(95, "Validating routes".into()).await?;
-            capture.checked(request).await.map_err(|_| Failure::Invalid)
+            capture
+                .checked_native(request)
+                .await
+                .map_err(|_| Failure::Invalid)
         }
         Err(failure) => Err(failure),
     };

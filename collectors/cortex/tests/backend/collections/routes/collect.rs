@@ -24,8 +24,16 @@ fn sent(text: &str) -> Compressed {
 
 #[test]
 fn a_response_reads_as_its_text_however_it_is_compressed_and_only_whole() {
-    let text = r#"{"itineraryDetails":{"stops":[]}}"#;
-    for held in [Compressed::of_text(text).unwrap(), sent(text)] {
+    let stops: Vec<_> = (1..=120)
+        .map(|i| json!({"stopId":format!("stop-{i}"),"tasks":[{"taskId":format!("task-{i}")}]}))
+        .collect();
+    let text = &*json!({"itineraryDetails":{"stops":stops}}).to_string();
+    let previous = Compressed {
+        encoding: Encoding::Zstd,
+        body: zstd::bulk::compress(text.as_bytes(), 9).unwrap(),
+        bytes: text.len(),
+    };
+    for held in [Compressed::of_text(text).unwrap(), previous, sent(text)] {
         assert_eq!(held.text().unwrap(), text);
         let packed = held.clone().packed().unwrap();
         assert_eq!(
@@ -115,6 +123,59 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
         itinerary["detail"] = detail;
     }
     assert_eq!(carried, written);
+}
+
+#[test]
+fn native_and_staged_itineraries_agree_on_embedded_scope_values() {
+    use crate::routes::outline::Outline;
+    for field in ["companyId", "serviceAreaId", "localDate"] {
+        for raw in [
+            "0",
+            "[0, 1]",
+            r#"" text ""#,
+            " 0",
+            "0 ",
+            "\t0",
+            "0\r",
+            "\n0",
+            "0\n",
+        ] {
+            let text = json!({"itineraryDetails":{
+                "itineraryId":"route", "transporterId":"driver", "stops":[],
+                (field):{"$serde_json::private::RawValue":raw}
+            }})
+            .to_string();
+            assert_eq!(
+                Outline::for_archive(&text, "route", "driver"),
+                Outline::check(&text, "route", "driver", None).is_ok(),
+                "{field} with {raw:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_itineraries_accept_the_limits_and_count_tasks_across_stops() {
+    use crate::routes::{
+        capture::{MAX_STOPS, MAX_TASKS},
+        outline::Outline,
+    };
+    let accepted = |stops: &[serde_json::Value]| {
+        let text = json!({"itineraryDetails":{
+            "itineraryId":"route", "transporterId":"driver", "stops":stops
+        }})
+        .to_string();
+        Outline::for_archive(&text, "route", "driver")
+    };
+    let mut stops = vec![json!({}); MAX_STOPS];
+    stops[0] = json!({"tasks":vec![0; MAX_TASKS - 1]});
+    stops[1] = json!({"tasks":[1]});
+    assert!(accepted(&stops));
+    stops.push(json!({}));
+    assert!(!accepted(&stops));
+    stops.truncate(2);
+    stops[1] = json!({"tasks":[1, 2]});
+    assert!(!accepted(&stops));
 }
 
 #[test]
