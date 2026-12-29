@@ -93,8 +93,8 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
         JSON.stringify({
           day,
           shared: '',
-          cells: 1,
-          states: { CA: [1, Number(day === days[2]), 1] },
+          cells: 2,
+          states: { CA: [3, 2 + Number(day === days[2]), 3] },
         }),
       );
     db.prepare('INSERT INTO cells VALUES(?,?,?,?)').run(
@@ -102,8 +102,8 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
       'CA',
       'Test area',
       JSON.stringify([
-        [days[0], 1, 0, 1],
-        [days[2], 1, 1, 1],
+        [days[0], 2, 1, 2],
+        [days[2], 2, 2, 2],
       ]),
     );
     db.prepare('INSERT INTO details VALUES(?,?)').run(45291906, gzipSync(JSON.stringify(block)));
@@ -137,7 +137,7 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
     await expect(surface).toHaveAttribute('data-zoom', String(level));
   }
   await expect(page.locator('.md-surface')).toHaveAttribute('data-layer', 'areas');
-  await expect(page.locator('.md-stats')).toContainText('Visible areas · 1');
+  await expect(page.locator('.md-stats')).toContainText('Visible areas · 3');
   await page.locator('.md-surface').click();
   await expect(page.locator('.md-stats')).toContainText('In view · 1');
   expect(requests).toBe(1);

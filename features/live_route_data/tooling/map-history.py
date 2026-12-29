@@ -82,7 +82,7 @@ def index_places(db, key, name, state, rows):
         for _, info in events:
             if not info or not info[2]:
                 continue
-            match = re.match(r"([0-9]{1,9})(?:-[a-zA-Z0-9]+|[a-zA-Z])?\s+(.+)", info[2])
+            match = re.match(r"([0-9]{1,9})(?:[-/][a-zA-Z0-9]+|[a-zA-Z])?\s+(.+)", info[2])
             if not match:
                 continue
             number, street = int(match[1]), match[2]

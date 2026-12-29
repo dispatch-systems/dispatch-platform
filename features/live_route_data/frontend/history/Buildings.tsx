@@ -12,7 +12,7 @@ export function SearchBox({ fixture, go }: { fixture: boolean; go: (place: Locat
   const [text, write] = useState('');
   const [query, submit] = useState('');
   const [, number, street, near] =
-    /^(?:(\d{1,9}(?:-[a-zA-Z0-9]+|[a-zA-Z])?)\s+)?([^,]+)(?:,\s*(.*))?$/.exec(query) ?? [];
+    /^(?:(\d{1,9}(?:[-/][a-zA-Z0-9]+|[a-zA-Z])?)\s+)?([^,]+)(?:,\s*(.*))?$/.exec(query) ?? [];
   const find = street?.trim() ?? '';
   const valid = find.length >= 2;
   const lookup = new URLSearchParams({ find });
