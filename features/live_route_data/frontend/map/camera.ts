@@ -57,7 +57,8 @@ export function moveCamera(
 function topInset(container: HTMLElement) {
   const controls = container.parentElement?.querySelector<HTMLElement>('.lr-map-top');
   const bottom = controls ? controls.offsetTop + controls.offsetHeight : 0;
-  return Math.min(container.clientHeight * 0.4, bottom + 24);
+  const limit = controls?.querySelector('.lr-reasons') ? 0.55 : 0.4;
+  return Math.min(container.clientHeight * limit, bottom + 24);
 }
 
 /** The camera moves. Every dot, including coincident stops, stays at its given coordinate. */

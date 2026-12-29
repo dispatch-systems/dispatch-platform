@@ -273,7 +273,8 @@
 .lr-fleet-card button:last-child {
   color: var(--primary);
 }
-.lr-views b {
+.lr-views b,
+.lr-reasons b {
   font-size: 11px;
   border-radius: 10px;
   background: color-mix(in srgb, currentColor 9%, transparent);
@@ -289,12 +290,69 @@
   padding: 8px 14px;
   flex-wrap: wrap;
 }
-.lr-stop-legend > span::before {
+.lr-stop-legend > span[data-state]::before {
   content: '';
   width: 10px;
   height: 10px;
   border-radius: 50%;
   background: var(--lr-color);
+}
+.lr-map:has(.lr-reasons) {
+  container-type: size;
+}
+.lr-map-top:has(.lr-reason-panel) {
+  z-index: 2;
+}
+.lr-stop-legend:has(.lr-reasons) {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  row-gap: 6px;
+}
+.lr-reasons {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border-left: 1px solid var(--border);
+  padding-left: 12px;
+}
+.lr-legend .lr-reasons button {
+  font-size: 12px;
+  gap: 5px;
+  padding: 7px 8px;
+}
+.lr-legend .lr-reasons button[aria-pressed='true'],
+.lr-reason-more > button:is([aria-expanded='true'], :has(b)) {
+  background: var(--selection);
+  box-shadow: none;
+  color: var(--primary);
+}
+.lr-reason-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 5px);
+  width: min(300px, 100%);
+  max-height: min(310px, calc(100cqh - 100px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--card);
+  border-radius: 11px;
+  box-shadow: var(--lr-shadow);
+  padding: 5px;
+}
+.lr-legend .lr-reason-panel button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 10px;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.lr-reason-panel span {
+  font-weight: 450;
+}
+.lr-reason-panel b {
+  margin-left: auto;
 }
 .lr-stop-legend small,
 .lr-fleet-card small {
@@ -449,6 +507,13 @@
 .lr-credit a:hover {
   text-decoration: underline;
 }
+@container lr-map (width<820px) {
+  .lr-reasons {
+    flex-basis: 100%;
+    padding: 0;
+    border: 0;
+  }
+}
 @container lr-map (width<660px) {
   .lr-views {
     width: min(410px, calc(100cqw - 20px));
@@ -479,11 +544,21 @@
     padding: 9px;
     gap: 3px;
   }
-  .lr-legend button span {
+  .lr-legend:not(.lr-stop-legend) button span {
     display: none;
   }
   .lr-legend button {
     padding: 8px;
+  }
+  .lr-legend .lr-reasons > button,
+  .lr-legend .lr-reason-more > button {
+    font-size: 11px;
+    gap: 3px;
+    padding: 9px 5px;
+  }
+  .lr-reasons b {
+    font-size: 10px;
+    padding: 2px 4px;
   }
   .lr-tools {
     bottom: 23px;
