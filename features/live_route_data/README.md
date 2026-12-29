@@ -141,9 +141,10 @@ the dashboard read cache or browser.
   It fills missing routes first, prioritizing reported exceptions. A changed issue
   count is eligible after 30 seconds. Ordinary progress waits three minutes when
   idle and 30 seconds during viewing. Quiet routes are rechecked after five minutes.
-  The scheduled pass tries each itinerary once per poll. It refreshes changes in
-  issue counts before routine progress and gives other routes and pending tote
-  batches a turn before retrying failed reads. New loads and a cold start can
+  The scheduled pass tries each itinerary once per poll. New loads go first.
+  The worker then rotates between refreshes, pending tote batches and retries,
+  skipping any with no work ready. Refreshes prioritize
+  changed issue counts over routine progress. New loads and a cold start can
   still show partial coverage.
 - A visible stop view renews demand for six seconds. The worker rechecks the live
   switches, schedule, connection and assignment at admission, plus the viewer for

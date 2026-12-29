@@ -261,6 +261,65 @@ async fn slow_failed_itineraries_leave_a_turn_for_untried_routes_across_polls() 
         panic!("retry due in next poll");
     };
     assert_eq!(driver.id(), "route-0");
+
+    // Another failed retry must also leave room for a healthy refresh.
+    tokio::time::advance(RECHECK).await;
+    let mut later = Index::default();
+    later.inherit(&next, &drivers, &old);
+    for id in ["route-5", "route-1"] {
+        let Some(Work::Read(driver, _)) = later.work(&drivers, None, Some(&shift)) else {
+            panic!("expected {id} to get a turn");
+        };
+        assert_eq!(driver.id(), id);
+        detail.id = id.into();
+        later.remember(&detail, driver.shown.assignment_at);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn recovery_and_totes_get_turns_even_when_refreshes_never_run_out() {
+    let (lists, mut detail) = fleet(73);
+    let mut drivers = shape::drivers(&lists).0;
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let shift = ShiftCache::default();
+    let mut index = Index::default();
+    // Twelve reads per minute. One sweep outlasts the five-minute recheck,
+    // so routine refreshes are already due when the first sweep finishes.
+    for attempt in 0..146 {
+        if attempt > 0 && attempt % 12 == 0 {
+            let mut next = Index::default();
+            next.inherit(&index, &drivers, &old);
+            index = next;
+        }
+        let Some(Work::Read(driver, Demand::Scheduled)) = index.work(&drivers, None, Some(&shift))
+        else {
+            panic!("expected a scheduled read at attempt {attempt}");
+        };
+        tokio::time::advance(Duration::from_millis(4500)).await;
+        if attempt == 0 {
+            assert_eq!(driver.id(), "route-72"); // One invalid reply.
+        } else {
+            detail.id = driver.id().into();
+            index.remember(&detail, driver.shown.assignment_at);
+            if index.routes.len() == 73 {
+                break;
+            }
+        }
+        tokio::time::advance(SPACING).await;
+    }
+    assert_eq!(index.routes.len(), 73, "incomplete after two sweeps");
+
+    // The backlog is still there when a parcel needs tote capture.
+    drivers[0].shown.completed = 0;
+    let Some(Work::Read(driver, _)) = index.work(&drivers, None, Some(&shift)) else {
+        panic!("expected a refresh after recovery");
+    };
+    detail.id = driver.id().into();
+    index.remember(&detail, driver.shown.assignment_at);
+    assert!(index.candidate(&drivers, Instant::now(), false).is_some());
+    assert!(
+        matches!(index.work(&drivers, None, Some(&shift)), Some(Work::Totes(d)) if d.id() == "route-0")
+    );
 }
 
 #[tokio::test(start_paused = true)]

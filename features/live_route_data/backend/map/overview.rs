@@ -81,6 +81,16 @@ impl Retry {
     }
 }
 
+// Once every new load has had a turn, rotate through available work. Keep
+// the turn across list polls, which can arrive faster than a full sweep.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Turn {
+    #[default]
+    Refresh,
+    Totes,
+    Retry,
+}
+
 #[derive(Default)]
 pub(super) struct Index {
     routes: BTreeMap<String, Entry>,
@@ -90,6 +100,7 @@ pub(super) struct Index {
     packages: usize,
     viewer: Option<Arc<Viewer>>,
     retry: HashMap<String, Retry>,
+    turn: Turn,
 }
 
 fn point(stop: &LiveStop) -> LiveMapStop {
@@ -161,6 +172,7 @@ impl Index {
         old: &HashMap<&str, &Driver>,
     ) {
         let now = Instant::now();
+        self.turn = previous.turn;
         for driver in drivers {
             let id = driver.id();
             let Some(before) = old.get(id) else { continue };
@@ -227,11 +239,14 @@ impl Index {
                         (Some(row.read), row.change == Change::Issues)
                     }
                 };
-                // Fill gaps, then refresh changed exceptions before routine
-                // progress. Retry failed reads in order once both have a turn.
+                // New loads always go first. Among the rest, alternate
+                // refreshes (issues first) with retries (oldest due first).
+                let first_attempt = read.is_none() && retry.is_none();
+                let prefer_retry = self.turn != Turn::Refresh;
                 let rank = (
+                    !first_attempt,
+                    retry.is_some() != prefer_retry,
                     retry.map(|r| r.until),
-                    read.is_some(),
                     !changed_issues,
                     d.shown.issues == 0,
                     read,
@@ -254,22 +269,37 @@ impl Index {
             return None;
         }
         let candidate = self.candidate(drivers, now, viewer.is_some());
-        // Don't let a series of bad itineraries keep viable batches waiting
-        // across polls. A saved batch needs no new itinerary, even at map capacity.
-        if candidate.is_none_or(|d| self.retry.contains_key(d.id()))
+        // A new load always goes first. Skip empty turns, so a backlog of
+        // refreshes alone can't block tote capture, or vice versa.
+        let batch_turn = match candidate {
+            None => true,
+            Some(_) if self.turn == Turn::Retry => false,
+            Some(d) => {
+                self.retry.contains_key(d.id())
+                    || (self.turn == Turn::Totes && self.routes.contains_key(d.id()))
+            }
+        };
+        if batch_turn
             && scheduled.is_some_and(ShiftCache::has_room)
             && let Some(driver) = drivers.iter().find(|d| {
                 d.shown.total > d.shown.completed
                     && d.enrichment.due(d.readiness)
+                    // A saved batch needs no new itinerary, even at map capacity.
                     && (!self.retry.contains_key(d.id()) || d.enrichment.has_batch())
             })
         {
+            self.turn = Turn::Retry;
             return Some(Work::Totes(driver));
         }
         let driver = candidate?;
         if let Some(at) = next.filter(|&at| at > now) {
             return Some(Work::Wait(at));
         }
+        self.turn = if self.retry.contains_key(driver.id()) {
+            Turn::Refresh
+        } else {
+            Turn::Totes
+        };
         self.retry
             .insert(driver.id().to_owned(), Retry::after(RETRY));
         Some(Work::Read(
