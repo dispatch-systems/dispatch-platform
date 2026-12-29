@@ -17,6 +17,7 @@ import { applyDetail, applyOverview } from './detail.js';
 import type {
   LiveDriver,
   LiveOverview,
+  LiveMapRoute,
   LiveRouteDetail,
   LiveRoutePatch,
   LiveRoutes,
@@ -69,23 +70,39 @@ export type FleetView = LiveRoutes & { active: AbortSignal; assignments: LiveDri
 
 export type FleetMode = 'drivers' | 'all' | 'issues';
 
-// A poll may retain the same map scope only when the server carried every
-// projection forward. A new tab, session, load or connection starts empty.
-function overviewReader(path: string, active: AbortSignal, scope: string) {
-  let previous: { snapshot: LiveOverview; scope: string; active: AbortSignal } | undefined;
-  return async (signal: AbortSignal, updatedAt: number | null) => {
-    const request = AbortSignal.any([active, signal]);
-    const url = previous ? path + '&since=' + encodeURIComponent(previous.snapshot.cursor) : path;
-    const answer = await api<LiveOverview>(url, undefined, request);
-    request.throwIfAborted();
-    if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
-    const snapshot = applyOverview(previous?.snapshot, answer);
-    if (!snapshot) {
-      previous = undefined;
-      throw new Error('Route unavailable.');
-    }
-    if (previous?.snapshot !== snapshot) previous = { snapshot, scope, active };
-    return previous;
+// Per mounted map, one base per view. A return to a view must still complete a fresh
+// authorized read before rendering. No private data enters the dashboard cache.
+function overviewBases(active: AbortSignal) {
+  const bases = new Map<FleetMode, { snapshot: LiveOverview; at: number }>();
+  return (mode: FleetMode, path: string) => {
+    const token = {};
+    const read = async (signal: AbortSignal, updatedAt: number | null) => {
+      const request = AbortSignal.any([active, signal]);
+      request.throwIfAborted();
+      const saved = bases.get(mode);
+      const previous = saved && performance.now() - saved.at < 90_000 ? saved.snapshot : undefined;
+      const prefix = mode === 'all' ? 'points:' : '';
+      const url = previous ? path + '&since=' + encodeURIComponent(prefix + previous.cursor) : path;
+      try {
+        const read = async (url: string) => {
+          const answer = await api<LiveOverview>(url, undefined, request);
+          request.throwIfAborted();
+          if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
+          return answer;
+        };
+        const answer = await read(url);
+        let snapshot = applyOverview(previous, answer);
+        if (!snapshot && previous) snapshot = applyOverview(undefined, await read(path));
+        request.throwIfAborted();
+        if (!snapshot) throw new Error('Route unavailable.');
+        bases.set(mode, { snapshot, at: performance.now() });
+        return { snapshot, token };
+      } catch (e) {
+        if (!request.aborted) bases.clear();
+        throw e;
+      }
+    };
+    return { read, token };
   };
 }
 
@@ -93,12 +110,14 @@ export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) 
   const { updatedAt, active } = data;
   const path =
     enabled && !data.fixture && data.drivers.length ? '/api/dsp/live-route-stops?view=' + mode : '';
-  const scope = path + '@' + (data.mapScope ?? updatedAt);
+  const session = data.mapScope ?? updatedAt;
+  const scope = path + '@' + session;
   const [filling, setFilling] = useState<string>();
-  const reader = useMemo(() => overviewReader(path, active, scope), [path, active, scope]);
+  const bases = useMemo(() => overviewBases(active), [active, session]);
+  const reader = useMemo(() => bases(mode, path), [mode, path, bases]);
   const read = useCallback(
     async (signal: AbortSignal) => {
-      const result = await reader(signal, updatedAt);
+      const result = await reader.read(signal, updatedAt);
       const { refreshing, loaded } = result.snapshot;
       setFilling(refreshing || loaded < data.assignments.length ? scope : undefined);
       return result;
@@ -109,11 +128,7 @@ export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) 
   const result = useData(path, poll, undefined, scope, false, read);
   return {
     data:
-      path &&
-      !active.aborted &&
-      !result.error &&
-      result.data?.active === active &&
-      result.data.scope === scope
+      path && !active.aborted && !result.error && result.data?.token === reader.token
         ? result.data.snapshot
         : undefined,
     error: result.error,
@@ -271,12 +286,52 @@ function detailReader(path: string, id: string | undefined) {
   };
 }
 
+// Most opens finish before this timer. Slow ones may use a previously read
+// projection while the authorized itinerary is in flight. Never issue a second detail read.
+function useOpening(
+  id: string | undefined,
+  assignment: number | undefined,
+  scope: string | undefined,
+  opening: number,
+  active: AbortSignal,
+  waiting: boolean,
+) {
+  const key = useMemo(() => ({}), [id, assignment, scope, opening, active, waiting]);
+  const [result, setResult] = useState<{ key: object; route: LiveMapRoute }>();
+  useEffect(() => {
+    if (!waiting || !id || assignment == null || !scope || active.aborted) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, active]);
+    const timer = setTimeout(() => {
+      if (signal.aborted || document.hidden) return;
+      const query = new URLSearchParams({
+        view: 'route',
+        route: id,
+        assignment: String(assignment),
+        scope,
+      });
+      void api<LiveMapRoute | null>('/api/dsp/live-route-stops?' + query, undefined, signal, 'low')
+        .then((route) => {
+          if (!signal.aborted && route?.id === id && route.assignmentAt === assignment)
+            setResult({ key, route });
+        })
+        .catch(() => {});
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [key, waiting, id, assignment, scope, active]);
+  return waiting && !active.aborted && result?.key === key ? result.route : undefined;
+}
+
 export function useRoute(
   id: string | undefined,
   assignment: number | undefined,
   updatedAt: number | null,
   opening: number,
   active: AbortSignal,
+  mapScope?: string,
 ) {
   const path = id ? routePath(id, assignment) : '';
   const early = useMemo(() => earlyRead(active), [active, updatedAt]);
@@ -294,7 +349,8 @@ export function useRoute(
     [active, reader, early],
   );
   const result = useData<LiveRouteDetail>(path, -1, String(updatedAt), scope, false, load);
-  return { ...result, prepare: early.prepare };
+  const preview = useOpening(id, assignment, mapScope, opening, active, result.loading);
+  return { ...result, prepare: early.prepare, preview };
 }
 export function fetchStopDetails(
   routeId: string,

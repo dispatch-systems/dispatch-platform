@@ -1,4 +1,4 @@
-import type { LiveDriver, LiveStop } from '../../api/index.js';
+import type { LiveDriver, LiveMapStop, LiveStop } from '../../api/index.js';
 import type { FleetMode } from '../../api/client.js';
 import type { FleetGroups, FleetPoint } from '../fleet-points.js';
 import {
@@ -44,6 +44,8 @@ function group(
   fleetDrivers?: LiveDriver[],
   driver?: LiveDriver,
   overview?: FleetPoint[],
+  cache?: WeakMap<FleetPoint, MarkerRecord>,
+  opening?: LiveMapStop[],
 ) {
   const features: MarkerFeature[] = [];
   const lookup = new Map<string, MarkerRecord>();
@@ -69,11 +71,18 @@ function group(
     features.push(feature);
     lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
   }
-  for (const s of overview ?? stops) {
+  for (const s of overview ?? opening ?? stops) {
+    const point = 'key' in s ? (s as FleetPoint) : undefined;
+    const saved = point && cache?.get(point);
+    if (saved) {
+      features.push(saved.feature);
+      lookup.set(saved.id, saved);
+      continue;
+    }
     if (!valid(s.position)) continue;
     const lngLat: [number, number] = [s.position.longitude, s.position.latitude];
     const state = 'state' in s ? s.state : stopState(s);
-    const point = 'key' in s ? s : undefined;
+
     const id = point?.key ?? s.id;
     const isNext = !point && s.id === nextId;
     const title = [point?.driver.route, s.number, s.address].filter(Boolean).join(' · ');
@@ -92,7 +101,7 @@ function group(
       },
     };
     features.push(feature);
-    lookup.set(id, {
+    const record: MarkerRecord = {
       id,
       kind: 'stop',
       lngLat,
@@ -101,73 +110,88 @@ function group(
       stop: 'packages' in s ? s : undefined,
       point,
       feature,
-    });
+    };
+    if (point) cache?.set(point, record);
+    lookup.set(id, record);
   }
   return { features, lookup };
 }
 
-type Group = ReturnType<typeof group>;
+export type Group = ReturnType<typeof group>;
 
 // A route is immutable within the mounted map. The point list also changes
 // when the driver label changes or the dispatcher filters its exceptions.
 export function markerProjector() {
   const cache = new WeakMap<FleetPoint[], Group>();
+  const pins = new WeakMap<FleetPoint, MarkerRecord>();
   return (
     mode: FleetMode,
     stops: LiveStop[],
     drivers?: LiveDriver[],
     driver?: LiveDriver,
     overview?: FleetGroups,
+    opening?: LiveMapStop[],
   ) => {
     const groups = new Map<string, Group>();
     if (overview) {
       for (const [id, points] of overview) {
         let markers = cache.get(points);
         if (!markers) {
-          markers = group(mode, [], undefined, undefined, points);
+          markers = group(
+            mode,
+            [],
+            undefined,
+            undefined,
+            points,
+            mode === 'all' ? pins : undefined,
+          );
           cache.set(points, markers);
         }
         groups.set(id, markers);
       }
     } else {
-      groups.set('', group(mode, stops, drivers, driver));
+      groups.set('', group(mode, stops, drivers, driver, undefined, undefined, opening));
     }
-    let count = 0;
-    let unique = true;
-    for (const g of groups.values()) {
-      count += g.features.length;
-      if (g.features.length !== g.lookup.size) unique = false;
-    }
-    return {
-      view: driver ? 'route' : mode,
-      groups,
-      count,
-      unique,
-      get(id: string) {
-        for (const g of groups.values()) {
-          const hit = g.lookup.get(id);
-          if (hit) return hit;
+    return markerSet(driver ? 'route' : mode, groups);
+  };
+}
+
+export function markerSet(view: FleetMode | 'route', groups: Map<string, Group>) {
+  let count = 0;
+  let unique = true;
+  for (const g of groups.values()) {
+    count += g.features.length;
+    if (g.features.length !== g.lookup.size) unique = false;
+  }
+  return {
+    view,
+    groups,
+    count,
+    unique,
+    get(id: string) {
+      for (const g of groups.values()) {
+        const hit = g.lookup.get(id);
+        if (hit) return hit;
+      }
+    },
+    positions() {
+      const positions = [];
+      for (const g of groups.values()) {
+        for (const {
+          geometry: {
+            coordinates: [longitude, latitude],
+          },
+        } of g.features) {
+          positions.push({ longitude, latitude });
         }
-      },
-      positions() {
-        const positions = [];
-        for (const g of groups.values()) {
-          for (const {
-            geometry: {
-              coordinates: [longitude, latitude],
-            },
-          } of g.features) {
-            positions.push({ longitude, latitude });
-          }
-        }
-        return positions;
-      },
-      collection(): MarkerCollection {
-        const features: MarkerFeature[] = [];
-        for (const g of groups.values()) for (const f of g.features) features.push(f);
-        return { type: 'FeatureCollection', features };
-      },
-    };
+      }
+      return positions;
+    },
+    collection(): MarkerCollection {
+      const features: MarkerFeature[] = [];
+      for (const g of groups.values()) for (const f of g.features) features.push(f);
+      return { type: 'FeatureCollection', features };
+    },
   };
 }
 
@@ -205,7 +229,8 @@ export function markerDiff(before: Markers, after: Markers) {
     if (old === group) continue;
     for (const [id, marker] of group.lookup) {
       const prior = old?.lookup.get(id);
-      if (!prior || !samePin(prior.feature, marker.feature)) add.push(marker.feature);
+      if (!prior || (prior !== marker && !samePin(prior.feature, marker.feature)))
+        add.push(marker.feature);
     }
   }
   return { add, remove };

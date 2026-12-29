@@ -9,7 +9,7 @@ import type { FleetMode } from '../api/client.js';
 import { formatReason, issueCode, issueNames, matchesDriver } from './model.js';
 
 export type FleetPoint = LiveMapStop & {
-  driver: Pick<LiveDriver, 'id' | 'name' | 'route'>;
+  driver: Pick<LiveDriver, 'id' | 'name' | 'route' | 'assignmentAt'>;
   key: string;
 };
 export type FleetGroups = Map<string, FleetPoint[]>;
@@ -36,16 +36,30 @@ export function issueLabel(p: LivePackageIssue) {
 // markers. Retain only the identifying fields that appear on a stop card.
 export function fleetProjector() {
   const cache = new WeakMap<LiveMapRoute, FleetPoint[]>();
+  const pins = new WeakMap<LiveMapStop, FleetPoint>();
   function allStops(route: LiveMapRoute, { id, name, route: code }: LiveDriver) {
     const prior = cache.get(route);
     if (prior && prior[0]?.driver.name === name && prior[0].driver.route === code) return prior;
-    const driver = { id, name, route: code };
-    const points = route.stops.map((stop) => ({
-      ...stop,
-      exceptions: undefined,
-      driver,
-      key: JSON.stringify([id, route.assignmentAt, stop.id]),
-    }));
+    const driver = { id, name, route: code, assignmentAt: route.assignmentAt };
+    const points = route.stops.map((stop) => {
+      const saved = pins.get(stop);
+      if (
+        saved &&
+        saved.driver.id === id &&
+        saved.driver.assignmentAt === route.assignmentAt &&
+        saved.driver.name === name &&
+        saved.driver.route === code
+      )
+        return saved;
+      const point = {
+        ...stop,
+        exceptions: undefined,
+        driver,
+        key: JSON.stringify([id, route.assignmentAt, stop.id]),
+      };
+      pins.set(stop, point);
+      return point;
+    });
     cache.set(route, points);
     return points;
   }

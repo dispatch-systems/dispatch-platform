@@ -14,6 +14,7 @@ import {
 } from '../../../../core/shell/tests/support/fixtures.js';
 import type {
   LiveDriver,
+  LiveMapRoute,
   LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
@@ -395,11 +396,15 @@ test('Issues retains untouched rows across polls and clears the old assignment b
   const map = await openMap(page, dispatch);
   await map.getByRole('button', { name: /^Issues/ }).click();
   await expect(page.getByText('TBA002')).toBeVisible();
+  await map.getByRole('button', { name: /^Drivers/ }).click();
+  await map.getByRole('button', { name: /^Issues/ }).click();
+  await expect(page.getByText('TBA002')).toBeVisible();
+  await expect.poll(() => cursors).toEqual([null, 'issues-1']);
   changes[0]!.resolve();
   await expect(page.getByText('TBA002')).toHaveCount(0);
   await expect(page.getByText('TBA001')).toBeVisible();
   changes[1]!.resolve();
-  await expect.poll(() => cursors).toEqual([null, 'issues-1', null]);
+  await expect.poll(() => cursors).toEqual([null, 'issues-1', 'issues-1', null]);
   await expect(page.getByText('TBA001')).toHaveCount(0);
   pending.resolve();
   await expect(page.getByText('TBA003')).toBeVisible();
@@ -707,13 +712,48 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await expect(map.getByText('Left', { exact: false })).toBeVisible();
   await tabs.getByRole('button', { name: /Issues.*259/ }).click();
   const issues = page.getByRole('region', { name: 'Fleet issues' });
-  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(222);
+  // Count unique, reachable list entries across scroll windows, including the last
+  // one. Checking the legend alone would miss dropped rows or a short scrollbar.
+  const checkRows = async (count: number) => {
+    await expect(map.getByText('Issue stops ' + count, { exact: true })).toBeVisible();
+    const scroller = issues.locator('.lr-scroll');
+    const rows = issues.getByRole('button', { name: /CX\d+/ });
+    await expect(rows.first()).toBeVisible();
+    const observed = await scroller.evaluate(async (list) => {
+      const keys = new Set<string>();
+      let mounted = 0;
+      const paint = () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        );
+      for (let i = 0; i < 120; i++) {
+        await paint();
+        const current = list.querySelectorAll<HTMLElement>('button[data-row]');
+        mounted = Math.max(mounted, current.length);
+        for (const r of current) if (/CX\d+/.test(r.innerText)) keys.add(r.dataset.row!);
+        if (list.scrollTop + list.clientHeight >= list.scrollHeight - 1) break;
+        list.scrollTop += Math.max(list.clientHeight, 400);
+      }
+      list.scrollTop = 0;
+      await paint();
+      return { size: keys.size, mounted };
+    });
+    expect(observed.size).toBe(count);
+    expect(observed.mounted).toBeLessThan(count);
+  };
+  await checkRows(222);
+  const firstIssue = issues.locator('button[data-row]').first();
+  await firstIssue.focus();
+  await page.keyboard.press('Tab');
+  await expect(issues.locator('button[data-row]').nth(1)).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(firstIssue).toBeFocused();
   const categories = issues.getByRole('group', { name: 'Package status' });
   const reasons = map.getByRole('group', { name: 'Issue reasons' });
   const access = reasons.getByRole('button', { name: /^UTA.*74/ });
   await expect(access).toBeVisible();
   await issues.getByRole('searchbox').fill('Unable to access');
-  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(74);
+  await checkRows(74);
   await issues.getByRole('searchbox').clear();
   await access.click();
   const mixed = issues.getByRole('button', { name: /CX101/ });
@@ -724,14 +764,14 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await expect(mixed).toContainText('TBA550000009063');
   await expect(map.getByText('Packages 111', { exact: true })).toBeVisible();
   await expect(map.getByText('Issue stops 74', { exact: true })).toBeVisible();
-  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(74);
+  await checkRows(74);
   await categories.getByRole('button', { name: /Missing.*37/ }).click();
   await expect(reasons.getByRole('button', { name: /^UTA.*0/ })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
   await reasons.getByRole('button', { name: /^All.*37/ }).click();
-  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(37);
+  await checkRows(37);
   await expect(map.getByText('Packages 37', { exact: true })).toBeVisible();
   await issues.getByRole('searchbox').fill('TBA550000009063');
   const missing = issues.getByRole('button', { name: /CX101/ });
@@ -759,7 +799,7 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(15);
   await expect(issues.getByRole('button', { name: /No secure location/i })).toHaveCount(15);
   await reasons.getByRole('button', { name: /^All/ }).click();
-  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(222);
+  await checkRows(222);
   await tabs.getByRole('button', { name: /Drivers/ }).click();
   await expect(page.getByRole('region', { name: 'Drivers' })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);
@@ -793,7 +833,10 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   // Opening a driver defaults to All scrolled straight to their current stop.
   await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
+  await page.setViewportSize({ width: 1100, height: 700 });
   await list.getByRole('button', { name: /^103 / }).click();
+  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 850 });
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
   await expect(list.getByText('GRN 3318').first()).toBeVisible();
@@ -845,6 +888,7 @@ test('a driver click takes over the early read and frames deliveries without the
   let pickupFailed = false;
   const fleet: LiveRoutes = {
     fixture: false,
+    mapScope: 'fixture-projection',
     houseNumbersVersion: null,
     cursor: '',
     updatedAt: 1,
@@ -900,8 +944,28 @@ test('a driver click takes over the early read and frames deliveries without the
       } satisfies LiveRouteDetail,
     });
   });
-  await page.route('**/api/dsp/live-route-stops?*', (route) =>
-    route.fulfill({
+  await page.route('**/api/dsp/live-route-stops?*', (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    if (q.get('view') === 'route') {
+      expect(q.get('assignment')).toBe('1');
+      expect(q.get('scope')).toBe(fleet.mapScope);
+      return route.fulfill({
+        json: {
+          id: alex.id,
+          assignmentAt: alex.assignmentAt,
+          stops: [0, 136, 137].map((i) => ({
+            id: String(i),
+            number: i + 1,
+            state: 'left',
+            reason: null,
+            address: 'Example St',
+            pickup: i === 137 || undefined,
+            position: i === 137 ? pickup : { latitude: 43.62, longitude: -116.39 + i * 0.0001 },
+          })),
+        } satisfies LiveMapRoute,
+      });
+    }
+    return route.fulfill({
       json: {
         updatedAt: 1,
         cursor: pickupFailed ? 'updated' : 'empty',
@@ -931,8 +995,8 @@ test('a driver click takes over the early read and frames deliveries without the
             ]
           : [],
       } satisfies LiveOverview,
-    }),
-  );
+    });
+  });
   const map = await openMap(page, dispatch);
   const views = map.getByRole('group', { name: 'Map view' });
   await views.getByRole('button', { name: /All stops/ }).click();
@@ -947,6 +1011,17 @@ test('a driver click takes over the early read and frames deliveries without the
   await row.click();
   const list = page.getByRole('region', { name: 'Driver stops' });
   await expect(list).toBeVisible();
+  // Cached geometry should already be hit-testable while detail is blocked.
+  const bounds = (await map.boundingBox())!;
+  const top = (await map.locator('.lr-map-top').boundingBox())!;
+  await expect(async () => {
+    await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 15);
+    await page.mouse.move(
+      bounds.x + 54,
+      (top.y + top.height + 24 + bounds.y + bounds.height - 54) / 2,
+    );
+    await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 5000 });
   release();
   await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
@@ -1122,3 +1197,91 @@ test('a returning map checks the assignment before refreshing its open route onc
   await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
   expect(reads).toEqual([null, 'detail-1', 'detail-2']);
 });
+
+// Keep browser timings informational. The invariant is a complete, correctly
+// updated fleet after a tab switch with no second full transfer.
+for (const size of process.env.DISPATCH_FLEET_BENCH ? [75, 150, 400] : [75]) {
+  test(
+    'All stops revalidates ' + size + ' routes on return and applies a sparse delivery',
+    async ({ page, dispatch }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const drivers = Array.from({ length: size }, (_, i) => ({
+        ...driver('Driver ' + i, -116.5 + i / 1000),
+        total: 150,
+        completed: 0,
+      }));
+      const fleet: LiveRoutes = {
+        drivers,
+        fixture: false,
+        houseNumbersVersion: null,
+        mapScope: 'simulated',
+        cursor: '',
+        updatedAt: 1,
+        intervalSeconds: 60,
+        timezone: 'America/Denver',
+      };
+      const rows = drivers.map((d, i): LiveMapRoute => ({
+        id: d.id,
+        assignmentAt: 1,
+        stops: Array.from({ length: 150 }, (_, j) => ({
+          id: 's' + j,
+          number: j + 1,
+          state: 'left',
+          address: j + 1 + ' Example St',
+          reason: null,
+          position: { longitude: -116.5 + i / 1000, latitude: 43.62 + j / 5000 },
+        })),
+      }));
+      const total = size * 150;
+      const original: LiveOverview = {
+        cursor: 'a',
+        updatedAt: 1,
+        loaded: size,
+        left: total,
+        completed: 0,
+        issues: 0,
+        packageIssues: 0,
+        refreshing: false,
+        routes: rows,
+      };
+      const changed: LiveOverview = {
+        ...original,
+        base: 'a',
+        cursor: 'b',
+        left: total - 1,
+        completed: 1,
+        routes: [],
+        edits: [[drivers[0]!.id, 1, [[0, 's0', 'completed']]]],
+      };
+      await page.route('https://tiles.openfreemap.org/**', (route) => route.abort());
+      await page.route('**/api/dsp/live-routes', (route) => route.fulfill({ json: fleet }));
+      const requests: (string | null)[] = [];
+      await page.route('**/api/dsp/live-route-stops?*', (route) => {
+        const q = new URL(route.request().url()).searchParams;
+        if (q.get('view') !== 'all')
+          return route.fulfill({ json: { ...original, routes: null } satisfies LiveOverview });
+        requests.push(q.get('since'));
+        return route.fulfill({ json: requests.length === 1 ? original : changed });
+      });
+      const map = await openMap(page, dispatch);
+      const tabs = map.getByRole('group', { name: 'Map view' });
+      const times = [];
+      for (const left of [total, total - 1]) {
+        const target = map.getByText('Left ' + left, { exact: true });
+        const button = tabs.getByRole('button', { name: /All stops/ });
+        await button.evaluate((node) =>
+          node.addEventListener('click', () => performance.mark('tab-click'), { once: true }),
+        );
+        await button.click();
+        await expect(target).toBeVisible();
+        times.push(
+          await target.evaluate(() => performance.measure('tab-visible', 'tab-click').duration),
+        );
+        await tabs.getByRole('button', { name: /Drivers/ }).click();
+      }
+      expect(requests).toEqual([null, 'points:a']);
+      if (process.env.DISPATCH_FLEET_BENCH)
+        console.log('All stops', size, 'routes, click to observed count in ms', times);
+    },
+  );
+}

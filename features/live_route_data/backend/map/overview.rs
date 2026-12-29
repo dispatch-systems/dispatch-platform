@@ -1,6 +1,7 @@
 //! Share a compact map across viewers of a continuous assignment. This index
 //! never authorizes a route detail or a parcel lookup.
 use super::{READER, SWITCH, ShiftCache, current, missing, shape::Driver};
+use crate::api::rows::{Edits, MapRow};
 use crate::api::types::{
     LiveMapRoute, LiveMapStop, LiveOverview, LivePackageIssue, LiveRouteDetail, LiveStop,
 };
@@ -32,20 +33,28 @@ enum Change {
 
 #[derive(Clone)]
 struct Projection {
-    route: Arc<LiveMapRoute>,
+    route: Arc<MapRow>,
     revision: u64,
+    // At most one preceding version per row. Slower viewers get the current row.
+    patch: Option<(u64, Arc<Edits>)>,
 }
 
 impl Projection {
     fn updated(old: Option<&Self>, route: LiveMapRoute, revision: u64) -> Self {
         if let Some(old) = old
-            && *old.route == route
+            && **old.route == route
         {
             return old.clone();
         }
+        let patch = old.and_then(|old| {
+            old.route
+                .edits(&route)
+                .map(|edits| (old.revision, Arc::new(edits)))
+        });
         Self {
-            route: Arc::new(route),
+            route: Arc::new(MapRow::new(route)),
             revision,
+            patch,
         }
     }
 }
@@ -151,6 +160,12 @@ fn point(stop: &LiveStop) -> LiveMapStop {
         "left"
     };
     LiveMapStop {
+        pickup: (!stop.packages.is_empty()
+            && stop
+                .packages
+                .iter()
+                .all(|p| p.task.as_deref() == Some("PICK_UP")))
+        .then_some(true),
         id: stop.id.clone(),
         number: stop.number,
         address: stop.address.clone(),
@@ -440,6 +455,12 @@ impl Index {
         delta: bool,
         fill: bool,
     ) -> Result<LiveOverview> {
+        // An older server treats the opt-in prefix as a new cursor and sends a full map.
+        let points = after
+            .and_then(|s| s.strip_prefix("points:"))
+            .filter(|_| delta && view == "all");
+        let after = points.or(after);
+        let mut edits = Vec::new();
         let prefix = format!("{}:{}:", self.scope()?, view);
         let cursor = format!("{prefix}{}", self.revision);
         let [left, completed, issues] = self.counts;
@@ -460,13 +481,23 @@ impl Index {
                     }
                 })
                 .filter(|row| since.is_none_or(|n| row.revision > n))
-                .map(|row| row.route.clone())
+                .filter_map(|row| {
+                    if points.is_some()
+                        && let Some((from, changes)) = &row.patch
+                        && since.is_some_and(|n| n >= *from)
+                    {
+                        edits.push(changes.clone());
+                        return None;
+                    }
+                    Some(row.route.clone())
+                })
                 .collect::<Vec<_>>()
         });
         Ok(LiveOverview {
             updated_at,
             cursor,
             base: since.and(after).map(str::to_owned),
+            edits: (!edits.is_empty()).then_some(edits),
             refreshing: fill,
             package_issues,
             loaded,
@@ -476,6 +507,36 @@ impl Index {
             routes,
         })
     }
+}
+
+/// An early map for a slow opening. Never request work, extend a viewer lease,
+/// or authorize parcel details from this projection.
+pub(crate) fn opening(
+    db: &Store,
+    state: &State,
+    member: &Context,
+    id: &str,
+    assignment: i64,
+    scope: &str,
+) -> Result<Option<Arc<MapRow>>> {
+    let roster = super::selected(
+        db,
+        state,
+        crate::api::routes::VIEW,
+        member,
+        id,
+        Some(assignment),
+    )?;
+    let index = roster.overview.lock().expect("stop overview");
+    Ok(index
+        .routes
+        .get(id)
+        .filter(|row| {
+            index.scope.as_deref() == Some(scope)
+                && row.all.route.assignment_at == assignment
+                && row.read.elapsed() < EXPIRE
+        })
+        .map(|row| row.all.route.clone()))
 }
 
 pub(crate) fn read(

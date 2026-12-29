@@ -589,3 +589,149 @@ async fn a_scheduled_fleet_is_ready_before_the_first_view_and_rechecks_changed_l
     expired.inherit(&mut index, &next, &old);
     assert!(expired.routes.is_empty());
 }
+
+#[test]
+fn sparse_delivery_edits_require_the_right_row_version_and_fall_back_losslessly() {
+    let (_, mut detail) = fleet(1);
+    let mut index = Index::default();
+    let mut stop = detail.stops.remove(0);
+    for p in &mut stop.packages {
+        p.exception = None;
+        p.reason = None;
+        p.status = "left";
+        p.task = Some("DROP_OFF".into());
+    }
+    detail.stops = (0..160)
+        .map(|i| LiveStop {
+            id: format!("stop-{i}"),
+            number: i + 1,
+            ..stop.clone()
+        })
+        .collect();
+    index.remember(&detail, 20);
+    let base = index.snapshot(1, "all", None, true, false).unwrap();
+    let since = format!("points:{}", base.cursor);
+    for p in &mut detail.stops[56].packages {
+        p.status = "delivered";
+    }
+    index.remember(&detail, 20);
+    let update = index.snapshot(2, "all", Some(&since), true, false).unwrap();
+    assert_eq!(update.base.as_deref(), Some(base.cursor.as_str()));
+    let patch = json!(update);
+    assert_eq!(patch["routes"], json!([]));
+    assert_eq!(
+        patch["edits"],
+        json!([[detail.id, 20, [[56, "stop-56", "completed"]]]])
+    );
+    let legacy = index
+        .snapshot(2, "all", Some(&base.cursor), true, false)
+        .unwrap();
+    let full = json!(legacy);
+    assert_eq!(full["routes"][0]["stops"][56]["state"], "completed");
+    assert!(patch.to_string().len() * 10 < full.to_string().len());
+    for p in &mut detail.stops[57].packages {
+        p.status = "delivered";
+    }
+    index.remember(&detail, 20);
+    let late = index.snapshot(3, "all", Some(&since), true, false).unwrap();
+    assert!(late.edits.is_none());
+    assert_eq!(
+        late.routes.as_ref().unwrap()[0].stops[57].state,
+        "completed"
+    );
+    detail.stops.swap(3, 5);
+    index.remember(&detail, 20);
+    let changed = index
+        .snapshot(
+            4,
+            "all",
+            Some(&format!("points:{}", late.cursor)),
+            true,
+            false,
+        )
+        .unwrap();
+    assert!(changed.edits.is_none());
+    assert_eq!(changed.routes.unwrap()[0].stops[3].id, "stop-5");
+}
+
+// Compare the previous wire path (serializing each route for each viewer) with
+// immutable row reuse. Enforce identity on CI, report timing only on request.
+#[test]
+fn viewers_share_encoded_rows_without_changing_route_json() {
+    let (_, mut detail) = fleet(1);
+    let stop = detail.stops.remove(0);
+    detail.stops = (0..150)
+        .map(|i| LiveStop {
+            id: format!("{i:032x}"),
+            number: i + 1,
+            address: Some(format!("{} Example Avenue", i + 1)),
+            position: Some(crate::api::types::LivePoint {
+                latitude: 34.0 + i as f64 * 0.0001,
+                longitude: -118.1,
+            }),
+            ..stop.clone()
+        })
+        .collect();
+    for s in &mut detail.stops {
+        for p in &mut s.packages {
+            p.exception = None;
+        }
+    }
+    let measure = std::env::var_os("DISPATCH_FLEET_BENCH").is_some();
+    let sizes: &[usize] = if measure { &[75, 150, 400] } else { &[3] };
+    for &size in sizes {
+        let mut index = Index::default();
+        for n in 0..size {
+            detail.id = format!("route-{n}");
+            index.remember(&detail, 1);
+        }
+        let map = index.snapshot(1, "all", None, true, false).unwrap();
+        let rows = map.routes.unwrap();
+        let plain = rows.iter().map(|r| &***r).collect::<Vec<_>>();
+        let body = serde_json::to_vec(&plain).unwrap();
+        let index = std::sync::Mutex::new(index);
+        let batch = |viewers, reuse| {
+            let gate = std::sync::Barrier::new(viewers + 1);
+            let encode = || {
+                gate.wait();
+                let served = index
+                    .lock()
+                    .unwrap()
+                    .snapshot(1, "all", None, true, false)
+                    .unwrap()
+                    .routes
+                    .unwrap();
+                let response = if reuse {
+                    serde_json::to_vec(&served)
+                } else {
+                    let uncached = served.iter().map(|r| &***r).collect::<Vec<_>>();
+                    serde_json::to_vec(&uncached)
+                }
+                .unwrap();
+                assert!(response == body);
+            };
+            std::thread::scope(|pool| {
+                let workers = (0..viewers)
+                    .map(|_| pool.spawn(&encode))
+                    .collect::<Vec<_>>();
+                let start = std::time::Instant::now();
+                gate.wait();
+                for worker in workers {
+                    worker.join().unwrap();
+                }
+                start.elapsed()
+            })
+        };
+        let cold = batch(if measure { 25 } else { 2 }, true);
+        for &viewers in if measure { &[1, 5, 25][..] } else { &[2][..] } {
+            let before = batch(viewers, false);
+            let after = batch(viewers, true);
+            if measure {
+                eprintln!(
+                    "map rows={size} viewers={viewers} bytes={} cold25={cold:?} uncached={before:?} reused={after:?}",
+                    body.len()
+                );
+            }
+        }
+    }
+}

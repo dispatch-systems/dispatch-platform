@@ -26,7 +26,7 @@ dispatch-routes = { path = "../routes" }
 dispatch-vans-contract = { path = "../vans/contract" }
 ts-rs = { workspace = true, optional = true }
 serde = { workspace = true, features = ["rc"] }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 tokio = { workspace = true }
 
 [dev-dependencies]

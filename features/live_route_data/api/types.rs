@@ -221,7 +221,18 @@ pub struct LiveOverview {
     pub issues: usize,
     pub package_issues: usize,
     pub refreshing: bool,
-    pub routes: Option<Vec<std::sync::Arc<LiveMapRoute>>>,
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LiveMapRoute>>"))]
+    pub routes: Option<Vec<std::sync::Arc<super::rows::MapRow>>>,
+    /// State changes only. Each route and indexed stop must match the exact base.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "ts",
+        ts(
+            optional,
+            type = "[string, number, [number, string, 'left' | 'completed' | 'issue'][]][]"
+        )
+    )]
+    pub edits: Option<Vec<std::sync::Arc<super::rows::Edits>>>,
 }
 
 #[derive(Clone, Serialize, PartialEq)]
@@ -245,6 +256,9 @@ pub struct LiveMapRoute {
     ts(export_to = "features/live_route_data/api/generated/")
 )]
 pub struct LiveMapStop {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pickup: Option<bool>,
     pub id: String,
     pub number: i32,
     pub address: Option<String>,

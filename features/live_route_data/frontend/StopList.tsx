@@ -1,3 +1,4 @@
+import { WindowRows } from './WindowRows.js';
 import {
   memo,
   useCallback,
@@ -165,6 +166,7 @@ const StopRow = memo(function StopRow({
     <div
       ref={ref}
       className="lr-stop"
+      data-row={s.id}
       data-active={active}
       data-highlight={hot}
       data-anchor={anchor || undefined}
@@ -355,8 +357,17 @@ export const StopList = memo(function StopList({
           onChange={(text) => filter(tab, text)}
         />
       </div>
-      <div ref={listRef} className="lr-scroll lr-stops" key={tab + query}>
-        {rows.map((s) => (
+      <WindowRows
+        listRef={listRef}
+        key={tab + query}
+        rows={rows}
+        selected={selected}
+        anchor={anchor}
+        keyOf={(s) => s.id}
+        estimate={() => 56}
+        empty={<div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
+      >
+        {(s) => (
           <StopRow
             {...other}
             key={s.id}
@@ -369,9 +380,8 @@ export const StopList = memo(function StopList({
             onHoverLoc={onHoverLoc}
             onToggleLoc={onToggleLoc}
           />
-        ))}
-        {!rows.length && <div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
-      </div>
+        )}
+      </WindowRows>
     </>
   );
 });
