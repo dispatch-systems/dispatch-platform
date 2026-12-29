@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { test, expect, login, atPage } from '../../../../core/shell/tests/support/fixtures.js';
@@ -108,6 +108,13 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
     );
     db.prepare('INSERT INTO details VALUES(?,?)').run(45291906, gzipSync(JSON.stringify(block)));
   });
+  // A measured sample uses an offline street layer between the state and
+  // individual roofs. An area percentage by itself leaves the map blank.
+  const streets = readFileSync(new URL('../../frontend/map/tiles/2893_5980.pbf', import.meta.url));
+  dispatch.database('data/preview/route-maps/backdrop.sqlite', (db) => {
+    db.exec('CREATE TABLE streets(z INTEGER,x INTEGER,y INTEGER,data BLOB,PRIMARY KEY(z,x,y))');
+    db.prepare('INSERT INTO streets VALUES(13,1382,3265,?)').run(streets);
+  });
   let requests = 0;
   page.on('request', (r) => {
     if (r.url().includes('/api/platform/map-data?tile=')) requests++;
@@ -138,6 +145,13 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
   }
   await expect(page.locator('.md-surface')).toHaveAttribute('data-layer', 'areas');
   await expect(page.locator('.md-stats')).toContainText('Visible areas · 3');
+  const context = page.waitForResponse(
+    (r) => r.url().includes('/api/platform/map-data?street=13&x=1382&y=3265') && r.ok(),
+  );
+  await page.mouse.wheel(0, 2800);
+  await expect(surface).toHaveAttribute('data-zoom', '13');
+  await expect(page.locator('.md-stats')).toContainText('Visible areas · 3');
+  expect(await (await context).body()).toEqual(streets);
   await page.locator('.md-surface').click();
   await expect(page.locator('.md-stats')).toContainText('In view · 1');
   expect(requests).toBe(1);
