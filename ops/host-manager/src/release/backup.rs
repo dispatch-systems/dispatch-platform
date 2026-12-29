@@ -231,8 +231,13 @@ impl Release<'_> {
         let running = folder.path().join("running");
         let before = self.unpack_running(&running)?;
         // Last, so stopping Production for the copy never interrupts a collection, fills a short
-        // disk or lands on a failing updater.
-        self.check_production()?;
+        // disk or lands on a failing updater, nor copies for a rollback to a release its updater
+        // replaced meanwhile.
+        let ready = self.check_production()?;
+        require(
+            ready["release"] == before.digest,
+            "Production installed another release while its backup waited: rerun to take it",
+        )?;
         say("Capturing Production's backup; Dev alone restores and checks it");
         let taken = reported(
             &self

@@ -140,15 +140,13 @@ fn the_release_production_runs_is_fetched_and_checked_before_production_stops() 
     // GitHub's release isn't what Production runs, or attaches no runtime.
     let running = f.system.running.replace("0".repeat(64));
     refused("differs from the one Production runs");
-    f.system.running.replace(running);
+    f.system.running.replace(running.clone());
     let assets = f.system.listed.borrow_mut()[1]["assets"].take();
     f.system.listed.borrow_mut()[1]["assets"] = json!([]);
     refused("asset missing");
     f.system.listed.borrow_mut()[1]["assets"] = assets;
-    // A collection that starts during that download isn't interrupted by the capture either.
-    f.system.copy_control.borrow_mut()["collectionsOnDownload"] = json!(true);
-    let error = release.backup().unwrap_err().to_string();
-    assert!(error.contains("Collections are running"), "{error}");
+    // Nor does it stop for a collection that starts during that download, or once an update
+    // installed then replaced the release to go back to.
     let captured = || {
         f.system
             .calls
@@ -156,9 +154,18 @@ fn the_release_production_runs_is_fetched_and_checked_before_production_stops() 
             .iter()
             .any(|c| c[0] == "ssh" && c.last().unwrap().contains("dispatch-backend backup"))
     };
-    assert!(!captured());
-    f.system.copy_control.borrow_mut()["collectionsOnDownload"] = json!(false);
-    f.system.production.borrow_mut()["running"] = json!(0);
+    for (case, message) in [
+        ("collectionsOnDownload", "Collections are running"),
+        ("updateOnDownload", "Production installed another release"),
+    ] {
+        f.system.copy_control.borrow_mut()[case] = json!(true);
+        let error = release.backup().unwrap_err().to_string();
+        assert!(error.contains(message), "{case}: {error}");
+        assert!(!captured(), "{case}");
+        f.system.copy_control.borrow_mut()[case] = json!(false);
+        f.system.production.borrow_mut()["running"] = json!(0);
+        f.system.running.replace(running.clone());
+    }
     release.backup().unwrap();
     assert!(captured());
 }

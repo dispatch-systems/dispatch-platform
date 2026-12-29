@@ -35,6 +35,8 @@ for a restore drill. Before the capture, both refuse until the candidate's CI ch
 passed, and until the release Production runs is downloaded from GitHub and is, by its digest,
 the runtime Production's health reports. Readiness is checked after that download, right before
 the service stops, so a collection that started meanwhile is waited for, not interrupted.
+The capture is refused, with the service still up, when an update installed since that download:
+rerun to rehearse the rollback to the release it brought.
 
 The coordinator exports the captured backup and config once, into a private directory under
 `/data/dispatch-release-verification/` on Dev. Extracted input is limited to 8 GiB and 100,000

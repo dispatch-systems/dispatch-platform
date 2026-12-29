@@ -532,10 +532,13 @@ impl System for Fake {
                 "release":*self.dev_runtime.borrow()}))?,
             )
         } else if let Some(bytes) = self.attached.borrow().get(url) {
-            if url.ends_with("/dispatch-platform-0.9.0.tar.gz")
-                && self.copy_control.borrow()["collectionsOnDownload"] == true
-            {
-                self.production.borrow_mut()["running"] = json!(1);
+            if url.ends_with("/dispatch-platform-0.9.0.tar.gz") {
+                if self.copy_control.borrow()["collectionsOnDownload"] == true {
+                    self.production.borrow_mut()["running"] = json!(1);
+                }
+                if self.copy_control.borrow()["updateOnDownload"] == true {
+                    self.running.replace("0".repeat(64));
+                }
             }
             (200, bytes.clone())
         } else if url.ends_with("/api/health") {
