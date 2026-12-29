@@ -577,25 +577,30 @@ async fn scan_routes(state: &Arc<State>, dsp: &str, day: &Arc<Day>, scheduled: b
                 .lock()
                 .expect("stop overview")
                 .work(&roster.drivers, next, scheduled);
-        let (driver, demand) =
-            match work {
-                Some(overview::Work::Wait(at)) => {
-                    tokio::time::sleep_until(at).await;
-                    continue;
+        let (driver, demand) = match work {
+            Some(overview::Work::Wait(at)) => {
+                tokio::time::sleep_until(at).await;
+                continue;
+            }
+            Some(overview::Work::Read(driver, demand)) => (driver, Some(demand)),
+            None => {
+                if !scheduled || !roster.shift.has_room() {
+                    return;
                 }
-                Some(overview::Work::Read(driver, demand)) => (driver, Some(demand)),
-                None => {
-                    if !scheduled || !roster.shift.has_room() {
-                        return;
-                    }
-                    let Some(driver) = roster.drivers.iter().find(|d| {
-                        d.shown.total > d.shown.completed && d.enrichment.due(d.readiness)
-                    }) else {
-                        return;
-                    };
-                    (driver, None)
-                }
-            };
+                // A failed itinerary is also unavailable to tote capture.
+                // Leave its existing enrichment plan intact for the next pass.
+                let index = roster.overview.lock().expect("stop overview");
+                let now = Instant::now();
+                let Some(driver) = roster.drivers.iter().find(|d| {
+                    d.shown.total > d.shown.completed
+                        && !index.backing_off(d.id(), now)
+                        && d.enrichment.due(d.readiness)
+                }) else {
+                    return;
+                };
+                (driver, None)
+            }
+        };
         // Keep the turn through recording each answer. Foreground requests
         // interrupt the network step and the final waiter restarts the scan.
         let Ok(turn) = day.turn.try_lock() else {

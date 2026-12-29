@@ -28,24 +28,19 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         response(200, None, &sample.itineraries[i].detail.text().unwrap())
             .replace("text/html", "application/json")
     };
+    let key = response(
+        200,
+        None,
+        r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#,
+    );
     let (sent, mut requests) = tokio::sync::mpsc::unbounded_channel();
-    let (session, server) = stand_in_with(
-        vec![
-            response(
-                200,
-                None,
-                r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#,
-            ),
-            itinerary(1),
-            itinerary(0),
-        ],
-        move |req| {
+    let (session, server) =
+        stand_in_with(vec![key.clone(), itinerary(1), itinerary(0)], move |req| {
             if req.contains("itineraryId=") {
                 sent.send(req.to_owned()).unwrap();
             }
-        },
-    )
-    .await;
+        })
+        .await;
     store.config.fixture_url = Some(session.origin.clone());
     let state = State::new(store.config.clone()).unwrap();
     let reading = testing::reading(&state, &store, &dsp, &crate::FEATURE).unwrap();
@@ -60,7 +55,7 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         &day,
         &sample.lists,
         revision,
-        request,
+        request.clone(),
         Some(&native),
     )
     .publish(&dsp);
@@ -105,21 +100,43 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         assert_eq!(answer.loaded, 2);
         assert!(!answer.refreshing);
         assert_eq!(answer.package_issues, 1);
-        let stops = answer
-            .routes
-            .unwrap()
-            .into_iter()
-            .flat_map(|r| r.stops)
-            .count();
-        assert_eq!(
-            stops,
-            if view == "all" {
+        let stops = answer.routes.unwrap().into_iter().flat_map(|r| r.stops);
+        if view == "all" {
+            assert_eq!(
+                stops.count(),
                 answer.left + answer.completed + answer.issues
-            } else {
-                1
-            }
-        );
+            );
+        } else {
+            assert_eq!(stops.flat_map(|s| s.exceptions.unwrap()).count(), 1);
+        }
     }
+
+    // A replacement has pending tote work. If its itinerary fails validation,
+    // falling through to tote capture must not repeat that same provider call.
+    let mut lists = sample.lists;
+    lists.finished_at += 1;
+    let first = &mut lists.summaries["itinerarySummaries"][0];
+    first["transporterId"] = json!("replacement");
+    first["stopProgress"]["completed"] = json!(0);
+    let (session, server) = stand_in_with(vec![key, itinerary(0)], |_| {}).await;
+    let mut native = routes::Native::new(&session).unwrap();
+    native.measure_into(&day.traffic);
+    Publication::prepare(&reading, &day, &lists, revision, request, Some(&native)).publish(&dsp);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        scan_routes(&state, &dsp, &day, true),
+    )
+    .await
+    .unwrap();
+    let counts: HashMap<_, _> = day.traffic.take().into_iter().collect();
+    assert_eq!(counts["itinerary_requests"], 1);
+    server.await.unwrap();
+    assert_eq!(
+        read(&store, &state, &member, "drivers", None, false)
+            .unwrap()
+            .loaded,
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

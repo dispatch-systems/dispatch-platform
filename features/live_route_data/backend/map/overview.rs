@@ -172,6 +172,10 @@ impl Index {
         }
     }
 
+    pub(super) fn backing_off(&self, id: &str, now: Instant) -> bool {
+        self.retry.get(id).is_some_and(|&until| now < until)
+    }
+
     fn candidate<'a>(
         &self,
         drivers: &'a [Driver],
@@ -181,7 +185,7 @@ impl Index {
         drivers
             .iter()
             .filter_map(|d| {
-                if self.retry.get(d.id()).is_some_and(|&until| now < until) {
+                if self.backing_off(d.id(), now) {
                     return None;
                 }
                 let read = match self.routes.get(d.id()) {
