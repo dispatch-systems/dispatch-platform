@@ -1,9 +1,11 @@
 //! Production is checked over ssh before a release publishes, told to install it once it's
-//! published, and its log read after it installs. Only telling it changes anything there. A
-//! problem before publishing refuses it, naming what to fix, and a rerun picks up there; what the
-//! log shows afterwards is reported, as the release is already published. A Slack app that changed
-//! with the release is saved to paste into Slack.
+//! published, then watched for ten minutes and its log read. Only telling it changes anything
+//! there. A problem before publishing refuses it, naming what to fix, and a rerun picks up there;
+//! what the log shows afterwards is reported, as the release is already published. One that
+//! doesn't stay up ends in an error naming how to go back, which only the owner decides. A Slack
+//! app that changed with the release is saved to paste into Slack.
 use super::*;
+use crate::releases::Provenance;
 
 /// The least free space Production's disk keeps for an install. An install downloads the
 /// runtime's archive and the build it's verified from, about 60 MB each in 0.0.35, unpacks the
@@ -20,6 +22,22 @@ const COLLECTIONS_WAIT: Duration = Duration::from_secs(10 * 60);
 const COLLECTIONS_POLL: Duration = Duration::from_secs(30);
 /// How long Production's updater may take to install the release it's told of, in seconds.
 const INSTALL_TAKES: u64 = 600;
+/// How long Production runs a release before it's taken to stay up.
+const WATCHED: Duration = Duration::from_secs(10 * 60);
+/// How often it's asked how it does meanwhile.
+const WATCH_POLL: Duration = Duration::from_secs(10);
+/// How long it may go without answering well: its tunnel drops a request now and then.
+const UNWELL: Duration = Duration::from_secs(60);
+/// How long before the release its log tells the kinds of warning it always logs, in seconds.
+const KNOWN_FROM: i64 = 24 * 60 * 60;
+/// Puts the release before back on Production, run there.
+const ROLLBACK: &str = "systemd-run --user --wait --collect \
+                        ~/dispatch-platform/public/management/dispatch-host host production \
+                        --root ~/dispatch-platform/public --rollback";
+/// Prints when the service Production runs now started, then the time there: `@` and seconds
+/// since the epoch, then seconds since it.
+const SERVICE_STARTED: &str = r#"echo "$(systemctl --user show dispatch-production.service \
+ --timestamp=unix -P ExecMainStartTimestamp) $(date +%s)""#;
 /// The event a migration that failed logs.
 const MIGRATION_FAILED: &str = "storage.migration_failed";
 
@@ -66,23 +84,36 @@ systemd-run --user --wait --collect --quiet --property=UMask=0077 --property=Run
     )
 }
 /// Reads the warnings and errors Production's service logged since `since`, seconds since the
-/// epoch, with its Slack app manifest.
-fn log_script(since: i64) -> String {
-    format!(
+/// epoch, first those of a kind it hadn't logged the day before, with how many those are and its
+/// Slack app manifest.
+fn log_script(since: i64) -> Result<String> {
+    // Without a zone, so what it logged within that very second counts too.
+    let at = jiff::Timestamp::from_second(since)?.strftime("%FT%T");
+    let from = since - KNOWN_FROM;
+    Ok(format!(
         r#"set -eu -o pipefail
 {SLACK_MANIFEST}
-journalctl --user -u dispatch-production.service --since @{since} -o cat -q --no-pager | python3 -c 'import json,sys
-found=[]
+journalctl --user -u dispatch-production.service --since @{from} -o cat -q --no-pager | python3 -c 'import json,sys
+manifest,at=sys.argv[1:]
+known,found=set(),[]
 for line in sys.stdin:
     try:
         event=json.loads(line)
     except ValueError:
         continue
-    if isinstance(event,dict) and event.get("level") in ("warn","error"):
-        found.append(event)
-print(json.dumps({{"warn":sum(e["level"]=="warn" for e in found),"error":sum(e["level"]=="error" for e in found),
-"events":found[:100],"slackManifest":json.loads(sys.argv[1])}}))' "$manifest""#
-    )
+    if not isinstance(event,dict) or event.get("level") not in ("warn","error"):
+        continue
+    fields=event.get("fields") or {{}}
+    kind=json.dumps([event["level"],event.get("event"),[fields.get(name) for name in ("route","kind","status","error")]])
+    if event.get("at","")<at:
+        known.add(kind)
+    else:
+        found.append((kind in known,event))
+found.sort(key=lambda each:each[0])
+levels=[event["level"] for _,event in found]
+print(json.dumps({{"warn":levels.count("warn"),"error":levels.count("error"),"new":sum(not old for old,_ in found),
+"events":[event for _,event in found[:100]],"slackManifest":json.loads(manifest)}}))' "$manifest" {at}"#
+    ))
 }
 pub(super) fn count(n: u64, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
@@ -223,19 +254,103 @@ impl Release<'_> {
             ));
         }
     }
-    /// After Production installs the release: the warnings and errors its service logged since
-    /// the release was published, so from before the new runtime's first start, and where the
-    /// Slack app it makes is saved when that changed. Neither fails the release, which is
-    /// already published.
-    pub(super) fn check_installed(&self, release: &Value) -> Result<(Value, Option<PathBuf>)> {
-        let published = io::text(release, "published_at");
-        let log = match published
-            .parse::<jiff::Timestamp>()
-            .map_err(|_| format!("{} names no publication time", self.tag).into())
-            .and_then(|at| self.on_production(&log_script(at.as_second()), 120))
-            .and_then(|output| backup::reported(&output, "events"))
-        {
-            Ok(log) => log,
+    /// Watches Production until it has run the release for ten minutes, then answers the
+    /// warnings and errors its service logged since it started, and where the Slack app it makes
+    /// is saved when that changed. Neither fails the release, which is already published: only a
+    /// service that didn't stay up does, or that can't be told, whatever else goes wrong.
+    pub(super) fn watch_installed(
+        &self,
+        prepared: &Provenance,
+    ) -> Result<(Value, Option<PathBuf>)> {
+        let failed = |problem| {
+            format!(
+                "Production installed {}, but {problem}. Find out why now. With the owner's \
+                 approval, `{ROLLBACK}` on Production puts the release before back",
+                self.tag
+            )
+        };
+        let mut since = None;
+        let watched = self.stays_well(prepared, &mut since).map_err(failed);
+        let told = since
+            .ok_or_else(|| "when its service started is unknown".into())
+            .and_then(|since| self.tell_installed(since));
+        if let (Err(_), Err(error)) = (&watched, &told) {
+            say(format!("What it logged couldn't be told: {error}"));
+        }
+        watched?;
+        told
+    }
+    /// When the service Production runs now started, seconds since the epoch, and how long it has
+    /// run, both by the clock there.
+    fn service_started(&self) -> Result<(i64, Duration)> {
+        let printed = self.on_production(SERVICE_STARTED, 20)?;
+        let (at, now) = printed
+            .strip_prefix('@')
+            .and_then(|printed| printed.split_once(' '))
+            .ok_or("it names none")?;
+        let at = at.parse()?;
+        let ran = now.parse::<i64>()?.saturating_sub(at).try_into()?;
+        Ok((at, Duration::from_secs(ran)))
+    }
+    /// Asks Production, which has just answered, how it does until it has run the release for ten
+    /// minutes, setting `since` to when the service that answered then started, seconds since the
+    /// epoch. Refused once it goes a minute without answering well, once that service has started
+    /// again, or when it isn't seen to have stayed up by a minute after those ten.
+    fn stays_well(&self, prepared: &Provenance, since: &mut Option<i64>) -> Result<()> {
+        say(format!(
+            "Watching Production until it has run {} for ten minutes",
+            self.tag
+        ));
+        let began = self.system.monotonic();
+        let mut well = began;
+        loop {
+            let answered = self.installed(prepared).is_some();
+            // Once it answered or gave up, which can take a while: an outage lasts until then,
+            // and one of a minute counts though it has just ended.
+            let now = self.system.monotonic();
+            require(
+                now - well < UNWELL,
+                "it went a minute without answering as ready with this release",
+            )?;
+            if answered {
+                well = now;
+            }
+            // ssh fails now and then, which says nothing of how the release does.
+            let unread = match self.service_started() {
+                Ok((at, ran)) => {
+                    // The one that answered as the watch began has run at least as long, but for
+                    // the second both times are rounded by.
+                    let watched = now - began;
+                    let missing = watched.saturating_sub(ran + Duration::from_secs(1));
+                    since.get_or_insert(at - missing.as_secs() as i64);
+                    require(missing.is_zero(), "its service started again meanwhile")?;
+                    // It ran that long once ssh answered, which is after its health did.
+                    let ran = ran.saturating_sub(self.system.monotonic() - now);
+                    if answered && ran >= WATCHED {
+                        return Ok(());
+                    }
+                    String::new()
+                }
+                Err(error) => format!(": when its service started can't be read ({error})"),
+            };
+            require(
+                now - began < WATCHED + UNWELL,
+                &format!("a minute after those ten it wasn't seen to have stayed up{unread}"),
+            )?;
+            self.system.sleep(WATCH_POLL);
+        }
+    }
+    /// Says what Production's service logged since `since`, and saves the Slack app it makes when
+    /// that changed. A log that can't be read is only said.
+    fn tell_installed(&self, since: i64) -> Result<(Value, Option<PathBuf>)> {
+        let read = log_script(since)
+            .and_then(|script| self.on_production(&script, 120))
+            .and_then(|output| backup::reported(&output, "events"));
+        match read {
+            Ok(log) => Ok((
+                self.tell_log(since, &log)?,
+                self.changed_slack_app(&log["slackManifest"])?,
+            )),
             Err(error) => {
                 say(format!(
                     "Production's log since the release couldn't be read: {error}. Read \
@@ -243,20 +358,29 @@ impl Release<'_> {
                      `dispatch-backend slack-manifest` with the one in {}",
                     self.output.join(CHECKED).display()
                 ));
-                return Ok((json!({"problem": error.to_string()}), None));
+                Ok((json!({"problem": error.to_string()}), None))
             }
-        };
+        }
+    }
+    /// Says what Production's service logged since `since`, when it started the release, each
+    /// warning and error of a new kind by itself, and answers it for the release's result.
+    fn tell_log(&self, since: i64, log: &Value) -> Result<Value> {
         let events = log["events"].as_array().cloned().unwrap_or_default();
         let errors = log["error"].as_u64().unwrap_or(0);
         let warnings = log["warn"].as_u64().unwrap_or(0);
-        if errors + warnings == 0 {
-            say(format!(
-                "Production logged no warnings or errors since {} was published",
-                self.tag
-            ));
+        let new = log["new"].as_u64().unwrap_or(0);
+        let logged = format!(
+            "Production logged {} and {} since it started {}",
+            count(errors, "error"),
+            count(warnings, "warning"),
+            self.tag
+        );
+        if new == 0 {
+            say(format!("{logged}, none of a new kind"));
         } else {
             let mut lines: Vec<_> = events
                 .iter()
+                .take(new as usize)
                 .map(|event| {
                     format!(
                         "- {} {} {} {}",
@@ -267,17 +391,11 @@ impl Release<'_> {
                     )
                 })
                 .collect();
-            if errors + warnings > lines.len() as u64 {
-                lines.push(format!(
-                    "- and {} more",
-                    errors + warnings - lines.len() as u64
-                ));
+            if new > lines.len() as u64 {
+                lines.push(format!("- and {} more", new - lines.len() as u64));
             }
             say(format!(
-                "Production logged {} and {} since {} was published; look into each:\n{}",
-                count(errors, "error"),
-                count(warnings, "warning"),
-                self.tag,
+                "{logged}; {new} of a kind it hadn't logged the day before, look into each:\n{}",
                 lines.join("\n")
             ));
         }
@@ -289,9 +407,10 @@ impl Release<'_> {
         for failure in &failed {
             say(format!("A migration failed on Production: {failure}"));
         }
-        let report = json!({"since":published,"errors":errors,"warnings":warnings,
-            "migrationFailures":failed,"events":events});
-        Ok((report, self.changed_slack_app(&log["slackManifest"])?))
+        Ok(
+            json!({"since":jiff::Timestamp::from_second(since)?.to_string(),"errors":errors,
+            "warnings":warnings,"new":new,"migrationFailures":failed,"events":events}),
+        )
     }
     /// Saves the Slack app manifest Production makes after the install when it differs from
     /// the one before publishing, answering where. A release published before Production was

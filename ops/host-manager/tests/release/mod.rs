@@ -90,8 +90,16 @@ struct Fake {
     collections_end: Cell<Option<Duration>>,
     /// The Slack app manifest Production makes before the release installs, and after.
     slack: RefCell<(Value, Value)>,
-    /// The warnings and errors Production's service logs once the release is published.
+    /// What Production's service logs from the day before the release on.
     log: RefCell<Vec<Value>>,
+    /// When, on the release's clock, the service that runs the release started again.
+    restarted: Cell<Option<Duration>>,
+    /// Whether, at a second of the release's clock, asking Production over ssh when its service
+    /// started fails, and asking its health, and after how many seconds.
+    untold: Cell<fn(u64) -> Option<u64>>,
+    outage: Cell<fn(u64) -> Option<u64>>,
+    /// How many seconds asking when its service started takes otherwise.
+    telling: Cell<u64>,
     /// The runtime Dev's updater installed, which Dev's service reports to it.
     dev_runtime: RefCell<String>,
     /// The host tool the release runs as.
@@ -124,6 +132,46 @@ impl Fake {
             return Err(format!("Injected {point} interruption").into());
         }
         Ok(())
+    }
+    /// Fails when `failing` says so, once the seconds it says passed.
+    fn fails(&self, failing: &Cell<fn(u64) -> Option<u64>>) -> Result<()> {
+        let now = self.elapsed.get();
+        if let Some(after) = failing.get()(now.as_secs()) {
+            self.elapsed.set(now + Duration::from_secs(after));
+            return Err("timed out".into());
+        }
+        Ok(())
+    }
+    /// Runs `script` as Production would, on files and commands that stand for its own.
+    fn run_there(&self, script: &str) -> Result<Vec<u8>> {
+        let home = self.snapshot.with_file_name("production");
+        let public = home.join("dispatch-platform/public");
+        let log: Vec<_> = self.log.borrow().iter().map(Value::to_string).collect();
+        for (file, content) in [
+            (
+                public.join("config/platform.env"),
+                fs::read_to_string(self.snapshot.join("config/platform.env"))?,
+            ),
+            (
+                public.join("live/services/rust/dispatch-backend"),
+                format!(
+                    "#!/bin/sh\ntest \"$1\" = slack-manifest && echo '{}'\n",
+                    self.slack.borrow().1
+                ),
+            ),
+            (home.join("log"), log.join("\n") + "\nnot an event\n"),
+            (
+                home.join("bin/journalctl"),
+                "#!/bin/sh\ncat \"$HOME/log\"\n".into(),
+            ),
+        ] {
+            fs::create_dir_all(file.parent().unwrap())?;
+            fs::write(&file, content)?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700))?;
+        }
+        let path = format!("PATH={}:/usr/bin:/bin", home.join("bin").display());
+        let home = format!("HOME={}", home.display());
+        Native.command(&["env", &home, &path, "sh", "-c", script], None, 30, None)
     }
     fn has_call(&self, words: &[&str]) -> bool {
         self.calls.borrow().iter().any(|c| {
@@ -398,18 +446,7 @@ impl System for Fake {
             let script = args.last().unwrap();
             assert!(!script.contains("upgrade-check") && !script.contains(" restore "));
             return Ok(if script.contains("os.walk") {
-                // The very script, against the files that stand for Production's.
-                let home = self.snapshot.with_file_name("production");
-                let config = home.join("dispatch-platform/public/config");
-                fs::create_dir_all(&config)?;
-                fs::copy(self.snapshot.join("config/platform.env"), config.join("platform.env"))?;
-                let local = script.replace(BACKED_UP, self.snapshot.to_str().unwrap());
-                return Native.command(
-                    &["env", &format!("HOME={}", home.display()), "sh", "-c", &local],
-                    cwd,
-                    timeout,
-                    output,
-                );
+                return self.run_there(&script.replace(BACKED_UP, self.snapshot.to_str().unwrap()));
             } else if script.contains("exec tar -cf -") {
                 self.maybe_fail("export")?;
                 let file = fs::File::create(output.ok_or("Export needs a private file")?)?;
@@ -473,13 +510,17 @@ impl System for Fake {
                 self.maybe_fail("tell")?;
                 assert_eq!(self.listed.borrow()[0]["draft"], false);
                 return Ok(vec![]);
-            } else {
-                assert!(script.contains("journalctl --user -u dispatch-production.service"));
+            } else if script.contains("journalctl") {
                 self.maybe_fail("log")?;
-                let log = self.log.borrow();
-                let level = |name: &str| log.iter().filter(|e| e["level"] == name).count();
-                json!({"warn":level("warn"),"error":level("error"),"events":*log,
-                    "slackManifest":self.slack.borrow().1}).to_string()
+                return self.run_there(script);
+            } else {
+                assert!(script.contains("ExecMainStartTimestamp"));
+                self.fails(&self.untold)?;
+                let restarted = self.restarted.get().filter(|at| self.elapsed.get() >= *at);
+                self.elapsed
+                    .set(self.elapsed.get() + Duration::from_secs(self.telling.get()));
+                let started = NOW + restarted.unwrap_or_default().as_secs() as i64;
+                format!("@{started} {}\n", self.now() as i64)
             }
             .into_bytes());
         } else if args[0] == "systemctl" {
@@ -514,6 +555,7 @@ impl System for Fake {
             }
             (200, bytes.clone())
         } else if url.ends_with("/api/health") {
+            self.fails(&self.outage)?;
             if self.health_error.get() {
                 return Err("network unavailable".into());
             }
@@ -808,6 +850,10 @@ impl Fixture {
             collections_end: Cell::new(None),
             slack: RefCell::new((slack.clone(), slack)),
             log: RefCell::new(vec![]),
+            restarted: Cell::new(None),
+            untold: Cell::new(|_| None),
+            outage: Cell::new(|_| None),
+            telling: Cell::new(0),
             dev_runtime: RefCell::new(String::new()),
             exe: temp.path().join("dispatch-host"),
             handover: RefCell::new(vec![]),
