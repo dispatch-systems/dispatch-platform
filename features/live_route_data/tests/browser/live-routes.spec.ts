@@ -602,7 +602,25 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   const issues = page.getByRole('region', { name: 'Fleet issues' });
   await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(222);
   const categories = issues.getByRole('group', { name: 'Package status' });
+  const reasons = map.getByRole('group', { name: 'Issue reasons' });
+  const access = reasons.getByRole('button', { name: /^UTA.*74/ });
+  await expect(access).toBeVisible();
+  await access.click();
+  const mixed = issues.getByRole('button', { name: /CX101/ });
+  await expect(mixed).toContainText('TBA550000009062');
+  await expect(mixed).not.toContainText('TBA550000009063');
+  // Both packages at this address match, but still share one pin and one list entry.
+  await reasons.getByRole('button', { name: /^Missing.*37/ }).click();
+  await expect(mixed).toContainText('TBA550000009063');
+  await expect(map.getByText('Packages 111', { exact: true })).toBeVisible();
+  await expect(map.getByText('Issue stops 74', { exact: true })).toBeVisible();
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(74);
   await categories.getByRole('button', { name: /Missing.*37/ }).click();
+  await expect(reasons.getByRole('button', { name: /^UTA.*0/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await reasons.getByRole('button', { name: /^All.*37/ }).click();
   await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(37);
   await expect(map.getByText('Packages 37', { exact: true })).toBeVisible();
   await issues.getByRole('searchbox').fill('TBA550000009063');
@@ -623,6 +641,15 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await expect(route.locator('.lr-stop-row[aria-expanded=true]')).toContainText('40');
   await map.getByRole('button', { name: 'Issues', exact: true }).click();
   await expect(pins).toHaveCount(3);
+  await issues.getByRole('searchbox').clear();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await reasons.getByRole('button', { name: 'More reasons' }).click();
+  await reasons.getByRole('button', { name: /No secure location/i }).click();
+  await page.keyboard.press('Escape');
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(15);
+  await expect(issues.getByRole('button', { name: /No secure location/i })).toHaveCount(15);
+  await reasons.getByRole('button', { name: /^All/ }).click();
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(222);
   await tabs.getByRole('button', { name: /Drivers/ }).click();
   await expect(page.getByRole('region', { name: 'Drivers' })).toBeVisible();
   await expect(map.getByRole('button', { name: 'Reload map' })).toHaveCount(0);

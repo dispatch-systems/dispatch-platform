@@ -63,6 +63,13 @@ const demoOutcomes = [
   'DELIVERED_TO_RECEPTIONIST',
   'DELIVERED_TO_GARAGE',
 ];
+const retryReasons = [
+  'CUSTOMER_UNAVAILABLE',
+  'NO_SECURE_LOCATION',
+  'ADDRESS_NOT_FOUND',
+  'DOG_ON_PROPERTY',
+  'LOCKER_FULL',
+];
 
 function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
   const nearby = streets
@@ -164,7 +171,7 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
               ? 'BUSINESS_CLOSED'
               : number === 46
                 ? 'INACCESSIBLE_DELIVERY_LOCATION'
-                : 'CUSTOMER_UNAVAILABLE'
+                : retryReasons[index % retryReasons.length]!
             : rank < 0
               ? demoOutcomes[(number + k) % demoOutcomes.length]!
               : null,
