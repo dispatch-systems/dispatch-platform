@@ -1083,10 +1083,6 @@ test('the route map keeps same-building stops aligned across resizes, zooms and 
   await devonRow.click();
   const list = page.getByRole('region', { name: 'Driver stops' });
   const stopSearch = list.getByRole('searchbox', { name: 'Search stops' });
-  await page.setViewportSize({ width: 1100, height: 700 });
-  await list.getByRole('button', { name: /^103 / }).click();
-  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
-  await page.setViewportSize({ width: 1280, height: 850 });
   // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
   await stopSearch.fill('#40');
   const sharedStreet = (await list
@@ -1110,6 +1106,11 @@ test('the route map keeps same-building stops aligned across resizes, zooms and 
     await map.getByRole('button', { name: i % 2 ? 'Zoom out' : 'Zoom in' }).click();
     await expect.poll(aligned).toBe(true);
   }
+  await stopSearch.clear();
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await list.getByRole('button', { name: /^103 / }).click();
+  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 850 });
   await page.setViewportSize({ width: 390, height: 844 });
   const area = (await map.boundingBox())!;
   await page.mouse.move(area.x + 55, area.y + 100);

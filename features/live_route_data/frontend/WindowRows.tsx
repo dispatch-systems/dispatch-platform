@@ -64,6 +64,37 @@ export function WindowRows<T>({
 
   const mounted = useRef(new Set<string>());
   const estimates = new Map<string, number>();
+  const focusIndex = focused ? rows.findIndex((row) => keyOf(row) === focused) : -1;
+  const nodes: ReactNode[] = [];
+  let offset = 0;
+  let gap = 0;
+  for (const [index, row] of rows.entries()) {
+    const key = keyOf(row);
+    const height =
+      selected === row && expanded?.id === key
+        ? expanded.height
+        : (sizes.get(key) ?? estimate(row));
+    const visible =
+      offset + height >= viewport.top - 450 && offset <= viewport.top + viewport.height + 450;
+    offset += height;
+    if (
+      !small &&
+      !visible &&
+      row !== selected &&
+      row !== anchor &&
+      index > 1 &&
+      index < rows.length - 2 &&
+      Math.abs(index - focusIndex) > 1
+    ) {
+      gap += height;
+      continue;
+    }
+    estimates.set(key, height);
+    if (gap) nodes.push(<div key={'gap:' + index} style={{ height: gap }} aria-hidden="true" />);
+    gap = 0;
+    nodes.push(<Fragment key={'row:' + key}>{children(row)}</Fragment>);
+  }
+
   useLayoutEffect(() => {
     const list = ref.current;
     if (!list || small) return;
@@ -113,36 +144,6 @@ export function WindowRows<T>({
     return () => observer.disconnect();
   });
 
-  const focusIndex = focused ? rows.findIndex((row) => keyOf(row) === focused) : -1;
-  const nodes: ReactNode[] = [];
-  let offset = 0;
-  let gap = 0;
-  for (const [index, row] of rows.entries()) {
-    const key = keyOf(row);
-    const height =
-      selected === row && expanded?.id === key
-        ? expanded.height
-        : (sizes.get(key) ?? estimate(row));
-    const visible =
-      offset + height >= viewport.top - 450 && offset <= viewport.top + viewport.height + 450;
-    offset += height;
-    if (
-      !small &&
-      !visible &&
-      row !== selected &&
-      row !== anchor &&
-      index > 1 &&
-      index < rows.length - 2 &&
-      Math.abs(index - focusIndex) > 1
-    ) {
-      gap += height;
-      continue;
-    }
-    estimates.set(key, height);
-    if (gap) nodes.push(<div key={'gap:' + index} style={{ height: gap }} aria-hidden="true" />);
-    gap = 0;
-    nodes.push(<Fragment key={'row:' + key}>{children(row)}</Fragment>);
-  }
   return (
     <div
       ref={ref}
