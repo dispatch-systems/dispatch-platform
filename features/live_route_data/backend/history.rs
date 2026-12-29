@@ -213,6 +213,16 @@ pub(crate) async fn read(state: Arc<State>, input: Input, access: PlatformOwner)
     Ok(reply)
 }
 
+// The per-tile publication check only needs these fields, not the daily
+// breakdown of every state. Revalidate against the live descriptor after I/O.
+#[derive(serde::Deserialize)]
+struct Edition {
+    shared: String,
+    // Unshared reports can omit the publication metadata.
+    base: Option<String>,
+    edition: Option<String>,
+}
+
 fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Reply> {
     let backdrop = root.join("backdrop.sqlite");
     let file = root.join("history.sqlite");
@@ -245,7 +255,7 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
         )?;
         return Ok(Reply::json(json!({"days": [],"base":base})));
     };
-    let current: Value = serde_json::from_str(&last).map_err(|_| unavailable())?;
+    let current: Edition = serde_json::from_str(&last).map_err(|_| unavailable())?;
     let reply = match view {
         View::Summary => {
             let mut statement = tx
@@ -264,8 +274,10 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             }
             days.reverse();
             let size = file.metadata().map_err(|_| unavailable())?.len();
-            Reply::json(json!({"days":days,"size":size,"base":base,"sample":fixture,
-                "streets":fixture && backdrop.is_file()}))
+            let mut result = json!({"size":size,"base":base,"sample":fixture,
+                "streets":fixture && backdrop.is_file()});
+            result["days"] = Value::Array(days);
+            Reply::json(result)
         }
         View::Street(z, x, y) => {
             ensure(fixture, "not_found", 404)?;
@@ -352,8 +364,10 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
         }
     };
     // Don't surface withdrawn shared history, including during a generation switch.
-    let shared = current["shared"].as_str().ok_or_else(unavailable)?;
-    if !shared.is_empty() {
+    if !current.shared.is_empty() {
+        let (Some(report_base), Some(edition)) = (current.base, current.edition) else {
+            return Err(unavailable());
+        };
         let mut text = String::new();
         std::fs::File::open(root.join("shared/current.json"))
             .map_err(|_| unavailable())?
@@ -362,10 +376,10 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
             .map_err(|_| unavailable())?;
         let active: Value = serde_json::from_str(&text).map_err(|_| unavailable())?;
         ensure(
-            active["version"] == shared
-                && active["base"] == current["base"]
+            active["version"] == current.shared
+                && active["base"] == report_base
                 && active["base"].as_str() == base
-                && active["edition"] == current["edition"]
+                && active["edition"] == edition
                 && active["bounds"].as_array().is_some_and(|b| b.len() == 4),
             "map_history_unavailable",
             503,

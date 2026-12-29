@@ -1,14 +1,14 @@
 import type { LiveOverview, LiveRouteDetail, LiveRoutePatch } from './index.js';
 
 // A changed route replaces all its stops, including an empty list when its
-// last issue clears. Never merge across an assignment snapshot or map tab.
+// last issue clears. The server scopes cursors to continuous assignments and one map tab.
 export function applyOverview(
   previous: LiveOverview | undefined,
   answer: LiveOverview,
 ): LiveOverview | undefined {
   if (!answer.base) {
     if (answer.routes || !previous || previous.cursor !== answer.cursor) return answer;
-    return previous.refreshing === answer.refreshing
+    return previous.updatedAt === answer.updatedAt && previous.refreshing === answer.refreshing
       ? previous
       : { ...answer, routes: previous.routes };
   }
@@ -16,9 +16,12 @@ export function applyOverview(
     !previous?.routes ||
     !answer.routes ||
     previous.cursor !== answer.base ||
-    previous.updatedAt !== answer.updatedAt
+    previous.updatedAt > answer.updatedAt
   )
     return;
+  if (!answer.routes.length && answer.loaded === previous.loaded) {
+    return { ...answer, routes: previous.routes };
+  }
   const routes = new Map(previous.routes.map((r) => [r.id, r]));
   for (const next of answer.routes) {
     const old = routes.get(next.id);

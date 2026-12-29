@@ -23,6 +23,10 @@ pub struct MapOverlay {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct LiveRoutes {
+    /// Shared only by polls with continuous assignments and unexpired map data.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub map_scope: Option<String>,
     pub cursor: String,
     pub drivers: Vec<LiveDriver>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
@@ -217,10 +221,10 @@ pub struct LiveOverview {
     pub issues: usize,
     pub package_issues: usize,
     pub refreshing: bool,
-    pub routes: Option<Vec<LiveMapRoute>>,
+    pub routes: Option<Vec<std::sync::Arc<LiveMapRoute>>>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -234,7 +238,7 @@ pub struct LiveMapRoute {
     pub stops: Vec<LiveMapStop>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",
@@ -269,7 +273,7 @@ pub enum LiveIssueKind {
     Other,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(
     feature = "ts",

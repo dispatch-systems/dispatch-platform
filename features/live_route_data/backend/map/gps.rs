@@ -241,7 +241,7 @@ impl Roster {
         }
         drop(old);
         self.overview.get_mut().expect("stop overview").inherit(
-            &previous.overview.lock().expect("previous overview"),
+            &mut previous.overview.lock().expect("previous overview"),
             &self.drivers,
             &assignments,
         );

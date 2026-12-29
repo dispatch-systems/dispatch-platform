@@ -85,4 +85,17 @@ test('map history is owner-only, scoped to one requested tile, and withdrawn wit
   publish([]);
   for (const suffix of ['', '?tile=12', '?state=CA', '?x=0&y=12&width=1&height=1', '?find=Sam'])
     assert.equal((await owner.get(path + suffix)).status, 503);
+
+  // An absent edition on both sides cannot establish a shared publication.
+  writeFileSync(
+    join(shared, 'current.json'),
+    JSON.stringify({ base, version, bounds: active.bounds }),
+  );
+  f.database('data/preview/route-maps/history.sqlite', (db) => {
+    db.prepare('UPDATE days SET report = ? WHERE day = ?').run(
+      JSON.stringify({ day, shared: version, base }),
+      day,
+    );
+  });
+  assert.equal((await owner.get(path + '?tile=12')).status, 503);
 });

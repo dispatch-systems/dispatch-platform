@@ -28,7 +28,9 @@ function shade(metric: Metric, value?: number) {
   if (value === undefined) return missing;
   if (metric === 'Changes') return ranges.Changes[Math.sign(value) + 1]!;
   const steps = metric === 'Gaps' ? [10, 15, 25, 35] : [65, 75, 85, 90];
-  return ranges[metric][steps.filter((c) => value >= c).length]!;
+  let band = 0;
+  while (band < steps.length && value >= steps[band]!) band++;
+  return ranges[metric][band]!;
 }
 export function legend(metric: Metric, street: boolean) {
   if (street && metric === 'Numbered')

@@ -156,10 +156,15 @@ the dashboard read cache or browser.
   transporter and load. Expired routes keep only a retry time so a long sweep can
   reach every new load before rereading them. A replacement or rescue drops the
   old projection. These rows never grant access to a route or parcel. A matching
-  cursor omits unchanged rows.
-  Within the same roster and view, `since` returns whole changed routes against an
-  explicit base, including empty rows when the last issue clears. Other reads get a
-  full snapshot. The browser keeps its comparison base only in the mounted view.
+  cursor omits unchanged rows. Each route has separate All stops and Issues
+  projections. Only Issues includes package details.
+  A roster can carry its opaque `mapScope` across polls only while every assignment
+  continues and no projection expires or drops out. Within that scope and view,
+  `since` returns whole changed routes against an explicit base, including empty
+  rows when the last issue clears. Other reads get a full snapshot. A scope is
+  never an access grant. Each read checks the current viewer and roster.
+  The mounted map reuses unchanged routes and updates individual pins by ID.
+  Switching views, ambiguous IDs and large changes rebuild the marker source.
 - GET /api/dsp/live-route-updates waits up to 35 seconds on a DSP topic. A changed roster
   replaces the list. GPS-only changes replace just its position layer. Visibility and
   network changes cancel the wait. On return the map checks the current assignment
