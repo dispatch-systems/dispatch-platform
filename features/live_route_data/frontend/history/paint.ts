@@ -25,6 +25,19 @@ function shade(metric: Metric, value?: number) {
   return ranges[metric][steps.filter((c) => value >= c).length]!;
 }
 export function legend(metric: Metric, street: boolean) {
+  if (street && metric === 'Numbered')
+    return [
+      { name: 'Numbered', color: houses[1]! },
+      { name: 'No number', color: houses[0]! },
+      { name: 'Not measured', color: missing },
+    ];
+  if (street && metric === 'Gaps')
+    return [
+      { name: 'Neither', color: houses[0]! },
+      { name: 'Number only', color: houses[1]! },
+      { name: 'Copyable', color: '#c3e4da' },
+      { name: 'Not measured', color: missing },
+    ];
   const labels = street
     ? metric === 'Changes'
       ? ['Gained', 'Lost', 'Other change', 'Unchanged']
@@ -71,7 +84,8 @@ function shadeRoof(metric: Metric, b: Building, info?: Info | null) {
       b.delta === 'Gained' ? 0 : b.delta === 'Lost' ? 1 : b.delta === 'Unchanged' ? 3 : 2
     ]!;
   const direct = info?.[0] === 'direct';
-  if (!info || (metric === 'Gaps' && direct)) return missing;
+  if (!info) return missing;
+  if (metric === 'Gaps' && direct) return '#c3e4da';
   return houses[direct && metric !== 'Numbered' ? 2 : info[4] ? 1 : 0]!;
 }
 function labels(ctx: CanvasRenderingContext2D) {
@@ -138,7 +152,11 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
         if (test && ctx.isPointInPath(boundary, test[0] * ratio, test[1] * ratio, 'evenodd'))
           hit = { code };
         const [cx, cy] = project(v, center);
-        if ((r - x) * scale > 16 && (b - y) * scale > 10)
+        if (
+          (r - x) * scale > (width < 500 ? 20 : 30) &&
+          (b - y) * scale > 14 &&
+          ctx.isPointInPath(boundary, cx * ratio, cy * ratio, 'evenodd')
+        )
           captions.push([
             code,
             cx,
@@ -153,6 +171,42 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
       ctx.restore();
       ctx.font = '650 ' + (width < 500 ? 10 : 13) + 'px Inter, sans-serif';
       for (const row of captions) names(...row);
+      // Keep Alaska and Hawaii reachable in the contiguous-US overview.
+      // Their shortcuts move the real camera to their geographic bounds.
+      if (layer === 'states' && v.zoom < 4.4 && v.left > 1800) {
+        const small = width < 500;
+        const w = small ? 60 : 104;
+        for (const [i, code] of ['AK', 'HI'].entries()) {
+          const state = states[code]!;
+          const [l, t, r, b] = state[3],
+            x = 12 + i * (w + 8),
+            y = height - w * 0.8 - 16;
+          const factor = Math.min(w / (r - l), (w * 0.57) / (b - t));
+          const stats = data.index[code]!,
+            d = old ? stats.before : stats;
+          const color = shade(
+            metric,
+            metric === 'Changes' ? stats.pp : rate(metric, [d.n, d.copy, d.number], [0, 0, 0]),
+          );
+          ctx.save();
+          ctx.fillStyle = dark ? '#1a283a' : '#f1f5f9';
+          ctx.fillRect(x - 3, y - 4, w + 6, w * 0.8 + 10);
+          ctx.translate(x, y);
+          ctx.scale(factor, factor);
+          ctx.translate(-l, -t);
+          const outline = path(state, state[1]);
+          ctx.fillStyle = color;
+          ctx.fill(outline, 'evenodd');
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1 / factor;
+          ctx.stroke(outline);
+          ctx.restore();
+          ctx.fillStyle = ink;
+          ctx.fillText(code, x + w / 2, y + w * 0.57 + 10);
+          if (test && test[0] >= x && test[0] <= x + w && test[1] >= y - 4 && test[1] <= height - 5)
+            hit = { code };
+        }
+      }
     }
     if (layer === 'regions' || layer === 'areas') {
       ctx.font = '650 11px Inter, sans-serif';
@@ -197,7 +251,7 @@ export function paint(ctx: CanvasRenderingContext2D, v: Frame, data: Input, poin
           ctx.save();
           ctx.translate(x, y);
           ctx.scale(unit, unit);
-          const streets = path(block, block.roads.join(''));
+          const streets = paths.get(block) ?? path(block, block.roads.join(''));
           ctx.strokeStyle = dark ? '#233348' : '#d2ddea';
           ctx.lineWidth = 34;
           ctx.stroke(streets);

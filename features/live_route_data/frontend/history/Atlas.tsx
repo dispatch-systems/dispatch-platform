@@ -15,7 +15,7 @@ import { Dates, Rows } from './common.js';
 import { Viewport, type Destination } from './Viewport.js';
 import { cell, frame } from './frame.js';
 import { BuildingCard, BuildingList, SearchBox, type Location } from './Buildings.js';
-import { useSurveyMap, type Building } from './survey.js';
+import { useSurveyMap, neighborhood, type Building } from './survey.js';
 import { legend, type Metric, type Hit } from './paint.js';
 import { useAreas } from '../../api/client.js';
 import { sampleId } from './demo.js';
@@ -37,7 +37,9 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   const [full, fill] = useState(false);
   const [list, browse] = useState(false);
   const [selected, select] = useState<Building>();
-  const [pending, seek] = useState<Location>();
+  const [pending, seek] = useState<Location | undefined>(() =>
+    initial === undefined ? undefined : { id: initial, name: '' },
+  );
   const [target, focus] = useState<Destination>(() =>
     initial === undefined ? { code } : { center: cell(initial), zoom: 17.4 },
   );
@@ -56,10 +58,22 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
   const metric = changes && !split ? 'Changes' : changes ? 'Copyable' : measure;
   const stats = code ? index[code]! : compare(days, '', start, end);
   const shown = street ? inView.filter((b) => b.today) : [];
-  const n = street ? shown.length : stats.n;
-  const copy = street ? shown.filter((b) => b.today?.[0] === 'direct').length : stats.copy;
-  const numbered = street ? shown.filter((b) => b.today?.[4]).length : stats.number;
-  const net = street ? copy - inView.filter((b) => b.prior?.[0] === 'direct').length : stats.net;
+  const areas = layer === 'areas';
+  const counts = points.reduce(
+    (sum, [, old, now]) => {
+      sum.n += now[0];
+      sum.copy += now[1];
+      sum.number += now[2];
+      sum.net += now[1] - old[1];
+      return sum;
+    },
+    { n: 0, copy: 0, number: 0, net: 0 },
+  );
+  const summary = areas ? counts : stats;
+  const n = street ? shown.length : summary.n;
+  const copy = street ? shown.filter((b) => b.today?.[0] === 'direct').length : summary.copy;
+  const numbered = street ? shown.filter((b) => b.today?.[4]).length : summary.number;
+  const net = street ? copy - inView.filter((b) => b.prior?.[0] === 'direct').length : summary.net;
   const previous = useRef(code);
   useLayoutEffect(() => {
     if (previous.current === code) return;
@@ -76,15 +90,22 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
     const id = fixture ? sampleId(jump) : first.data?.areas[0]?.id;
     if (id === undefined) return;
     request('');
+    seek({ id, name: '' });
     focus({ center: cell(id), zoom: 17.4 });
   }, [first.data, fixture, jump]);
   useEffect(() => {
     if (!pending || !tiles?.has(pending.id)) return;
+    if (!pending.number) {
+      seek(undefined);
+      focus({ center: neighborhood(buildings, pending.id), zoom: 17.4, instant: true });
+      return;
+    }
     const exact = (s?: string) =>
       s?.toLowerCase() === (pending.number + ' ' + pending.name).toLowerCase();
-    const match = buildings.find(
+    const matches = buildings.filter(
       (b) => b.id === pending.id && (exact(b.today?.[2]) || exact(b.prior?.[2])),
     );
+    const match = matches.length === 1 ? matches[0] : undefined;
     if (match) {
       select(match);
       seek(undefined);
@@ -121,8 +142,10 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
     select(undefined);
     if (!item) return;
     if ('building' in item) select(item.building);
-    else if ('id' in item) focus({ center: cell(item.id), zoom: layer === 'regions' ? 13 : 17.4 });
-    else if (item.code !== code) choose(item.code);
+    else if ('id' in item) {
+      if (layer === 'areas') seek({ id: item.id, name: '' });
+      focus({ center: cell(item.id), zoom: layer === 'regions' ? 13 : 17.4 });
+    } else if (item.code !== code) choose(item.code);
     else focus({ center: states[item.code]![2], zoom: Math.max(7, v.zoom + 1) });
   }
   function reset() {
@@ -142,7 +165,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
           fixture={fixture}
           go={(p) => {
             hit();
-            if (p.number) seek(p);
+            seek(p);
             focus({ center: cell(p.id), zoom: p.number ? 16 : 15.5 });
           }}
         />
@@ -217,6 +240,10 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
         reset={reset}
         before={before}
         after={after}
+        onGesture={() => {
+          seek(undefined);
+          request('');
+        }}
       >
         {error ? (
           <button className="md-notice" onClick={failure ? failure.refresh : first.refresh}>
@@ -226,7 +253,7 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
           <span className="md-notice">Loading coverage…</span>
         ) : unavailable ? (
           <span className="md-notice">Not measured</span>
-        ) : pending && tiles?.has(pending.id) ? (
+        ) : pending?.number && tiles?.has(pending.id) ? (
           <button className="md-notice" onClick={() => seek(undefined)}>
             No exact match · Close
           </button>
@@ -254,7 +281,10 @@ export function Atlas({ period, changes, fixture, local, initial, choose }: Prop
       </Viewport>
       <div className="md-summary">
         <div className="md-stats">
-          <b>{street ? 'In view' : (states[code]?.[0] ?? 'United States')}</b>
+          <b>
+            {street ? 'In view' : areas ? 'Visible areas' : (states[code]?.[0] ?? 'United States')}
+            {n ? ' · ' + amount(n) : ''}
+          </b>
           <span>
             Copyable <strong>{percent(copy, n)}</strong>
           </span>

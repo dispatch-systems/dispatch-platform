@@ -124,3 +124,22 @@ export type SurveyMap = {
   points: Cell[];
   buildings: Building[];
 };
+
+// An explicit area shortcut should open among buildings. A tile's geometric
+// center can be the ocean or a freeway. Count every measured roof equally.
+export function neighborhood(buildings: Building[], id: number) {
+  const groups = new Map<number, { count: number; x: number; y: number }>();
+  for (const b of buildings) {
+    if (b.id !== id || !b.today) continue;
+    const [, x, y] = b.roof;
+    const key = Math.floor(x / 256) * 16 + Math.floor(y / 256);
+    const group = groups.get(key) ?? { count: 0, x: 0, y: 0 };
+    group.count++;
+    group.x += x;
+    group.y += y;
+    groups.set(key, group);
+  }
+  let best;
+  for (const group of groups.values()) if (!best || group.count > best.count) best = group;
+  return best ? cell(id, best.x / best.count, best.y / best.count) : cell(id);
+}

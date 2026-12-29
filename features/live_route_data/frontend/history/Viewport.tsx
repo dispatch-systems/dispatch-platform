@@ -11,7 +11,7 @@ import { country, frame, lngLat, type Frame, type XY } from './frame.js';
 import { paint, type Hit } from './paint.js';
 import { states, date } from './model.js';
 
-export type Destination = { code: string } | { center: XY; zoom: number };
+export type Destination = { code: string } | { center: XY; zoom: number; instant?: boolean };
 type Props = {
   local: boolean;
   destination: Destination;
@@ -19,6 +19,7 @@ type Props = {
   data: Omit<Parameters<typeof paint>[2], 'cut' | 'dark'>;
   choose: (hit?: Hit) => void;
   reset: () => void;
+  onGesture: () => void;
   before: string;
   after: string;
   children?: ReactNode;
@@ -40,7 +41,7 @@ function move(scene: MapLibreMap, goal: Destination, animate: boolean) {
       zoom: Math.min(12, 14 + Math.log2(scale / 512)),
     };
   } else target = { center: lngLat(...goal.center), zoom: goal.zoom };
-  scene.easeTo({ ...target, duration: animate ? 350 : 0 });
+  scene.easeTo({ ...target, duration: animate && !('instant' in goal && goal.instant) ? 310 : 0 });
 }
 function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecification {
   if (!source)
@@ -71,6 +72,7 @@ export function Viewport({
   data,
   choose,
   reset,
+  onGesture,
   before,
   after,
   children,
@@ -82,8 +84,8 @@ export function Viewport({
   const [failure, fail] = useState('');
   const [retry, again] = useState(0);
   const draw = useRef<(p?: XY) => Hit | undefined>(() => undefined);
-  const latest = useRef({ choose, data, cut, destination });
-  latest.current = { choose, data, cut, destination };
+  const latest = useRef({ choose, data, cut, destination, onGesture });
+  latest.current = { choose, data, cut, destination, onGesture };
   const last = useRef<Destination | undefined>(undefined);
   useLayoutEffect(() => {
     const container = target.current!;
@@ -135,6 +137,9 @@ export function Viewport({
     const update = () => {
       draw.current();
     };
+    scene.on('movestart', (e) => {
+      if (e.originalEvent) latest.current.onGesture();
+    });
     scene.on('move', update);
     scene.on('moveend', sync);
     scene.on('click', ({ point }) => latest.current.choose(draw.current([point.x, point.y])));
@@ -211,13 +216,25 @@ export function Viewport({
         </>
       )}
       <div className="md-zoom">
-        <button aria-label="Zoom in" onClick={() => map.current?.zoomIn()}>
+        <button
+          aria-label="Zoom in"
+          onClick={() => {
+            onGesture();
+            map.current?.zoomIn();
+          }}
+        >
           <Plus size={17} />
         </button>
         <button aria-label="Reset map" onClick={reset}>
           <Maximize size={16} />
         </button>
-        <button aria-label="Zoom out" onClick={() => map.current?.zoomOut()}>
+        <button
+          aria-label="Zoom out"
+          onClick={() => {
+            onGesture();
+            map.current?.zoomOut();
+          }}
+        >
           <Minus size={17} />
         </button>
       </div>

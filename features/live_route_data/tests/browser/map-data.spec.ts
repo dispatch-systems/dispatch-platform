@@ -20,6 +20,9 @@ test('a comparison survives drilling into a state, changing layers and cancellin
   const slider = page.getByRole('slider', { name: 'Compare days' });
   await slider.press('ArrowRight');
   await expect(slider).toHaveValue('51');
+  await page.getByRole('button', { name: 'Building list' }).click();
+  await page.locator('.md-item').first().click();
+  await expect(page.getByRole('button', { name: 'Close building' })).toBeVisible();
   await page.getByRole('button', { name: 'Zoom in' }).click();
   await page.getByRole('tab', { name: 'Coverage', exact: true }).click();
   await expect(map).toHaveAttribute('data-layer', 'buildings');
@@ -27,6 +30,7 @@ test('a comparison survives drilling into a state, changing layers and cancellin
   await slider.dispatchEvent('pointercancel', { pointerId: 1, isPrimary: true });
   await slider.dispatchEvent('pointermove', { pointerId: 1, clientX: 20, clientY: 20 });
   await expect(slider).toHaveValue('51');
+  await expect(page.getByRole('button', { name: 'Close building' })).toBeVisible();
   await page.getByRole('button', { name: 'Reset map' }).click();
   await expect(map).toHaveAttribute('data-layer', 'states');
   await page.setViewportSize({ width: 390, height: 844 });
@@ -83,8 +87,8 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
   await login(page);
   await page.goto('/#map-data?tile=45291906');
   await atPage(page, 'platform:map-data');
-  await page.getByRole('button', { name: 'Building list' }).click();
-  await page.getByRole('button', { name: /123 Sample St/ }).click();
+  await expect(page.locator('.md-stats')).toContainText('In view · 1');
+  await page.locator('.md-surface').click();
   await expect(page.locator('.md-address')).toHaveText('123 Sample St');
   await page.getByRole('button', { name: 'Before & after' }).click();
   await page.getByRole('slider', { name: 'Compare days' }).press('ArrowRight');
@@ -93,5 +97,13 @@ test('date, swipe and zoom reuse the loaded building history', async ({ page, di
   await expect(page.locator('.md-address')).toHaveText('Number 123');
   await page.getByRole('button', { name: 'Next day' }).click();
   await expect(page.locator('.md-address')).toHaveText('123 Sample St');
+  expect(requests).toBe(1);
+  await page.getByRole('button', { name: 'Before & after' }).click();
+  await page.getByRole('button', { name: 'Close building' }).click();
+  await page.locator('.md-surface').hover();
+  await page.mouse.wheel(0, 2800);
+  await expect(page.locator('.md-surface')).toHaveAttribute('data-layer', 'areas');
+  await page.locator('.md-surface').click();
+  await expect(page.locator('.md-stats')).toContainText('In view · 1');
   expect(requests).toBe(1);
 });
