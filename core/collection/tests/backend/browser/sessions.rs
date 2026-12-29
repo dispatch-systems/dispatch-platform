@@ -219,7 +219,11 @@ async fn a_browser_waiting_on_a_person_or_closed_leaves_its_place_to_another() {
     })
     .await;
     assert_eq!(state.browsers.places(), whole - 1);
+    session.process_id.store(123, Ordering::Release);
+    assert_eq!(session.process_id(), Some(123));
     session.browser_exited();
+    assert_eq!(session.process_id(), None);
+    assert!(!session.closed());
     assert_eq!(state.browsers.places(), whole);
 }
 
