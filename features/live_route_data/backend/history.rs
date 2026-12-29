@@ -218,8 +218,9 @@ pub(crate) async fn read(state: Arc<State>, input: Input, access: PlatformOwner)
 #[derive(serde::Deserialize)]
 struct Edition {
     shared: String,
-    base: Value,
-    edition: Value,
+    // Unshared reports can omit the publication metadata.
+    base: Option<String>,
+    edition: Option<String>,
 }
 
 fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Reply> {
@@ -364,6 +365,9 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
     };
     // Don't surface withdrawn shared history, including during a generation switch.
     if !current.shared.is_empty() {
+        let (Some(report_base), Some(edition)) = (current.base, current.edition) else {
+            return Err(unavailable());
+        };
         let mut text = String::new();
         std::fs::File::open(root.join("shared/current.json"))
             .map_err(|_| unavailable())?
@@ -373,9 +377,9 @@ fn load(root: &Path, base: Option<&str>, fixture: bool, view: View) -> Result<Re
         let active: Value = serde_json::from_str(&text).map_err(|_| unavailable())?;
         ensure(
             active["version"] == current.shared
-                && active["base"] == current.base
+                && active["base"] == report_base
                 && active["base"].as_str() == base
-                && active["edition"] == current.edition
+                && active["edition"] == edition
                 && active["bounds"].as_array().is_some_and(|b| b.len() == 4),
             "map_history_unavailable",
             503,
