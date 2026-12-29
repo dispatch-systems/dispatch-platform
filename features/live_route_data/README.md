@@ -238,6 +238,9 @@ the dashboard read cache or browser.
   30 seconds pause that endpoint for 15 seconds. In-flight network timeouts count.
   Admission waits and viewer cancellation do not. Success or an invalid response
   resets the sequence. The next demand after the pause tests recovery.
+  A delivery completed during that wait keeps its pending task lookup while
+  it remains on the same load and RMS route. A fresh itinerary removes work
+  for parcels no longer assigned to it.
   Background task probes prefer loads without recent failures, then the oldest
   retry. During an outage they wait 30 seconds between the first probes,
   then one minute and at most two minutes. A stop opened by a dispatcher

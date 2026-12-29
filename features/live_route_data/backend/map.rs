@@ -591,38 +591,13 @@ impl Roster {
             .insert(itinerary_id.clone(), route.clone())
             .is_none();
         // The newest full read supersedes a partial plan, including equal-size rescues.
-        if let Some(driver) = self.driver(itinerary_id)
-            && let Some((rms, tasks)) = self.pending_tasks(itinerary_id)
-        {
+        if let Some(driver) = self.driver(itinerary_id) {
             driver
                 .enrichment
-                .remember(rms, tasks, driver.readiness, &self.shift);
+                .remember_route(&route, driver.readiness, &self.shift);
         }
         self.cache_detail(&detail, route, read, first);
         detail
-    }
-
-    fn pending_tasks(&self, id: &str) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
-        let index = self.route_tasks.lock().expect("live route tasks");
-        let route = index.get(id)?;
-        let tasks = || route.stops.values().flatten();
-        // A pickup and a delivery can have the same trId. Prefer the delivery for
-        // early tote capture. A pickup's own notes are still available on demand.
-        let drops: std::collections::HashSet<_> = tasks()
-            .filter_map(|t| t.query.as_ref())
-            .filter(|q| q.task_type == "DROP_OFF")
-            .map(|q| &q.tr_id)
-            .collect();
-        let pending = tasks()
-            .filter(|t| {
-                !t.delivered
-                    && t.query
-                        .as_ref()
-                        .is_some_and(|q| q.task_type != "PICK_UP" || !drops.contains(&q.tr_id))
-            })
-            .cloned()
-            .collect();
-        Some((route.rms_route_id.clone(), pending))
     }
 
     fn has_route_index(&self, itinerary_id: &str) -> bool {

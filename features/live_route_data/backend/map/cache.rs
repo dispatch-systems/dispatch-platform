@@ -456,6 +456,43 @@ enum Progress {
 }
 
 impl Enrichment {
+    /// A delivery can finish while Cortex is unavailable. Keep its unanswered
+    /// lookup only if the new itinerary still assigns it to this same document.
+    pub(super) fn remember_route(
+        &self,
+        route: &RouteTaskIndex,
+        readiness: Readiness,
+        shift: &ShiftCache,
+    ) {
+        let tasks = || route.stops.values().flatten();
+        // A pickup and a delivery can share a trId. Prefer delivery for early
+        // tote capture. Pickup notes are still available on demand.
+        let drops: HashSet<_> = tasks()
+            .filter_map(|t| t.query.as_ref())
+            .filter(|q| q.task_type == "DROP_OFF")
+            .map(|q| &q.tr_id)
+            .collect();
+        let pending = {
+            let work = self.remaining.lock().expect("unfinished tasks");
+            let previous: HashSet<_> = work
+                .iter()
+                .filter(|(id, _)| Some(id) == route.rms_route_id.as_ref())
+                .flat_map(|(_, tasks)| tasks.iter().filter_map(|t| t.query.as_ref()))
+                .collect();
+            tasks()
+                .filter(|t| {
+                    t.query.as_ref().is_some_and(|q| {
+                        previous.contains(q)
+                            || (!t.delivered
+                                && (q.task_type != "PICK_UP" || !drops.contains(&q.tr_id)))
+                    })
+                })
+                .cloned()
+                .collect()
+        };
+        self.remember(route.rms_route_id.clone(), pending, readiness, shift);
+    }
+
     pub(super) fn remember(
         &self,
         rms: Option<String>,

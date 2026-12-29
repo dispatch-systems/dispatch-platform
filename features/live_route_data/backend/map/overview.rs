@@ -354,10 +354,12 @@ impl Index {
                 .protection
                 .tasks
                 .next_batch(drivers.iter().filter(|d| {
-                    d.shown.total > d.shown.completed
-                    && d.enrichment.due(d.readiness)
-                    // A saved batch needs no new itinerary, even at map capacity.
-                    && (!self.retry.contains_key(d.id()) || d.enrichment.has_batch())
+                    // A saved batch needs no new itinerary. Its last delivery
+                    // may have finished while the task service was unavailable.
+                    d.enrichment.due(d.readiness)
+                        && (d.enrichment.has_batch()
+                            || (d.shown.total > d.shown.completed
+                                && !self.retry.contains_key(d.id())))
                 }))
         {
             self.turn = Turn::Retry;

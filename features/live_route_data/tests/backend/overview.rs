@@ -348,6 +348,71 @@ async fn failed_task_probes_leave_a_turn_for_the_rest_of_the_fleet() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks() {
+    use crate::backend::map::{RouteTaskIndex, retry::Batch};
+    use dispatch_core::Error;
+    let (lists, mut detail) = fleet(3);
+    let drivers = shape::drivers(&lists).0;
+    let shift = ShiftCache::default();
+    let gate = &shift.protection.tasks;
+    for driver in &drivers {
+        let _ = gate
+            .batch(&driver.enrichment, Batch::Background(2), async {
+                Err::<(), _>(routes::Failure::Unavailable(Error::new(
+                    "provider_unavailable",
+                    502,
+                )))
+            })
+            .await;
+    }
+    let task = |id: &str, delivered| shape::StopTaskRef {
+        parcel_id: id.into(),
+        query: Some(routes::TaskDetailQuery {
+            tr_id: id.into(),
+            task_type: "DROP_OFF".into(),
+        }),
+        tracking: None,
+        delivered,
+    };
+    let route = |id: &str, tasks| RouteTaskIndex {
+        rms_route_id: Some(id.into()),
+        stops: HashMap::from([("stop".into(), tasks)]),
+    };
+    let load = &drivers[2].enrichment;
+    load.remember_route(
+        &route("doc", vec![task("kept", false), task("moved", false)]),
+        drivers[2].readiness,
+        &shift,
+    );
+    let mut fresh = shape::drivers(&lists).0.remove(2);
+    fresh.inherit_enrichment(&drivers[2]);
+    fresh.shown.completed = fresh.shown.total;
+    let delivered = vec![task("kept", true), task("new", true)];
+    fresh
+        .enrichment
+        .remember_route(&route("doc", delivered.clone()), fresh.readiness, &shift);
+    let mut index = Index::default();
+    detail.id = fresh.id().into();
+    index.remember(&detail, fresh.shown.assignment_at);
+    let poll = std::slice::from_ref(&fresh);
+    assert!(index.work(poll, None, Some(&shift)).is_none());
+    tokio::time::advance(Duration::from_secs(30)).await;
+    let Some(Work::Totes(driver)) = index.work(poll, None, Some(&shift)) else {
+        panic!("missing recovery lookup");
+    };
+    let (doc, work) = driver.enrichment.remaining(&shift).unwrap();
+    assert_eq!(doc, "doc");
+    assert_eq!(
+        shift.missing_queries(&work),
+        [task("kept", true).query.unwrap()]
+    );
+    fresh
+        .enrichment
+        .remember_route(&route("other", delivered), fresh.readiness, &shift);
+    assert!(!fresh.enrichment.has_batch());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_task_outage_limits_background_work_but_a_stop_can_restore_it() {
     use crate::backend::map::retry::Batch;
     use dispatch_core::Error;
