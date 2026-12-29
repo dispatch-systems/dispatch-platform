@@ -82,7 +82,9 @@ enum Plays {
     /// A scope value deeper than the archive reader accepts.
     NestedDate,
     /// The archive decoder interprets this first key as embedded JSON.
-    InvalidEmbeddedDate,
+    InvalidEmbeddedDate {
+        padded: bool,
+    },
     /// One itinerary asks for a cooldown once, then answers normally.
     ThrottledOnce,
     /// That itinerary remains throttled after retrying.
@@ -345,11 +347,14 @@ impl Stand {
                     Plays::WrongItinerary if index == 1 => {
                         self.day.itineraries[0].detail.text().unwrap()
                     }
-                    Plays::InvalidEmbeddedDate if index == 1 && times == 1 => json!({
-                        "itineraryDetails": {"itineraryId":id,"transporterId":"driver-2",
-                        "localDate":{"$serde_json::private::RawValue":0},"stops":[]}
-                    })
-                    .to_string(),
+                    Plays::InvalidEmbeddedDate { padded } if index == 1 && times == 1 => {
+                        let raw = if padded { json!("0 ") } else { json!(0) };
+                        json!({
+                            "itineraryDetails": {"itineraryId":id,"transporterId":"driver-2",
+                            "localDate":{"$serde_json::private::RawValue":raw},"stops":[]}
+                        })
+                        .to_string()
+                    }
                     Plays::NestedDate if index == 1 && times == 1 => {
                         let nested = format!("{}0{}", "[".repeat(130), "]".repeat(130));
                         format!(
@@ -649,7 +654,8 @@ async fn a_day_a_job_reads_natively_is_kept_once_checked() {
         Plays::MalformedItinerary { persistent: false },
         Plays::PositionalItinerary,
         Plays::NestedDate,
-        Plays::InvalidEmbeddedDate,
+        Plays::InvalidEmbeddedDate { padded: false },
+        Plays::InvalidEmbeddedDate { padded: true },
     ] {
         let site = stand_in(plays).await;
         let (day, method, fallback) = job_reads(&site).await;

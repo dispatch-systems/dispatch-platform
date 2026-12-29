@@ -114,6 +114,10 @@ impl<'de> serde::de::Visitor<'de> for CheckedField {
         };
         if first == "$serde_json::private::RawValue" {
             let embedded = map.next_value::<String>()?;
+            // RawValue requires the exact value. from_str alone allows padding.
+            if embedded.trim_ascii().len() != embedded.len() {
+                return Err(serde::de::Error::custom("padding around embedded JSON"));
+            }
             return serde_json::from_str(&embedded).map_err(serde::de::Error::custom);
         }
         map.next_value::<Self>()?;

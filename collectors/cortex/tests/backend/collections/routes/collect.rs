@@ -126,6 +126,35 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
 }
 
 #[test]
+fn native_and_staged_itineraries_agree_on_embedded_scope_values() {
+    use crate::routes::outline::Outline;
+    for field in ["companyId", "serviceAreaId", "localDate"] {
+        for raw in [
+            "0",
+            "[0, 1]",
+            r#"" text ""#,
+            " 0",
+            "0 ",
+            "\t0",
+            "0\r",
+            "\n0",
+            "0\n",
+        ] {
+            let text = json!({"itineraryDetails":{
+                "itineraryId":"route", "transporterId":"driver", "stops":[],
+                (field):{"$serde_json::private::RawValue":raw}
+            }})
+            .to_string();
+            assert_eq!(
+                Outline::for_archive(&text, "route", "driver"),
+                Outline::check(&text, "route", "driver", None).is_ok(),
+                "{field} with {raw:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn native_itineraries_accept_the_limits_and_count_tasks_across_stops() {
     use crate::routes::{
         capture::{MAX_STOPS, MAX_TASKS},
