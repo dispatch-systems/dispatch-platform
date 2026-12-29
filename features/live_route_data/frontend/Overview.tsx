@@ -11,7 +11,7 @@ import type {
 } from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
-import { formatReason, issueCode, matchesDriver, states, stopState } from './model.js';
+import { formatReason, issueCode, issueNames, matchesDriver, states, stopState } from './model.js';
 
 export type FleetPoint = LiveMapStop & { driver: LiveDriver; key: string };
 const modes = ['drivers', 'all', 'issues'] as const;
@@ -137,6 +137,7 @@ export function useFleetMap(
               !whole &&
               !p.tracking?.toLowerCase().includes(query) &&
               !code.toLowerCase().includes(query) &&
+              !issueNames.get(code)?.toLowerCase().includes(query) &&
               !issueLabel(p).toLowerCase().includes(query) &&
               !p.reason?.toLowerCase().includes(query)
             )

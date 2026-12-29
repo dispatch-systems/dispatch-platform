@@ -605,6 +605,9 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   const reasons = map.getByRole('group', { name: 'Issue reasons' });
   const access = reasons.getByRole('button', { name: /^UTA.*74/ });
   await expect(access).toBeVisible();
+  await issues.getByRole('searchbox').fill('Unable to access');
+  await expect(issues.getByRole('button', { name: /CX\d+/ })).toHaveCount(74);
+  await issues.getByRole('searchbox').clear();
   await access.click();
   const mixed = issues.getByRole('button', { name: /CX101/ });
   await expect(mixed).toContainText('TBA550000009062');
