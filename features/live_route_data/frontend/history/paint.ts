@@ -94,10 +94,13 @@ function shadeRoof(metric: Metric, b: Building, info?: Info | null) {
   if (metric === 'Gaps' && direct) return '#c3e4da';
   return houses[direct && metric !== 'Numbered' ? 2 : info[4] ? 1 : 0]!;
 }
-function labels(ctx: CanvasRenderingContext2D) {
+function labels(ctx: CanvasRenderingContext2D, left: number, right: number) {
   const occupied = new Set<number>();
   return (s: string, x: number, y: number, fill: string, force = false) => {
     const dx = ctx.measureText(s).width / 2 + 2;
+    // Never let the comparison divider turn a house number into a
+    // different, shorter one. Keep the roof itself available to inspect.
+    if (x - dx < left || x + dx > right) return;
     const start = Math.floor((x - dx) / 5),
       end = Math.floor((x + dx) / 5);
     const top = Math.floor((y - 6) / 5),
@@ -156,7 +159,7 @@ export function paint(
       ctx.rect(left, 0, right - left, height);
       ctx.clip();
     }
-    const names = labels(ctx);
+    const names = labels(ctx, left, right);
     const ink = dark ? '#edf4ff' : '#273b50';
     if (layer === 'states' || (data.local && layer === 'regions')) {
       ctx.save();
@@ -362,8 +365,8 @@ export function paint(
         if (
           info?.[1] &&
           (active || v.zoom >= 16.6) &&
-          x > left + 5 &&
-          x < right - 5 &&
+          x > left &&
+          x < right &&
           y > 6 &&
           y < height - 6
         ) {
