@@ -61,16 +61,16 @@ DETAILS = """
     WITH candidates AS (
         SELECT a.*, coalesce(nullif(a.postal_city, ''), CASE
                WHEN upper(trim(a.locality)) = upper(p.city) THEN p.city END) AS city
-        FROM (SELECT * FROM address WHERE cell = $cell) a
+        FROM (SELECT * FROM address WHERE cell BETWEEN $lo AND $hi) a
         LEFT JOIN places p ON p.zip = left(a.zip, 5) AND p.state = a.state
     ), checked AS (
         -- A provider can repeat the same address on different houses. Check
         -- across tile boundaries within the build region before tiling it.
         SELECT *, count(*) OVER (
-            PARTITION BY local_record, upper(number), upper(street), state, left(zip,5)
+            PARTITION BY cell, local_record, upper(number), upper(street), state, left(zip,5)
         ) AS copies FROM candidates
     ), pixels AS (
-        SELECT number, street, city, state, zip, local_record,
+        SELECT cell, number, street, city, state, zip, local_record,
                copies = 1 AND NOT has_unit AND regexp_full_match(number, '[0-9][0-9A-Za-z /-]{0,11}')
                AND length(street) BETWEEN 1 AND 140 AND length(city) BETWEEN 1 AND 80
                AND regexp_full_match(state, '[A-Z]{2}')
@@ -78,7 +78,7 @@ DETAILS = """
                tile_x(ST_X(geometry)) / 2 AS x, tile_y(ST_Y(geometry)) / 2 AS y
         FROM checked
     ), features AS (
-        SELECT floor(x)::INTEGER AS tx, floor(y)::INTEGER AS ty,
+        SELECT cell, floor(x)::INTEGER AS tx, floor(y)::INTEGER AS ty,
                ST_Point(round((x-floor(x))*4096), round((y-floor(y))*4096)) AS geom,
                CASE WHEN usable THEN number END AS number,
                CASE WHEN usable THEN street END AS street,
@@ -88,9 +88,9 @@ DETAILS = """
                local_record
         FROM pixels
     )
-    SELECT tx, ty, count(*),
+    SELECT cell, tx, ty, count(*),
            ST_AsMVT({'geometry': geom, 'number': number, 'street': street,
                      'city': city, 'state': state, 'zip': zip, 'local': local_record},
                     'address' ORDER BY ST_X(geom), ST_Y(geom), number, street, city, state, zip, local_record)
-    FROM features GROUP BY tx, ty ORDER BY tx, ty
+    FROM features GROUP BY cell, tx, ty ORDER BY cell, tx, ty
 """

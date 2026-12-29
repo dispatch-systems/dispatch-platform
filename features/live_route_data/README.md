@@ -359,7 +359,9 @@ uv run --python 3.13 features/live_route_data/tooling/house-numbers.py --output 
   and building footprints for one release (default `2026-12-16.0`, override with `--release`).
   A point must fall inside a single footprint with one distinct street and number. The label
   goes on an interior point. Buildings spanning a processing region boundary are skipped.
-  Coverage varies. No street ranges are interpolated.
+  Coverage varies. No street ranges are interpolated. The builder batches up to 64
+  regions with at most 100,000 input rows in total. A larger region runs alone.
+  Duplicate and ambiguity checks stay local to each region.
 - Missing postal cities use the [GeoNames US ZIP data](https://download.geonames.org/export/zip/)
   only for a unique match on ZIP, state and locality. Pass `--geonames /path/to/US.zip` to pin
   the file for a rebuild. GeoNames data is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
@@ -439,6 +441,13 @@ uv run --python 3.13 features/live_route_data/tooling/map-history.py \
   Each successful day commits once. Missing inputs abort the transaction. Corrections to
   an already recorded date require replay from an earlier backup. Keep the input inventory
   complete. A new area adds buildings without counting them as newly resolved addresses.
+- The first run after a survey code change remeasures the inventory once. Later runs
+  reuse results if local inputs match. A footprint patch lists changed cells and the
+  original archive ID. Older archives and patches over 65,536 cells use per-cell
+  content checks instead. The survey caches up to 16 decoded archive directories.
+  Run `uv run --python 3.13 features/live_route_data/tooling/benchmark-map.py` with
+  the builder's DuckDB spatial extension installed to check synthetic tile equality,
+  changed and unchanged days, and rollback without downloading map extracts.
 - Only with approval for shared history, supply `--shared /path/to/route-maps/shared`.
   Version and edition must match. Never pass a DSP directory, private packets or a worker
   database. The reader checks that the shared publication is still active. Retire the index

@@ -20,8 +20,7 @@ from collections import defaultdict
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from pmtiles.reader import Reader
-from pmtiles.tile import Compression, TileType
+from survey_archive import Archive, children, fingerprint
 
 
 def encode(value):
@@ -96,26 +95,6 @@ def index_places(db, key, name, state, rows):
     )
 
 
-def archive_reader(file):
-    # Cache only the small PMTiles directories. Never map or copy the whole archive.
-    from functools import lru_cache
-
-    def read(offset, length):
-        file.seek(offset)
-        data = file.read(length)
-        if len(data) != length:
-            raise ValueError("Short archive read")
-        return data
-
-    cache = lru_cache(maxsize=24)(read)
-    reader = Reader(lambda offset, size: cache(offset, size) if size < 524288 else read(offset, size))
-    header = reader.header()
-    if (header["tile_type"] != TileType.MVT or header["tile_compression"] != Compression.GZIP
-            or header["min_zoom"] != 15 or header["max_zoom"] != 16):
-        raise ValueError("Expected an address and number archive")
-    return reader
-
-
 def descriptor(folder, base, edition):
     if not folder:
         return ""
@@ -128,13 +107,6 @@ def descriptor(folder, base, edition):
     if not (folder / version).is_dir():
         raise ValueError("Missing shared tiles")
     return version
-
-
-def children(x, y, z):
-    scale = 1 << (z - 14)
-    for a in range(x * scale, (x + 1) * scale):
-        for b in range(y * scale, (y + 1) * scale):
-            yield a, b
 
 
 def shared_tiles(folder, x, y):
@@ -151,23 +123,40 @@ def shared_tiles(folder, x, y):
     return result
 
 
-def measure(worker, streets, archive, x, y, tiles):
-    for z in (15, 16):
-        for a, b in children(x, y, z):
-            data = archive.get(z, a, b)
-            if data:
-                tiles[f"{z}-{a}-{b}"] = data
-    to_string = lambda data: base64.b64encode(data).decode()
-    request = dict(x=x, y=y, streets=to_string(streets.read_bytes()),
+def measure(worker, streets, x, y, tiles):
+    def to_string(data):
+        return base64.b64encode(data).decode()
+
+    request = dict(x=x, y=y, streets=to_string(streets),
                    tiles={key: to_string(data) for key, data in tiles.items()})
     worker.stdin.write(encode(request) + "\n")
     worker.stdin.flush()
     return json.loads(worker.stdout.readline())
 
 
+def inputs(archive, base, matcher, name, street, edition, x, y, extras, previous):
+    # The first half of the signature handles repeat publications with no
+    # public tile reads. The second survives a repack or an edition change.
+    info = street.stat()
+    stamp = matcher.copy()
+    stamp.update(encode([archive.version(base, x * 16384 + y), edition, name,
+                         info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_ino, info.st_dev]).encode())
+    for tile, data in sorted(extras.items()):
+        stamp.update(tile.encode())
+        stamp.update(hashlib.sha256(data).digest())
+    fast = stamp.digest()
+    if previous and len(previous) == 64 and previous[:32] == fast:
+        return previous, None
+    raw = street.read_bytes()
+    tiles = archive.tiles(x, y) | extras
+    content = fingerprint(matcher, name, raw, tiles)
+    same = previous and previous[32:] == content
+    return fast + content, None if same else (raw, tiles)
+
+
 def publish(args, db, file, worker):
     start = time.monotonic()
-    archive = archive_reader(file)
+    archive = Archive(file)
     db.executescript("""
         PRAGMA journal_mode=WAL;
         CREATE TABLE IF NOT EXISTS days(day TEXT PRIMARY KEY, report TEXT NOT NULL);
@@ -191,8 +180,8 @@ def publish(args, db, file, worker):
             return
         raise ValueError("Dates must advance")
     # The PMTiles file and each dated streets directory are immutable.
-    stat = args.archive.stat()
-    stamp = [stat.st_size, stat.st_mtime_ns, stat.st_ino]
+    stat = os.fstat(file.fileno())
+    stamp = [stat.st_size, stat.st_mtime_ns, stat.st_ino, stat.st_ctime_ns, stat.st_dev]
     last = json.loads(latest[1]) if latest else {}
     if last.get("stamp") == stamp:
         base = last["base"]
@@ -208,7 +197,7 @@ def publish(args, db, file, worker):
     totals = defaultdict(lambda: [0] * 11)
     updated = size = count = 0
     matcher = hashlib.sha256(Path(__file__).read_bytes())
-    for source in ("survey.ts", "../api/address.ts"):
+    for source in ("survey.ts", "survey-index.ts", "survey_archive.py", "../api/address.ts"):
         matcher.update((Path(__file__).parent / source).read_bytes())
     states = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
     with args.areas.open(newline="", encoding="utf-8") as stream:
@@ -226,17 +215,16 @@ def publish(args, db, file, worker):
             street = args.streets / f"{x}-{y}.pbf"
             if not street.exists():
                 street = args.streets / f"{x}_{y}.pbf"
-            content = matcher.copy()
-            content.update(encode([base, args.edition, street.stat().st_size, street.stat().st_mtime_ns, name]).encode())
             extras = shared_tiles(args.shared / version if version else None, x, y)
-            for tile, data in sorted(extras.items()):
-                content.update(tile.encode())
-                content.update(hashlib.sha256(data).digest())
-            signature = content.digest()
-            if stored and stored[1] == signature:
+            signature, scan = inputs(archive, base, matcher, name, street, args.edition, x, y,
+                                     extras, stored[1] if stored else None)
+            if scan is None:
+                if signature != stored[1]:
+                    db.execute("UPDATE cells SET signature=? WHERE id=?", (signature, key))
                 counts = json.loads(stored[2]) + [0] * 5
             else:
-                result = measure(worker, street, archive, x, y, extras)
+                raw, tiles = scan
+                result = measure(worker, raw, x, y, tiles)
                 row = db.execute("SELECT data FROM details WHERE id=?", (key,)).fetchone()
                 previous = json.loads(gzip.decompress(row[0]))["roofs"] if row else []
                 counts, data, roofs = history(previous, result, args.day)
@@ -268,6 +256,9 @@ def publish(args, db, file, worker):
             count += 1
     if not count or db.execute("SELECT id FROM cells EXCEPT SELECT id FROM included LIMIT 1").fetchone():
         raise ValueError("Incomplete area inventory")
+    end = args.archive.stat()
+    if (end.st_dev, end.st_ino, end.st_ctime_ns) != (stat.st_dev, stat.st_ino, stat.st_ctime_ns):
+        raise ValueError("Map archive changed during publication")
     if descriptor(args.shared, base, args.edition) != version:
         raise ValueError("Shared generation changed")
     dots = packed([clusters[k] for k in sorted(clusters)])
