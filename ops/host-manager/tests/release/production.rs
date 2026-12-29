@@ -121,10 +121,10 @@ fn production_is_watched_for_ten_minutes_and_warnings_of_a_new_kind_come_first()
         known.clone(),
         new.clone(),
     ]);
-    // Its tunnel drops a request now and then, and ssh fails once.
+    // Its tunnel drops a request now and then, and ssh can fail for longer.
     let second = Duration::from_secs;
+    f.system.untold.set(Some((second(0), second(90))));
     f.system.outage.set(Some((second(200), second(225))));
-    f.system.fail("started");
     let release = f.release();
     io::private_directory(&release.directory).unwrap();
     fs::write(&release.notes, "Notes").unwrap();
@@ -165,6 +165,7 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
         ("outage", "went a minute without answering"),
         // Over before the next time it's asked, with each time it was asked timing out.
         ("a minute's outage", "went a minute without answering"),
+        ("outage as ssh fails too", "went a minute without answering"),
         ("restart", "its service started again"),
         // Whatever else fails then: reading its log, or saving the Slack app it makes.
         ("restart and no log", "its service started again"),
@@ -186,6 +187,10 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
         match case {
             "outage" => outage(300, 900),
             "a minute's outage" => outage(300, 355),
+            "outage as ssh fails too" => {
+                f.system.untold.set(Some((second(0), second(60))));
+                outage(5, 65);
+            }
             "restart" => f.system.restarted.set(Some(second(120))),
             "restart and no log" => {
                 f.system.restarted.set(Some(second(120)));
@@ -196,8 +201,8 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
                 f.system.slack.borrow_mut().1 = json!({"changed":true});
                 fs::create_dir(&slack).unwrap();
             }
-            "untold" => f.system.untold.set(Some(second(0))),
-            _ => f.system.untold.set(Some(second(400))),
+            "untold" => f.system.untold.set(Some((second(0), second(900)))),
+            _ => f.system.untold.set(Some((second(400), second(900)))),
         }
         let error = release
             .execute(Stage::Publish, None)
@@ -219,9 +224,12 @@ fn a_release_that_does_not_stay_up_ends_in_an_error_naming_the_way_back_and_chan
                 .any(|c| c[0] == "ssh" && c.last().unwrap().contains("--rollback"))
         );
         // Told as soon as it's plain, and run again once it's well, the release completes.
-        if case.contains("outage") {
-            assert!(f.system.elapsed.get() < second(400), "{case}");
-        }
+        let told = match case {
+            "restart" | "restart and no log" => 140,
+            "untold" | "untold at the end" => 700,
+            _ => 400,
+        };
+        assert!(f.system.elapsed.get() < second(told), "{case}");
         f.system.outage.set(None);
         f.system.untold.set(None);
         if slack.exists() {

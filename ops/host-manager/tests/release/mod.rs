@@ -94,9 +94,9 @@ struct Fake {
     log: RefCell<Vec<Value>>,
     /// When, on the release's clock, the service that runs the release started again.
     restarted: Cell<Option<Duration>>,
-    /// From when on, on the release's clock, Production doesn't say when its service started.
-    untold: Cell<Option<Duration>>,
-    /// From when until when, on the release's clock, asking Production how it does times out.
+    /// From when until when, on the release's clock, asking Production over ssh when its service
+    /// started times out, and asking its health.
+    untold: Cell<Option<(Duration, Duration)>>,
     outage: Cell<Option<(Duration, Duration)>>,
     /// The runtime Dev's updater installed, which Dev's service reports to it.
     dev_runtime: RefCell<String>,
@@ -128,6 +128,18 @@ impl Fake {
         if self.failure.borrow().as_deref() == Some(point) {
             self.failure.replace(None);
             return Err(format!("Injected {point} interruption").into());
+        }
+        Ok(())
+    }
+    /// Fails once `timeout` passed when it's asked while `out`.
+    fn times_out(&self, out: &Cell<Option<(Duration, Duration)>>, timeout: u64) -> Result<()> {
+        let now = self.elapsed.get();
+        if out
+            .get()
+            .is_some_and(|(from, until)| (from..until).contains(&now))
+        {
+            self.elapsed.set(now + Duration::from_secs(timeout));
+            return Err("timed out".into());
         }
         Ok(())
     }
@@ -504,12 +516,8 @@ impl System for Fake {
                 return self.run_there(script);
             } else {
                 assert!(script.contains("ExecMainStartTimestamp"));
-                self.maybe_fail("started")?;
-                let past = |at: Duration| self.elapsed.get() >= at;
-                if self.untold.get().is_some_and(past) {
-                    return Err("ssh failed".into());
-                }
-                let restarted = self.restarted.get().filter(|at| past(*at));
+                self.times_out(&self.untold, timeout)?;
+                let restarted = self.restarted.get().filter(|at| self.elapsed.get() >= *at);
                 format!("@{}\n", NOW + restarted.unwrap_or_default().as_secs() as i64)
             }
             .into_bytes());
@@ -545,12 +553,7 @@ impl System for Fake {
             }
             (200, bytes.clone())
         } else if url.ends_with("/api/health") {
-            let now = self.elapsed.get();
-            let out = |(from, until): (Duration, Duration)| (from..until).contains(&now);
-            if self.outage.get().is_some_and(out) {
-                self.elapsed.set(now + Duration::from_secs(timeout));
-                return Err("timed out".into());
-            }
+            self.times_out(&self.outage, timeout)?;
             if self.health_error.get() {
                 return Err("network unavailable".into());
             }

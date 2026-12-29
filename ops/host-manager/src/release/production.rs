@@ -268,46 +268,33 @@ impl Release<'_> {
                 self.tag
             )
         };
-        let since = self.service_started().map_err(failed)?;
-        let watched = self.stays_well(prepared, since).map_err(failed);
-        let told = self.tell_installed(since);
+        let mut since = None;
+        let watched = self.stays_well(prepared, &mut since).map_err(failed);
+        let told = since
+            .ok_or_else(|| "when its service started is unknown".into())
+            .and_then(|since| self.tell_installed(since));
         if let (Err(_), Err(error)) = (&watched, &told) {
             say(format!("What it logged couldn't be told: {error}"));
         }
         watched?;
         told
     }
-    /// When the service Production runs now started, seconds since the epoch. Asked again for a
-    /// minute, as ssh fails now and then.
+    /// When the service Production runs now started, seconds since the epoch.
     fn service_started(&self) -> Result<i64> {
-        let until = self.system.monotonic() + UNWELL;
-        loop {
-            let started = self.on_production(SERVICE_STARTED, 20).and_then(|printed| {
-                let seconds = printed.strip_prefix('@').ok_or("it names none")?;
-                Ok(seconds.parse()?)
-            });
-            if started.is_ok() || self.system.monotonic() >= until {
-                return started
-                    .map_err(|e| format!("when its service started can't be read ({e})").into());
-            }
-            self.system.sleep(WATCH_POLL);
-        }
+        let printed = self.on_production(SERVICE_STARTED, 20)?;
+        Ok(printed.strip_prefix('@').ok_or("it names none")?.parse()?)
     }
-    /// Asks Production how it does until it has run the release, from `since`, for ten minutes.
-    /// Refused once it goes a minute without answering well, or when its service has started
-    /// again by the end.
-    fn stays_well(&self, prepared: &Provenance, since: i64) -> Result<()> {
-        let ran = (self.system.now() - since as f64).max(0.0);
-        let left = WATCHED.saturating_sub(Duration::from_secs_f64(ran));
-        if left.is_zero() {
-            return Ok(());
-        }
+    /// Asks Production, which has just answered, how it does until it has run the release for ten
+    /// minutes, setting `since` to when the service that runs it started. Refused once it goes a
+    /// minute without answering well, once that service has started again, or when that can't be
+    /// told at the end.
+    fn stays_well(&self, prepared: &Provenance, since: &mut Option<i64>) -> Result<()> {
         say(format!(
-            "Production runs {}; watching it for ten minutes",
+            "Watching Production until it has run {} for ten minutes",
             self.tag
         ));
-        let mut well = self.system.monotonic();
-        let end = well + left;
+        let began = self.system.monotonic();
+        let (mut well, mut told) = (began, began);
         loop {
             let answered = self.installed(prepared).is_some();
             // Once it answered or gave up, which can take a while: an outage lasts until then,
@@ -319,16 +306,32 @@ impl Release<'_> {
             )?;
             if answered {
                 well = now;
-                if now >= end {
-                    break;
+            }
+            // ssh fails now and then, which says nothing of how the release does.
+            let started = self.service_started();
+            if let Ok(at) = started {
+                require(
+                    *since.get_or_insert(at) == at,
+                    "its service started again meanwhile",
+                )?;
+                told = now;
+            }
+            let ran = since.map_or(now - began, |at| {
+                Duration::from_secs_f64((self.system.now() - at as f64).max(0.0))
+            });
+            if ran >= WATCHED {
+                match started {
+                    Ok(_) if answered => return Ok(()),
+                    Err(error) if now - told >= UNWELL => {
+                        return Err(
+                            format!("when its service started can't be read ({error})").into()
+                        );
+                    }
+                    _ => {}
                 }
             }
             self.system.sleep(WATCH_POLL);
         }
-        require(
-            self.service_started()? == since,
-            "its service started again meanwhile",
-        )
     }
     /// Says what Production's service logged since `since`, and saves the Slack app it makes when
     /// that changed. A log that can't be read is only said.
