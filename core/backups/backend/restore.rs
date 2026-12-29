@@ -31,12 +31,14 @@ use crate::{
     },
 };
 use base64::{Engine, engine::general_purpose::STANDARD as B64};
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, stream};
 use rusqlite::{params_from_iter, types::Value as Sql};
 use serde_json::Value;
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashSet},
     fs::{self, File, OpenOptions},
+    future::ready,
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Component, Path, PathBuf},
@@ -407,11 +409,20 @@ impl Restoring<'_> {
                 bytes(free as i64)
             ));
         }
-        stream::iter(files.iter().enumerate())
-            .map(|(place, (path, file))| self.file(of, file, to.join(path), place))
+        // Once one fails no other is begun, but those under way are waited for: a write that
+        // outlived the restore would leave its file in the staging folder as that's cleared.
+        let failed = Cell::new(false);
+        let fetched: Vec<Result<()>> = stream::iter(files.iter().enumerate())
+            .take_while(|_| ready(!failed.get()))
+            .map(async |(place, (path, file))| {
+                let fetched = self.file(of, file, to.join(path), place).await;
+                failed.set(failed.get() || fetched.is_err());
+                fetched
+            })
             .buffer_unordered(listing::AT_ONCE)
-            .try_collect::<()>()
-            .await?;
+            .collect()
+            .await;
+        fetched.into_iter().collect::<Result<()>>()?;
         let databases: Vec<(PathBuf, Option<Kind>)> = files
             .keys()
             .filter(|path| path.extension().is_some_and(|e| e == "sqlite"))
