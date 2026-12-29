@@ -494,7 +494,7 @@ export const RouteMap = memo(function RouteMap({
       if (sourceRef.current) {
         scene.setStyle(
           streetStyle(
-            darkTheme(),
+            darkTheme() ? 'slate' : 'light',
             sourceRef.current,
             visible().collection(),
             activeData,
