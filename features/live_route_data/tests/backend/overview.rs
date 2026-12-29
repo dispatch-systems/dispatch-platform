@@ -237,6 +237,10 @@ async fn continuous_maps_share_only_visible_changes_and_reset_when_a_load_expire
     }
     let all = first.snapshot(1, "all", None, true, false).unwrap();
     let issues = first.snapshot(1, "issues", None, true, false).unwrap();
+    let second_viewer = first.snapshot(1, "all", None, true, false).unwrap();
+    let shared = &all.routes.as_ref().unwrap()[0];
+    assert!(Arc::ptr_eq(shared, &second_viewer.routes.unwrap()[0]));
+    assert!(shared.stops.iter().all(|s| s.exceptions.is_none()));
     let mut next = Index::default();
     next.inherit(&mut first, &drivers, &old);
     let assignment = drivers[1].shown.assignment_at;

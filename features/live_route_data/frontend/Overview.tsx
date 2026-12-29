@@ -5,7 +5,7 @@ import { useOverview, type FleetMode, type FleetView } from '../api/client.js';
 import type { LiveOverview } from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
-import { states, stopState } from './model.js';
+import { formatReason, states, stopState } from './model.js';
 import {
   categories,
   filters,

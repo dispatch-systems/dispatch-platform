@@ -298,6 +298,113 @@ const driver = (name: string, longitude: number): LiveDriver => ({
   finishAt: null,
 });
 
+test('Issues retains untouched rows across polls and clears the old assignment before a new response', async ({
+  page,
+  dispatch,
+}) => {
+  const alex = driver('Alex Gray', -116.39);
+  const casey = driver('Casey Lee', -116.42);
+  const roster = (n: number): LiveRoutes => ({
+    fixture: false,
+    houseNumbersVersion: null,
+    updatedAt: n,
+    cursor: String(n),
+    mapScope: n === 3 ? 'replacement' : 'continuous',
+    drivers: n === 3 ? [{ ...alex, assignmentAt: 3 }] : [alex, casey],
+    timezone: 'America/Denver',
+    intervalSeconds: 60,
+  });
+  const row = (d: LiveDriver, tracking: string) => ({
+    id: d.id,
+    assignmentAt: d.assignmentAt,
+    stops: [
+      {
+        id: 'stop',
+        number: 1,
+        address: 'Example St',
+        position: d.position,
+        state: 'issue' as const,
+        reason: null,
+        exceptions: [{ kind: 'missing' as const, tracking, reason: null }],
+      },
+    ],
+  });
+  function gate() {
+    let resolve!: () => void;
+    const promise = new Promise<void>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+  const changes = [gate(), gate()];
+  const pending = gate();
+  let n = 1;
+  await page.route('https://tiles.openfreemap.org/**', (r) => r.abort());
+  await page.route('**/api/dsp/live-routes', (r) => r.fulfill({ json: roster(n) }));
+  await page.route('**/api/dsp/live-route-updates?*', async (r) => {
+    const change = changes[n - 1];
+    if (!change) {
+      await pending.promise;
+      return r.abort();
+    }
+    await change.promise;
+    const fleet = roster(++n);
+    await r.fulfill({ json: { cursor: fleet.cursor, fleet, positions: [] } satisfies LiveUpdates });
+  });
+  const cursors: (string | null)[] = [];
+  await page.route('**/api/dsp/live-route-stops?*', async (r) => {
+    const query = new URL(r.request().url()).searchParams;
+    if (query.get('view') !== 'issues')
+      return r.fulfill({
+        json: {
+          updatedAt: n,
+          cursor: 'drivers',
+          loaded: 2,
+          left: 0,
+          completed: 0,
+          issues: 2,
+          packageIssues: 2,
+          refreshing: false,
+          routes: null,
+        } satisfies LiveOverview,
+      });
+    const step = n;
+    cursors.push(query.get('since'));
+    if (step === 3) await pending.promise;
+    const count = step === 1 ? 2 : 1;
+    await r.fulfill({
+      json: {
+        updatedAt: step,
+        cursor: 'issues-' + step,
+        base: step === 2 ? 'issues-1' : undefined,
+        loaded: step === 3 ? 1 : 2,
+        left: 0,
+        completed: step === 2 ? 1 : 0,
+        issues: count,
+        packageIssues: count,
+        refreshing: false,
+        routes:
+          step === 1
+            ? [row(alex, 'TBA001'), row(casey, 'TBA002')]
+            : step === 2
+              ? [{ id: casey.id, assignmentAt: 1, stops: [] }]
+              : [row(roster(3).drivers[0]!, 'TBA003')],
+      } satisfies LiveOverview,
+    });
+  });
+  const map = await openMap(page, dispatch);
+  await map.getByRole('button', { name: /^Issues/ }).click();
+  await expect(page.getByText('TBA002')).toBeVisible();
+  changes[0]!.resolve();
+  await expect(page.getByText('TBA002')).toHaveCount(0);
+  await expect(page.getByText('TBA001')).toBeVisible();
+  changes[1]!.resolve();
+  await expect.poll(() => cursors).toEqual([null, 'issues-1', null]);
+  await expect(page.getByText('TBA001')).toHaveCount(0);
+  pending.resolve();
+  await expect(page.getByText('TBA003')).toBeVisible();
+});
+
 test('a GPS update keeps the open route, then a failed wait recovers from a reassigned roster', async ({
   page,
   dispatch,
