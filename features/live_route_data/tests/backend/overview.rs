@@ -323,6 +323,67 @@ async fn recovery_and_totes_get_turns_even_when_refreshes_never_run_out() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sweep_longer_than_expiry_reaches_every_load_and_gives_totes_a_turn() {
+    let (mut lists, mut detail) = fleet(144);
+    lists.summaries["itinerarySummaries"][143]["packageSummary"]["MISSING"] = json!(0);
+    lists.summaries["itinerarySummaries"][0]["stopProgress"]["completed"] = json!(0);
+    let drivers = shape::drivers(&lists).0;
+    let old = drivers.iter().map(|d| (d.id(), d)).collect();
+    let shift = ShiftCache::default();
+    let mut index = Index::default();
+    let mut seen = std::collections::HashSet::new();
+    // At twelve successful reads per minute, the first results expire
+    // before the last minute of this sweep.
+    for minute in 0..12 {
+        if minute > 0 {
+            let mut next = Index::default();
+            next.inherit(&index, &drivers, &old);
+            index = next;
+        }
+        for _ in 0..12 {
+            let Some(Work::Read(driver, _)) = index.work(&drivers, None, Some(&shift)) else {
+                panic!("expected an untried route");
+            };
+            seen.insert(driver.id());
+            tokio::time::advance(Duration::from_millis(4500)).await;
+            detail.id = driver.id().into();
+            index.remember(&detail, driver.shown.assignment_at);
+            if driver.id() == "route-0" {
+                driver.enrichment.remember(
+                    Some("document".into()),
+                    vec![shape::StopTaskRef {
+                        parcel_id: "parcel".into(),
+                        query: Some(routes::TaskDetailQuery {
+                            tr_id: "parcel".into(),
+                            task_type: "DROP_OFF".into(),
+                        }),
+                        tracking: None,
+                        delivered: false,
+                    }],
+                    driver.readiness,
+                    &shift,
+                );
+            }
+            tokio::time::advance(SPACING).await;
+        }
+    }
+    assert_eq!(seen.len(), 144);
+    let mut next = Index::default();
+    next.inherit(&index, &drivers, &old);
+    assert_eq!(next.routes.len(), 120);
+    assert!(!next.routes.contains_key("route-0"));
+    let Some(Work::Totes(driver)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("expected a tote turn before reloading expired routes");
+    };
+    assert_eq!(driver.id(), "route-0");
+    driver.enrichment.complete();
+    let Some(Work::Read(driver, _)) = next.work(&drivers, None, Some(&shift)) else {
+        panic!("expected the oldest expired route");
+    };
+    assert_eq!(driver.id(), "route-0");
+}
+
+#[tokio::test(start_paused = true)]
 async fn changed_exceptions_are_refreshed_before_older_progress() {
     let shift = ShiftCache::default();
     let (mut lists, mut detail) = fleet(3);

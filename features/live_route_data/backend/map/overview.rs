@@ -194,6 +194,13 @@ impl Index {
                 continue;
             };
             if now.duration_since(row.read) >= EXPIRE {
+                // Drop the stops, but keep this load in the queue by expiry
+                // time. A long sweep must reach untouched loads first. Keep
+                // any cooldown from a more recent failed refresh.
+                self.retry.entry(id.to_owned()).or_insert(Retry {
+                    until: row.read + EXPIRE,
+                    this_poll: false,
+                });
                 continue;
             }
             let mut entry = row.clone();

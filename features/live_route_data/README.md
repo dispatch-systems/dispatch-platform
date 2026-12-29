@@ -138,10 +138,10 @@ the dashboard read cache or browser.
   tasks are excluded. Summary counts alone cannot identify an individual package.
 - Each kept live poll with Maps enabled starts or resumes one worker per DSP. It
   prepares both stop views in memory even before a dispatcher opens the page.
-  It fills missing routes first, prioritizing reported exceptions. A changed issue
+  It reads new loads first, prioritizing reported exceptions. A changed issue
   count is eligible after 30 seconds. Ordinary progress waits three minutes when
   idle and 30 seconds during viewing. Quiet routes are rechecked after five minutes.
-  The scheduled pass tries each itinerary once per poll. New loads go first.
+  The scheduled pass tries each itinerary once per poll.
   The worker then rotates between refreshes, pending tote batches and retries,
   skipping any with no work ready. Refreshes prioritize
   changed issue counts over routine progress. New loads and a cold start can
@@ -153,8 +153,10 @@ the dashboard read cache or browser.
   Ordinary tote capture uses the same worker and can reuse those itineraries.
 - The index holds up to 65,536 stops independently of the detailed cache. A new roster
   carries only projections under ten minutes old with the same connection, scope,
-  transporter and load. A replacement or rescue drops the old projection. These rows
-  never grant access to a route or parcel. A matching cursor omits unchanged rows.
+  transporter and load. Expired routes keep only a retry time so a long sweep can
+  reach every new load before rereading them. A replacement or rescue drops the
+  old projection. These rows never grant access to a route or parcel. A matching
+  cursor omits unchanged rows.
   Within the same roster and view, `since` returns whole changed routes against an
   explicit base, including empty rows when the last issue clears. Other reads get a
   full snapshot. The browser keeps its comparison base only in the mounted view.
