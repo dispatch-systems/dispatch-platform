@@ -81,7 +81,7 @@ fn request() -> Request {
     }
 }
 
-fn response(status: u16, delay: Option<u64>, body: &str) -> String {
+pub(in crate::backend) fn response(status: u16, delay: Option<u64>, body: &str) -> String {
     let retry = delay
         .map(|d| format!("Retry-After: {d}\r\n"))
         .unwrap_or_default();
@@ -132,7 +132,7 @@ async fn accept_request(listener: &tokio::net::TcpListener) -> (tokio::net::TcpS
     )
 }
 
-async fn stand_in_with(
+pub(in crate::backend) async fn stand_in_with(
     responses: Vec<String>,
     mut before_reply: impl FnMut(&str) + Send + 'static,
 ) -> (SignedIn, tokio::task::JoinHandle<()>) {
@@ -157,7 +157,7 @@ async fn native(responses: Vec<String>) -> (Native, tokio::task::JoinHandle<()>)
     (Native::new(&session).unwrap(), server)
 }
 /// A DSP at a station whose routes are read live, its Cortex connected.
-fn read_live() -> (tempfile::TempDir, Store, String, Arc<State>) {
+pub(in crate::backend) fn read_live() -> (tempfile::TempDir, Store, String, Arc<State>) {
     testing::install(
         &[&cortex::COLLECTOR],
         &[&dispatch_routes::FEATURE, &crate::FEATURE],

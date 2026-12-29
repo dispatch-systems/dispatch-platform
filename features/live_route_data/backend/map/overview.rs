@@ -19,14 +19,22 @@ const VIEW_LIFETIME: Duration = Duration::from_secs(6);
 pub(super) const SPACING: Duration = Duration::from_millis(500);
 const RETRY: Duration = Duration::from_secs(20);
 const CHANGED: Duration = Duration::from_secs(30);
+const IDLE_PROGRESS: Duration = Duration::from_secs(180);
 const RECHECK: Duration = Duration::from_secs(300);
 const EXPIRE: Duration = Duration::from_secs(600);
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Change {
+    Quiet,
+    Progress,
+    Issues,
+}
 
 #[derive(Clone)]
 struct Entry {
     route: Arc<LiveMapRoute>,
     read: Instant,
-    dirty: bool,
+    change: Change,
     revision: u64,
 }
 
@@ -48,9 +56,14 @@ impl Viewer {
     }
 }
 
+pub(super) enum Demand {
+    Scheduled,
+    Viewed(Arc<Viewer>),
+}
+
 pub(super) enum Work<'a> {
     Wait(Instant),
-    Read(&'a Driver, Arc<Viewer>),
+    Read(&'a Driver, Demand),
 }
 
 #[derive(Default)]
@@ -107,14 +120,20 @@ fn bucket(stop: &LiveMapStop) -> usize {
     }
 }
 
-fn progress_changed(before: &Driver, current: &Driver) -> bool {
+fn change(before: &Driver, current: &Driver) -> Change {
     let (a, b) = (&before.shown, &current.shown);
-    a.completed != b.completed
+    if a.issues != b.issues {
+        Change::Issues
+    } else if a.completed != b.completed
         || a.total != b.total
         || a.delivered != b.delivered
         || a.remaining != b.remaining
-        || a.issues != b.issues
         || before.package_summary != current.package_summary
+    {
+        Change::Progress
+    } else {
+        Change::Quiet
+    }
 }
 
 impl Index {
@@ -143,7 +162,7 @@ impl Index {
                 continue;
             }
             let mut entry = row.clone();
-            entry.dirty |= progress_changed(before, driver);
+            entry.change = entry.change.max(change(before, driver));
             entry.revision = 0;
             for stop in &entry.route.stops {
                 self.counts[bucket(stop)] += 1;
@@ -153,7 +172,12 @@ impl Index {
         }
     }
 
-    fn candidate<'a>(&self, drivers: &'a [Driver], now: Instant) -> Option<&'a Driver> {
+    fn candidate<'a>(
+        &self,
+        drivers: &'a [Driver],
+        now: Instant,
+        viewed: bool,
+    ) -> Option<&'a Driver> {
         drivers
             .iter()
             .filter_map(|d| {
@@ -163,8 +187,17 @@ impl Index {
                 let read = match self.routes.get(d.id()) {
                     None => None,
                     Some(row) => {
-                        let age = now.duration_since(row.read);
-                        if age < RECHECK && (!row.dirty || age < CHANGED) {
+                        // Scheduled work only refreshes projections inherited from an
+                        // earlier roster. A long pass cannot start rereading itself.
+                        if !viewed && row.revision != 0 {
+                            return None;
+                        }
+                        let delay = match row.change {
+                            Change::Quiet => RECHECK,
+                            Change::Progress if !viewed => IDLE_PROGRESS,
+                            Change::Progress | Change::Issues => CHANGED,
+                        };
+                        if now.duration_since(row.read) < delay {
                             return None;
                         }
                         Some(row.read)
@@ -181,33 +214,36 @@ impl Index {
         &mut self,
         drivers: &'a [Driver],
         next: Option<Instant>,
+        scheduled: bool,
     ) -> Option<Work<'a>> {
         let now = Instant::now();
-        let viewer = self.viewer.as_ref().filter(|v| now < v.until)?;
-        let driver = self.candidate(drivers, now)?;
+        let viewer = self.viewer.as_ref().filter(|v| now < v.until);
+        if viewer.is_none() && !scheduled {
+            return None;
+        }
+        let driver = self.candidate(drivers, now, viewer.is_some())?;
         if let Some(at) = next.filter(|&at| at > now) {
             return Some(Work::Wait(at));
         }
         self.retry.insert(driver.id().to_owned(), now + RETRY);
-        Some(Work::Read(driver, viewer.clone()))
+        Some(Work::Read(
+            driver,
+            viewer.cloned().map_or(Demand::Scheduled, Demand::Viewed),
+        ))
     }
 
     pub(super) fn forward(&mut self, detail: &LiveRouteDetail, source: &Driver, current: &Driver) {
         if Arc::ptr_eq(&source.enrichment, &current.enrichment) {
             // The itinerary may predate an exception in the newer summary.
-            self.store(
-                detail,
-                current.shown.assignment_at,
-                progress_changed(source, current),
-            );
+            self.store(detail, current.shown.assignment_at, change(source, current));
         }
     }
 
     pub(super) fn remember(&mut self, detail: &LiveRouteDetail, assignment_at: i64) {
-        self.store(detail, assignment_at, false);
+        self.store(detail, assignment_at, Change::Quiet);
     }
 
-    fn store(&mut self, detail: &LiveRouteDetail, assignment_at: i64, dirty: bool) {
+    fn store(&mut self, detail: &LiveRouteDetail, assignment_at: i64, change: Change) {
         self.revision += 1;
         if let Some(old) = self.routes.remove(&detail.id) {
             for stop in &old.route.stops {
@@ -238,7 +274,7 @@ impl Index {
                 }),
                 read: Instant::now(),
                 revision: self.revision,
-                dirty,
+                change,
             },
         );
     }
@@ -264,7 +300,7 @@ pub(crate) fn read(
     let now = Instant::now();
     let fill = view != "drivers"
         && !super::demo(&db.config)
-        && index.candidate(&roster.drivers, now).is_some();
+        && index.candidate(&roster.drivers, now, true).is_some();
     if fill {
         index.viewer = Some(Arc::new(Viewer {
             member: member.clone(),

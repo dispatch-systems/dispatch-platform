@@ -515,4 +515,4 @@ async fn browse(
 
 #[cfg(test)]
 #[path = "../tests/backend/reader.rs"]
-mod tests;
+pub(super) mod tests;

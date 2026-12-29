@@ -136,13 +136,18 @@ the dashboard read cache or browser.
   without coordinates. The tab counts packages and the stop legend counts stops. A plus
   and the route count indicate partial coverage. Station loadouts and station return
   tasks are excluded. Summary counts alone cannot identify an individual package.
-- A visible stop view renews demand for six seconds. One background worker reads missing
-  routes first, then the oldest changed routes after 30 seconds, rechecking quiet routes
-  after five minutes. It waits at least 500 ms after a fleet read finishes before
-  starting the next one. It checks the viewer, schedule and load again at admission
-  through the shared Cortex gate. It yields to driver clicks and never requests task
-  details for a fleet view. Ordinary tote capture uses the same worker and can
-  reuse those itineraries.
+- Each kept live poll with Maps enabled starts or resumes one worker per DSP. It
+  prepares both stop views in memory even before a dispatcher opens the page.
+  It fills missing routes first, prioritizing reported exceptions. A changed issue
+  count is eligible after 30 seconds. Ordinary progress waits three minutes when
+  idle and 30 seconds during viewing. Quiet routes are rechecked after five minutes.
+  The scheduled pass skips routes already read in that poll. New loads and a cold
+  start can still show partial coverage.
+- A visible stop view renews demand for six seconds. The worker rechecks the live
+  switches, schedule, connection and assignment at admission, plus the viewer for
+  on-demand work. It waits at least 500 ms after each fleet read, respects the shared
+  Cortex gate and yields to driver clicks. Fleet reads never request task details.
+  Ordinary tote capture uses the same worker and can reuse those itineraries.
 - The index holds up to 65,536 stops independently of the detailed cache. A new roster
   carries only projections under ten minutes old with the same connection, scope,
   transporter and load. A replacement or rescue drops the old projection. These rows
