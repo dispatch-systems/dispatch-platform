@@ -33,6 +33,10 @@ struct Totals {
     throttled: u64,
     gps: u64,
     tasks: u64,
+    task_http_500: u64,
+    task_other_5xx: u64,
+    task_http_4xx: u64,
+    task_no_status: u64,
     itineraries: u64,
 }
 
@@ -55,6 +59,10 @@ impl Traffic {
             ("native_throttled", t.throttled),
             ("gps_requests", t.gps),
             ("task_requests", t.tasks),
+            ("task_http_500", t.task_http_500),
+            ("task_other_5xx", t.task_other_5xx),
+            ("task_http_4xx", t.task_http_4xx),
+            ("task_no_status", t.task_no_status),
             ("itinerary_requests", t.itineraries),
         ]
     }
@@ -89,6 +97,15 @@ impl Drop for Attempt<'_> {
             }
             Some(Err(status)) => {
                 t.failures += 1;
+                if self.kind == TR_DETAILS {
+                    match status {
+                        Some(500) => t.task_http_500 += 1,
+                        Some(501..=599) => t.task_other_5xx += 1,
+                        Some(400..=499) => t.task_http_4xx += 1,
+                        None => t.task_no_status += 1,
+                        _ => (),
+                    }
+                }
                 t.throttled += u64::from(status == Some(429));
                 failing.insert(self.kind);
             }

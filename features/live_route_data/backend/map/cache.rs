@@ -124,6 +124,7 @@ impl State {
 
 #[derive(Default)]
 pub(super) struct ShiftCache {
+    pub(super) protection: super::retry::Protection,
     state: RwLock<State>,
 }
 

@@ -73,7 +73,6 @@ struct Scan {
 struct Roster {
     contributions: Option<std::path::PathBuf>,
     day: Weak<Day>,
-    protection: Arc<retry::Protection>,
     server: Weak<State>,
     request: Request,
     revision: i64,
@@ -162,7 +161,6 @@ impl Publication {
                         .join(crypto::sha(&lists.scope.station))
                 }),
                 day: Arc::downgrade(day),
-                protection: Arc::default(),
                 server: Arc::downgrade(&reading.state),
                 request,
                 revision,
@@ -712,6 +710,7 @@ impl Roster {
         } else {
             let native = selected.native.as_mut().ok_or_else(unavailable)?;
             match self
+                .shift
                 .protection
                 .itineraries
                 .run(
@@ -774,10 +773,12 @@ impl Roster {
         for chunk in batches(&missing_tasks) {
             let driver = self.driver(route_id).ok_or_else(missing)?;
             let details = match self
+                .shift
                 .protection
                 .tasks
-                .run(
+                .batch(
                     &driver.enrichment,
+                    retry::Batch::Stop(chunk.len()),
                     native.read_task_details(&self.scope, check, rms_route_id, chunk, until),
                 )
                 .await

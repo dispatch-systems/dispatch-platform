@@ -349,13 +349,16 @@ impl Index {
             }
         };
         if batch_turn
-            && scheduled.is_some_and(ShiftCache::has_room)
-            && let Some(driver) = drivers.iter().find(|d| {
-                d.shown.total > d.shown.completed
+            && let Some(shift) = scheduled.filter(|s| s.has_room())
+            && let Some(driver) = shift
+                .protection
+                .tasks
+                .next_batch(drivers.iter().filter(|d| {
+                    d.shown.total > d.shown.completed
                     && d.enrichment.due(d.readiness)
                     // A saved batch needs no new itinerary, even at map capacity.
                     && (!self.retry.contains_key(d.id()) || d.enrichment.has_batch())
-            })
+                }))
         {
             self.turn = Turn::Retry;
             return Some(Work::Totes(driver));

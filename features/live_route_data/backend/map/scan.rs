@@ -232,7 +232,7 @@ async fn snapshot_one_route(
         let res = match bg_step(
             day,
             until,
-            roster.protection.itineraries.run(
+            roster.shift.protection.itineraries.run(
                 &driver.enrichment,
                 native.read_one(&roster.scope, &check, route_id, transporter, until),
             ),
@@ -329,8 +329,9 @@ async fn snapshot_batches(
             let res = match bg_step(
                 day,
                 until,
-                roster.protection.tasks.run(
+                roster.shift.protection.tasks.batch(
                     &driver.enrichment,
+                    super::retry::Batch::Background(chunk.len()),
                     native.read_task_details(&roster.scope, check, &rms_route_id, chunk, until),
                 ),
             )
