@@ -62,6 +62,8 @@ export function WindowRows<T>({
     };
   }, [ref, small]);
 
+  const mounted = useRef(new Set<string>());
+  const estimates = new Map<string, number>();
   useLayoutEffect(() => {
     const list = ref.current;
     if (!list || small) return;
@@ -90,7 +92,24 @@ export function WindowRows<T>({
         return next;
       });
     });
-    for (const node of list.children) if (node.hasAttribute('data-row')) observer.observe(node);
+    // Stops disable native scroll anchoring for their disclosures. When a gap
+    // above the viewport becomes real rows, absorb the height difference before
+    // paint so the row at the pointer stays put. Issues use native anchoring.
+    const previous = mounted.current;
+    const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    const top = scroller.getBoundingClientRect().top;
+    let correction = 0;
+    for (const node of list.children) {
+      const id = (node as HTMLElement).dataset.row;
+      if (id === undefined) continue;
+      observer.observe(node);
+      if (!listRef || !previous.size || previous.has(id)) continue;
+      const box = node.getBoundingClientRect();
+      if (box.bottom <= top) correction += box.height - estimates.get(id)!;
+    }
+    mounted.current = new Set(estimates.keys());
+    if (Math.abs(correction) >= 0.5)
+      scroller.scrollTo({ top: scroller.scrollTop + correction, behavior: 'instant' });
     return () => observer.disconnect();
   });
 
@@ -119,6 +138,7 @@ export function WindowRows<T>({
       gap += height;
       continue;
     }
+    estimates.set(key, height);
     if (gap) nodes.push(<div key={'gap:' + index} style={{ height: gap }} aria-hidden="true" />);
     gap = 0;
     nodes.push(<Fragment key={'row:' + key}>{children(row)}</Fragment>);

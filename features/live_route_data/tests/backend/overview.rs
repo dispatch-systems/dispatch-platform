@@ -712,7 +712,7 @@ fn viewers_share_encoded_rows_without_changing_route_json() {
             };
             std::thread::scope(|pool| {
                 let workers = (0..viewers)
-                    .map(|_| pool.spawn(&encode))
+                    .map(|_| pool.spawn(encode))
                     .collect::<Vec<_>>();
                 let start = std::time::Instant::now();
                 gate.wait();

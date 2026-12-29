@@ -76,6 +76,7 @@ function overviewBases(active: AbortSignal) {
   const bases = new Map<FleetMode, { snapshot: LiveOverview; at: number }>();
   return (mode: FleetMode, path: string) => {
     const token = {};
+    let shown: { snapshot: LiveOverview; token: object } | undefined;
     const read = async (signal: AbortSignal, updatedAt: number | null) => {
       const request = AbortSignal.any([active, signal]);
       request.throwIfAborted();
@@ -84,19 +85,20 @@ function overviewBases(active: AbortSignal) {
       const prefix = mode === 'all' ? 'points:' : '';
       const url = previous ? path + '&since=' + encodeURIComponent(prefix + previous.cursor) : path;
       try {
-        const read = async (url: string) => {
+        const fetchView = async (url: string) => {
           const answer = await api<LiveOverview>(url, undefined, request);
           request.throwIfAborted();
           if (answer.updatedAt !== updatedAt) throw new Error('Route unavailable.');
           return answer;
         };
-        const answer = await read(url);
+        const answer = await fetchView(url);
         let snapshot = applyOverview(previous, answer);
-        if (!snapshot && previous) snapshot = applyOverview(undefined, await read(path));
+        if (!snapshot && previous) snapshot = applyOverview(undefined, await fetchView(path));
         request.throwIfAborted();
         if (!snapshot) throw new Error('Route unavailable.');
         bases.set(mode, { snapshot, at: performance.now() });
-        return { snapshot, token };
+        if (shown?.snapshot !== snapshot) shown = { snapshot, token };
+        return shown;
       } catch (e) {
         if (!request.aborted) bases.clear();
         throw e;
@@ -286,7 +288,7 @@ function detailReader(path: string, id: string | undefined) {
   };
 }
 
-// Most opens finish before this timer. Slow ones may use a previously read
+// Let a fast detail win without any extra request. Slow opens can use a saved
 // projection while the authorized itinerary is in flight. Never issue a second detail read.
 function useOpening(
   id: string | undefined,
@@ -299,7 +301,10 @@ function useOpening(
   const key = useMemo(() => ({}), [id, assignment, scope, opening, active, waiting]);
   const [result, setResult] = useState<{ key: object; route: LiveMapRoute }>();
   useEffect(() => {
-    if (!waiting || !id || assignment == null || !scope || active.aborted) return;
+    if (!waiting || !id || assignment == null || !scope || active.aborted) {
+      setResult(undefined);
+      return;
+    }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, active]);
     const timer = setTimeout(() => {

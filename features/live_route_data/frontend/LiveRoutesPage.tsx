@@ -328,6 +328,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         mode={mode}
         opening={detail.preview?.stops}
         openingStopId={stopId}
+        chooseOpeningStop={setStop}
         overview={!driver && mode !== 'drivers' ? groups : undefined}
         partial={!!index && index.loaded < drivers.length}
         selectedPoint={selected}

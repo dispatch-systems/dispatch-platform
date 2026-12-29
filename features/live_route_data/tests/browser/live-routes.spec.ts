@@ -833,10 +833,7 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   // Opening a driver defaults to All scrolled straight to their current stop.
   await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
-  await page.setViewportSize({ width: 1100, height: 700 });
   await list.getByRole('button', { name: /^103 / }).click();
-  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
-  await page.setViewportSize({ width: 1280, height: 850 });
   await expect(allTab).toHaveAttribute('aria-pressed', 'true');
   await expect(tip(/^103 ·/)).toBeVisible();
   await expect(list.getByText('GRN 3318').first()).toBeVisible();
@@ -1022,7 +1019,10 @@ test('a driver click takes over the early read and frames deliveries without the
     );
     await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeVisible({ timeout: 500 });
   }).toPass({ timeout: 5000 });
+  await page.mouse.down();
+  await page.mouse.up();
   release();
+  await expect(list.getByRole('button', { name: /^1 / })).toHaveAttribute('aria-expanded', 'true');
   await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
   expect(reads).toEqual(['?assignment=1']);
@@ -1083,6 +1083,10 @@ test('the route map keeps same-building stops aligned across resizes, zooms and 
   await devonRow.click();
   const list = page.getByRole('region', { name: 'Driver stops' });
   const stopSearch = list.getByRole('searchbox', { name: 'Search stops' });
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await list.getByRole('button', { name: /^103 / }).click();
+  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 850 });
   // Both deliveries go to the same building. A pan, zoom or resize must never fan them out.
   await stopSearch.fill('#40');
   const sharedStreet = (await list

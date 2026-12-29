@@ -51,6 +51,7 @@ type Props = {
   overview?: FleetGroups;
   opening?: LiveMapStop[];
   openingStopId?: string;
+  chooseOpeningStop: (id: string) => void;
   partial: boolean;
   selectPoint: (point?: FleetPoint) => void;
   selectedPoint?: FleetPoint;
@@ -150,6 +151,7 @@ export const RouteMap = memo(function RouteMap({
   overview,
   opening: preliminary,
   openingStopId,
+  chooseOpeningStop,
   partial,
   selectPoint,
   selectedPoint,
@@ -222,6 +224,8 @@ export const RouteMap = memo(function RouteMap({
   const prepareRef = useRef(prepare);
   prepareRef.current = prepare;
   chooseDriverRef.current = chooseDriver;
+  const openingRef = useRef(chooseOpeningStop);
+  openingRef.current = chooseOpeningStop;
   const chooseStopRef = useRef(chooseStop);
   chooseStopRef.current = chooseStop;
 
@@ -436,6 +440,9 @@ export const RouteMap = memo(function RouteMap({
       if (record.kind === 'driver') chooseDriverRef.current(record.id);
       else if (record.point) pointRef.current(record.point);
       else if (record.stop) chooseStopRef.current(record.stop);
+      // An early pin has no parcel data. Resolve the selection by ID only when
+      // the authorized detail arrives and still contains that stop.
+      else if (record.kind === 'stop') openingRef.current(record.id);
     });
     scene.on('dblclick', (e) => {
       cancelPending();
