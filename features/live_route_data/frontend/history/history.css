@@ -348,7 +348,13 @@
 }
 /* Most pans are served from the local cache. Avoid a flash on every wheel step. */
 .md-atlas .md-loading {
+  pointer-events: none;
   animation: md-wait 150ms 250ms backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-atlas .md-loading {
+    animation: none;
+  }
 }
 @keyframes md-wait {
   from {

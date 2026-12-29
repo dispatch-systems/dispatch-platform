@@ -152,9 +152,12 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
     else if ('id' in item) {
       // A click on the map keeps that exact geographic point. Only explicit
       // shortcuts and search results may move to a different part of a cell.
-      focus(
-        item.center ? { center: item.center, zoom: 17.4 } : { center: cell(item.id), zoom: 13 },
-      );
+      if (item.center) focus({ center: item.center, zoom: 17.4 });
+      else if (layer === 'regions') focus({ center: cell(item.id), zoom: 13 });
+      else {
+        seek({ id: item.id, name: '' });
+        focus({ center: cell(item.id), zoom: 15.75 });
+      }
     } else if (item.code !== code) choose(item.code);
     else focus({ center: states[item.code]![2], zoom: Math.max(7, v.zoom + 1) });
   }

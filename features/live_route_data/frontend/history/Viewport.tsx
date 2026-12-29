@@ -85,8 +85,31 @@ function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecific
   base.sources = { streets: source };
   base.layers = base.layers.filter(
     (l) =>
-      l.id === 'background' || ('source' in l && l.source === 'streets' && l.id !== 'housenumber'),
+      l.id === 'background' ||
+      ('source' in l &&
+        l.source === 'streets' &&
+        l.id !== 'housenumber' &&
+        l.id !== 'place-country'),
   );
+  // Keep local city names through the handoff to street labels. The
+  // fleet's regional rank cutoff hides smaller cities even at city scale.
+  for (const layer of base.layers) {
+    if (layer.type === 'background') continue;
+    layer.minzoom = Math.max(4.7, layer.minzoom ?? 0);
+    if (layer.id === 'street-label') layer.minzoom = 10;
+    if (layer.id === 'place-city' && layer.type === 'symbol') {
+      layer.maxzoom = 13;
+      layer.filter = [
+        'all',
+        ['in', ['get', 'class'], ['literal', ['city', 'town']]],
+        [
+          '<=',
+          ['coalesce', ['to-number', ['get', 'rank']], 99],
+          ['step', ['zoom'], 5, 5.7, 10, 8.5, 16, 10.5, 99],
+        ],
+      ];
+    }
+  }
   return base;
 }
 export function Viewport({
@@ -109,6 +132,7 @@ export function Viewport({
   const map = useRef<MapLibreMap | null>(null);
   const [cut, wipe] = useState(50);
   const [failure, fail] = useState('');
+  const [preparing, setPreparing] = useState(true);
   const [retry, again] = useState(0);
   const draw = useRef<(p?: XY) => Hit | undefined>(() => undefined);
   const props = { choose, data, cut, destination, onGesture, loading, failed };
@@ -121,11 +145,16 @@ export function Viewport({
     const ctx = surface.getContext('2d')!;
     const dark = () => document.documentElement.dataset.theme === 'dark';
     let scene: MapLibreMap;
+    let source: VectorSourceSpecification | undefined =
+      basemap === 'sample'
+        ? { type: 'vector', tiles: ['survey-streets://{z}/{x}/{y}'], minzoom: 4, maxzoom: 14 }
+        : undefined;
     fail('');
+    setPreparing(true);
     try {
       scene = new MapLibreMap({
         container,
-        style: style(dark()),
+        style: style(dark(), source),
         attributionControl: false,
         dragRotate: false,
         pitchWithRotate: false,
@@ -143,7 +172,6 @@ export function Viewport({
     scene.touchZoomRotate.disableRotation();
     map.current = scene;
     const controller = new AbortController();
-    let source: VectorSourceSpecification | undefined;
     let band: Props['data']['layer'] | undefined;
     const sync = () => {
       const v = view(scene);
@@ -242,18 +270,8 @@ export function Viewport({
     // boundaries. Only a closer camera needs public streets.
     let requested = false;
     const streets = () => {
-      if (basemap === 'outline' || requested || scene.getZoom() < 4.7) return;
+      if (basemap !== 'live' || requested || scene.getZoom() < 4.7) return;
       requested = true;
-      if (basemap === 'sample') {
-        source = {
-          type: 'vector',
-          tiles: ['survey-streets://{z}/{x}/{y}'],
-          minzoom: 4,
-          maxzoom: 14,
-        };
-        theme();
-        return;
-      }
       void tileSource(false, controller.signal)
         .then((s) => {
           if (controller.signal.aborted) return;
@@ -265,6 +283,13 @@ export function Viewport({
         });
     };
     scene.on('zoom', streets);
+    scene.on('idle', () => {
+      if (!requested || source) setPreparing(false);
+    });
+    scene.on('error', (e: { sourceId?: string; error?: unknown }) => {
+      if (e.sourceId === 'streets' && e.error && !controller.signal.aborted)
+        fail('Streets unavailable');
+    });
     const resize = new ResizeObserver(() => {
       const old = scene.getCanvas().getBoundingClientRect();
       if (old.width === container.clientWidth && old.height === container.clientHeight) return;
@@ -297,7 +322,7 @@ export function Viewport({
     draw.current();
   }, [data, cut]);
   return (
-    <div className="md-map">
+    <div className="md-map" aria-busy={!failure && (preparing || loading)}>
       <div
         className="md-surface"
         ref={target}
@@ -305,7 +330,12 @@ export function Viewport({
         data-layer={data.layer}
         data-zoom={Math.floor(zoom)}
       />
-      <canvas ref={canvas} className="md-overlay" aria-hidden="true" />
+      <canvas
+        ref={canvas}
+        className="md-overlay"
+        aria-hidden="true"
+        hidden={preparing && !failure && zoom >= 5.4 && basemap !== 'outline'}
+      />
       {data.split && (
         <>
           <b className="md-start">{date(before)}</b>
@@ -347,6 +377,11 @@ export function Viewport({
           <Minus size={17} />
         </button>
       </div>
+      {preparing && !failure && !loading && !failed && zoom >= 5.4 && (
+        <span className="md-notice md-loading" role="status">
+          Loading map…
+        </span>
+      )}
       {failure && (
         <button className="md-notice" onClick={() => again((n) => n + 1)}>
           {failure} · Retry

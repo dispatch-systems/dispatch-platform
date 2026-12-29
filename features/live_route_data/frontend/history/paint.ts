@@ -245,6 +245,7 @@ export function paint(
         if (!prior[0] && !today[0]) continue;
         const size = layer === 'areas' ? scale : 0;
         const color = shade(metric, value);
+        let badge = false;
         const edge = dark ? '#152438' : '#ffffff';
         // Preserve the exact survey boundary without masking roads and
         // labels. At city scale the pill carries the solid legend color.
@@ -277,11 +278,14 @@ export function paint(
             ctx.stroke();
             ctx.fillStyle = ranges[metric].indexOf(color) > 2 ? '#ffffff' : '#142c42';
             ctx.fillText(label, x, y);
+            if (test && size > w)
+              badge = Math.abs(x - test[0]) <= w / 2 && Math.abs(y - test[1]) <= 12;
           }
           ctx.globalAlpha = alpha;
         }
         if (!test) continue;
-        if (size && Math.max(Math.abs(x - test[0]), Math.abs(y - test[1])) <= size / 2)
+        if (badge) hit = { id };
+        else if (size && Math.max(Math.abs(x - test[0]), Math.abs(y - test[1])) <= size / 2)
           hit = { id, center: [v.left + test[0] / scale, v.top + test[1] / scale] };
         else if (!size && Math.hypot(x - test[0], y - test[1]) <= 11) hit = { id };
       }
