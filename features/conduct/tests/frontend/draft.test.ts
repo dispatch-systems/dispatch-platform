@@ -159,15 +159,29 @@ test('a pending Final ends corrective action with one editable sentence, includi
 });
 
 test('a pending sentence follows untouched category wording and suggested tier changes', () => {
+  const start = { ...emptyDraft(overview.today), ...filled(overview.categories[0], context) };
+  const pending = chooseTier(start, { final: 'investigation' });
+  assert.equal(pending.plan, `Excessive Tardies plan. ${investigation}`);
+  const next = refill(pending, filledOf(start), filled(overview.categories[1], context));
+  assert.equal(next.draft.plan, `Vehicle Damage plan. ${investigation}`);
+  const lower = refill(
+    next.draft,
+    next.before,
+    filled(overview.categories[0], { standing: 'verbal', earlier: [] }),
+  );
+  assert.equal(lower.draft.plan, 'Excessive Tardies plan.');
+});
+
+test('a Final chosen before the category stays pending as the form fills in', () => {
   const start = emptyDraft(overview.today);
   const pending = chooseTier(start, { tier: 'final', final: 'investigation' });
   assert.equal(pending.plan, investigation);
-  const first = refill(pending, filledOf(start), filled(overview.categories[0], context));
+  const first = refill(
+    pending,
+    filledOf(start),
+    filled(overview.categories[0], { standing: null, earlier: [] }),
+  );
   assert.equal(first.draft.plan, `Excessive Tardies plan. ${investigation}`);
-  const next = refill(first.draft, first.before, filled(overview.categories[1], context));
-  assert.equal(next.draft.plan, `Vehicle Damage plan. ${investigation}`);
-  const lower = refill(next.draft, next.before, { ...next.before, tier: 'written' });
-  assert.equal(lower.draft.plan, 'Vehicle Damage plan.');
 });
 
 test('editing a saved pending Final leaves it as written until the choice changes', () => {
