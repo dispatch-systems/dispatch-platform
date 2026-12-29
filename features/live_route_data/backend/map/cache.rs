@@ -6,7 +6,7 @@
 //! bounded entry count) and zero disk growth. Multiple dashboard viewers read concurrently
 //! through an `RwLock` without blocking behind Cortex fetches.
 use super::{
-    shape::{Readiness, StopTaskRef},
+    shape::{Driver, Readiness, StopTaskRef},
     updates::Comparison,
 };
 use crate::api::types::{LiveParcelDetails, LiveStop, LiveStopDetails};
@@ -124,6 +124,7 @@ impl State {
 
 #[derive(Default)]
 pub(super) struct ShiftCache {
+    pub(super) protection: super::retry::Protection,
     state: RwLock<State>,
 }
 
@@ -452,6 +453,43 @@ enum Progress {
         retry: Instant,
     },
     Complete,
+}
+
+impl Driver {
+    /// A delivery can finish while Cortex is unavailable. Keep its unanswered
+    /// lookup only if the new itinerary still assigns it to this same document.
+    pub(super) fn remember_route(&self, route: &RouteTaskIndex, shift: &ShiftCache) {
+        let active = self.shown.total > self.shown.completed;
+        let tasks = || route.stops.values().flatten();
+        // A pickup and a delivery can share a trId. Prefer delivery for early
+        // tote capture. Pickup notes are still available on demand.
+        let drops: HashSet<_> = tasks()
+            .filter_map(|t| t.query.as_ref())
+            .filter(|q| q.task_type == "DROP_OFF")
+            .map(|q| &q.tr_id)
+            .collect();
+        let pending = {
+            let work = self.enrichment.remaining.lock().expect("unfinished tasks");
+            let previous: HashSet<_> = work
+                .iter()
+                .filter(|(id, _)| Some(id) == route.rms_route_id.as_ref())
+                .flat_map(|(_, tasks)| tasks.iter().filter_map(|t| t.query.as_ref()))
+                .collect();
+            tasks()
+                .filter(|t| {
+                    t.query.as_ref().is_some_and(|q| {
+                        previous.contains(q)
+                            || (active
+                                && !t.delivered
+                                && (q.task_type != "PICK_UP" || !drops.contains(&q.tr_id)))
+                    })
+                })
+                .cloned()
+                .collect()
+        };
+        self.enrichment
+            .remember(route.rms_route_id.clone(), pending, self.readiness, shift);
+    }
 }
 
 impl Enrichment {

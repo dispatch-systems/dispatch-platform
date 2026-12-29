@@ -73,7 +73,6 @@ struct Scan {
 struct Roster {
     contributions: Option<std::path::PathBuf>,
     day: Weak<Day>,
-    protection: Arc<retry::Protection>,
     server: Weak<State>,
     request: Request,
     revision: i64,
@@ -162,7 +161,6 @@ impl Publication {
                         .join(crypto::sha(&lists.scope.station))
                 }),
                 day: Arc::downgrade(day),
-                protection: Arc::default(),
                 server: Arc::downgrade(&reading.state),
                 request,
                 revision,
@@ -593,38 +591,11 @@ impl Roster {
             .insert(itinerary_id.clone(), route.clone())
             .is_none();
         // The newest full read supersedes a partial plan, including equal-size rescues.
-        if let Some(driver) = self.driver(itinerary_id)
-            && let Some((rms, tasks)) = self.pending_tasks(itinerary_id)
-        {
-            driver
-                .enrichment
-                .remember(rms, tasks, driver.readiness, &self.shift);
+        if let Some(driver) = self.driver(itinerary_id) {
+            driver.remember_route(&route, &self.shift);
         }
         self.cache_detail(&detail, route, read, first);
         detail
-    }
-
-    fn pending_tasks(&self, id: &str) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
-        let index = self.route_tasks.lock().expect("live route tasks");
-        let route = index.get(id)?;
-        let tasks = || route.stops.values().flatten();
-        // A pickup and a delivery can have the same trId. Prefer the delivery for
-        // early tote capture. A pickup's own notes are still available on demand.
-        let drops: std::collections::HashSet<_> = tasks()
-            .filter_map(|t| t.query.as_ref())
-            .filter(|q| q.task_type == "DROP_OFF")
-            .map(|q| &q.tr_id)
-            .collect();
-        let pending = tasks()
-            .filter(|t| {
-                !t.delivered
-                    && t.query
-                        .as_ref()
-                        .is_some_and(|q| q.task_type != "PICK_UP" || !drops.contains(&q.tr_id))
-            })
-            .cloned()
-            .collect();
-        Some((route.rms_route_id.clone(), pending))
     }
 
     fn has_route_index(&self, itinerary_id: &str) -> bool {
@@ -712,6 +683,7 @@ impl Roster {
         } else {
             let native = selected.native.as_mut().ok_or_else(unavailable)?;
             match self
+                .shift
                 .protection
                 .itineraries
                 .run(
@@ -774,10 +746,12 @@ impl Roster {
         for chunk in batches(&missing_tasks) {
             let driver = self.driver(route_id).ok_or_else(missing)?;
             let details = match self
+                .shift
                 .protection
                 .tasks
-                .run(
+                .batch(
                     &driver.enrichment,
+                    retry::Batch::Stop(chunk.len()),
                     native.read_task_details(&self.scope, check, rms_route_id, chunk, until),
                 )
                 .await

@@ -238,6 +238,16 @@ the dashboard read cache or browser.
   30 seconds pause that endpoint for 15 seconds. In-flight network timeouts count.
   Admission waits and viewer cancellation do not. Success or an invalid response
   resets the sequence. The next demand after the pause tests recovery.
+  A delivery completed during that wait keeps its pending task lookup while
+  it remains on the same load and RMS route. A fresh itinerary removes work
+  for parcels no longer assigned to it.
+  Background task probes prefer loads without recent failures, then the oldest
+  retry. During an outage they wait 30 seconds between the first probes,
+  then one minute and at most two minutes. A stop opened by a dispatcher
+  still uses the 15-second pause. A successful task reply clears both delays.
+  Live counters record failed task batches, their total requested items,
+  distinct affected loads per interval, load recoveries and task HTTP errors.
+  These counts contain no parcel or driver identifiers.
   A rejected session stops detail work until the next successful list publication.
 - `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
   for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.

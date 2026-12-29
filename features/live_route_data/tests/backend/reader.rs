@@ -281,6 +281,42 @@ async fn a_stalled_itinerary_counts_as_a_provider_failure_before_the_map_deadlin
 }
 
 #[tokio::test]
+async fn task_errors_are_distinguished_from_a_failing_location_service() {
+    let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
+    let (mut reader, server) = native(vec![
+        response(200, None, key),
+        response(500, None, ""),
+        response(503, None, ""),
+    ])
+    .await;
+    let traffic = routes::Traffic::default();
+    reader.measure_into(&traffic);
+    let scope = routes::fixture(&request()).unwrap().lists.scope;
+    let query = routes::TaskDetailQuery {
+        tr_id: "ref-1".into(),
+        task_type: "DROP_OFF".into(),
+    };
+    let until = Instant::now() + Duration::from_secs(10);
+    assert!(matches!(
+        reader
+            .read_task_details(&scope, &authorized, "route-1", &[query], until)
+            .await,
+        Err(Failure::Unavailable(_))
+    ));
+    assert!(
+        reader
+            .read_locations(&scope, &authorized, &["driver-1".into(), "driver-2".into()])
+            .await
+            .is_err()
+    );
+    let counts: BTreeMap<_, _> = traffic.take().into_iter().collect();
+    assert_eq!(counts["native_failures"], 2);
+    assert_eq!(counts["task_http_500"], 1);
+    assert_eq!(counts["task_other_5xx"], 0);
+    server.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_gps_failure_and_recovery_are_counted_once_across_intervals() {
     let key = r#"{"hmacSession":{"sessionKey":"fixture","sessionId":"key"}}"#;
     let valid = r#"{"transportersLocation":[]}"#;

@@ -195,6 +195,7 @@ impl Roster {
         let gps = self.gps.get_mut().expect("live GPS");
         gps.apply_lists(fixes, self.updated, now);
         let mut counts = self.shift.health();
+        counts.extend(self.shift.protection.tasks.counts());
         let mut fixes = 0;
         let mut oldest = 0;
         let mut age = 0;
@@ -225,7 +226,6 @@ impl Roster {
         // Give a different connection or station its own cache. Late responses
         // from the old scope then have nowhere to write into the new one.
         self.shift = previous.shift.clone();
-        self.protection = previous.protection.clone();
         let assignments: HashMap<_, _> = previous.drivers.iter().map(|d| (d.id(), d)).collect();
         let old = previous.gps.lock().expect("previous GPS");
         let gps = self.gps.get_mut().expect("live GPS");
