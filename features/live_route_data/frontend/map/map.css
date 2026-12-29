@@ -8,7 +8,7 @@
   container: lr-map / inline-size;
 }
 [data-theme='dark'] .lr-map {
-  background: #1e2b3c;
+  background: #202933;
 }
 .lr-map-target {
   position: absolute;

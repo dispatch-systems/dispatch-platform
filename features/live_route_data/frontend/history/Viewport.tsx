@@ -81,7 +81,7 @@ function style(dark: boolean, source?: VectorSourceSpecification): StyleSpecific
         },
       ],
     };
-  const base = streetStyle(dark, source);
+  const base = streetStyle(dark ? 'dark' : 'light', source);
   // Only streets. Survey numbers must be from the selected publication.
   base.sources = { streets: source };
   base.layers = base.layers.filter(
