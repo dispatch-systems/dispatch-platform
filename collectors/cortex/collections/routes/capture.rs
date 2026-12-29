@@ -339,22 +339,53 @@ pub(super) struct Outline {
     details: OutlineDetails,
 }
 #[derive(Deserialize)]
-struct OutlineDetails {
+struct OutlineDetails<Id = Value, Field = Value, Stops = Vec<OutlineStop>> {
     #[serde(rename = "itineraryId")]
-    itinerary: Value,
+    itinerary: Id,
     #[serde(rename = "transporterId")]
-    transporter: Value,
+    transporter: Id,
     #[serde(default, rename = "companyId")]
-    provider: Value,
+    provider: Field,
     #[serde(default, rename = "serviceAreaId")]
-    area: Value,
+    area: Field,
     #[serde(default, rename = "localDate")]
-    date: Value,
-    stops: Option<Vec<OutlineStop>>,
+    date: Field,
+    stops: Option<Stops>,
 }
 #[derive(Deserialize)]
 struct OutlineStop {
     tasks: Option<Vec<serde::de::IgnoredAny>>,
+}
+
+/// Native reads validate several itineraries at once. Keep only the current
+/// stop. Its ignored tasks are zero-sized, so counting them allocates no buffer.
+struct CheckedStops;
+impl<'de> Deserialize<'de> for CheckedStops {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> std::result::Result<Self, D::Error> {
+        struct Stops;
+        impl<'de> serde::de::Visitor<'de> for Stops {
+            type Value = CheckedStops;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an array of stops")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<CheckedStops, A::Error> {
+                let mut stops = 0;
+                let mut tasks = 0;
+                while let Some(stop) = seq.next_element::<OutlineStop>()? {
+                    stops += 1;
+                    tasks += stop.tasks.map_or(0, |items| items.len());
+                    if stops > MAX_STOPS || tasks > MAX_TASKS {
+                        return Err(serde::de::Error::custom("itinerary exceeds its limits"));
+                    }
+                }
+                Ok(CheckedStops)
+            }
+        }
+        de.deserialize_seq(Stops)
+    }
 }
 
 /// Serde also reads a struct from an array in field order. The archive reader needs
@@ -384,10 +415,12 @@ impl Outline {
         #[derive(Deserialize)]
         struct Archive {
             #[serde(rename = "itineraryDetails")]
-            details: Object<OutlineDetails>,
+            details: Object<OutlineDetails<String, serde::de::IgnoredAny, CheckedStops>>,
         }
-        serde_json::from_str::<Object<Archive>>(text)
-            .is_ok_and(|Object(read)| read.details.0.validate(id, transporter, None).is_ok())
+        serde_json::from_str::<Object<Archive>>(text).is_ok_and(|Object(read)| {
+            let Object(details) = read.details;
+            details.itinerary == id && details.transporter == transporter
+        })
     }
     /// A route file always belongs to the listed pair. A single route read outside
     /// a collection must also agree with the live list wherever it names its scope.

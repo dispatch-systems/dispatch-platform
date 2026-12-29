@@ -126,6 +126,27 @@ fn a_job_carries_a_capture_compressed_and_it_reads_as_it_was() {
 }
 
 #[test]
+fn native_itineraries_accept_the_limits_and_count_tasks_across_stops() {
+    use crate::routes::capture::{MAX_STOPS, MAX_TASKS, Outline};
+    let accepted = |stops: &[serde_json::Value]| {
+        let text = json!({"itineraryDetails":{
+            "itineraryId":"route", "transporterId":"driver", "stops":stops
+        }})
+        .to_string();
+        Outline::for_archive(&text, "route", "driver")
+    };
+    let mut stops = vec![json!({}); MAX_STOPS];
+    stops[0] = json!({"tasks":vec![0; MAX_TASKS - 1]});
+    stops[1] = json!({"tasks":[1]});
+    assert!(accepted(&stops));
+    stops.push(json!({}));
+    assert!(!accepted(&stops));
+    stops.truncate(2);
+    stops[1] = json!({"tasks":[1, 2]});
+    assert!(!accepted(&stops));
+}
+
+#[test]
 fn aggregate_response_bytes_stop_at_the_daily_limit() {
     let chunk = MAX_CAPTURE_BYTES / MAX_ITINERARIES;
     let mut total = 0;
