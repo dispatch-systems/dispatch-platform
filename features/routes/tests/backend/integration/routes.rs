@@ -152,13 +152,17 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
     ] {
         list["transporters"][0]["lastLocation"] = point.clone();
     }
+    // The spelling of fields the adapter doesn't know must survive the location edit too.
+    let unknown = r#""future": { "value": 1.23000, "label": "\u0061" }, "#;
     for (index, item) in capture.itineraries.iter_mut().enumerate() {
         let mut body: Value = serde_json::from_str(&item.detail.text().unwrap()).unwrap();
         body["transporters"][0]["lastLocation"] = point.clone();
+        let mut text = body.to_string();
+        text.insert_str(1, unknown);
         item.detail = if index == 0 {
-            sent(&body.to_string())
+            sent(&text)
         } else {
-            Compressed::of_text(&body.to_string()).unwrap()
+            Compressed::of_text(&text).unwrap()
         };
     }
     let job = publish(&state, &db, &id, "first", "2026-09-25", &capture).await;
@@ -249,10 +253,9 @@ async fn a_day_is_published_into_normalized_rows_with_its_raw_responses() {
         expected.lists.route_summaries
     );
     for item in expected.itineraries {
-        assert_eq!(
-            text(&format!("itinerary:{}", item.id)),
-            item.detail.text().unwrap()
-        );
+        let mut original = item.detail.text().unwrap();
+        original.insert_str(1, unknown);
+        assert_eq!(text(&format!("itinerary:{}", item.id)), original);
     }
     // The views read the publication and its drivers.
     let days = db.route_days(&id).unwrap();

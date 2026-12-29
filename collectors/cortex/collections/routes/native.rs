@@ -15,7 +15,7 @@
 //! read whole, both lists and every itinerary, or not at all; a reader that needs less of it
 //! asks for its lists alone, or for some of its itineraries.
 use super::capture::{
-    Capture, Compressed, Encoding, ItineraryCapture, Lists, MAX_BODY, Mode, Request,
+    Capture, Compressed, Encoding, ItineraryCapture, Lists, MAX_BODY, Mode, Outline, Request,
     itineraries_listed,
 };
 use super::protocol::{
@@ -109,7 +109,7 @@ pub enum Failure {
     /// Cortex did not answer every read, or answered what the day cannot be read from; the
     /// error says which.
     Unavailable(Error),
-    /// What was asked for was read whole, and failed the collection's checks.
+    /// A response or the assembled day failed the collection's checks.
     Invalid,
 }
 impl From<Error> for Failure {
@@ -268,7 +268,8 @@ async fn decoded<T: Send + 'static>(
 async fn detail(
     wire: Wire,
     limit: usize,
-    check: impl FnOnce(&str) -> Result<()> + Send + 'static,
+    pack: fn(&str) -> Result<Compressed>,
+    check: impl FnOnce(&str) -> std::result::Result<(), Failure> + Send + 'static,
 ) -> std::result::Result<Compressed, Failure> {
     tokio::task::spawn_blocking(move || -> std::result::Result<Compressed, Failure> {
         let (text, gzip) = wire.into_parts(limit)?;
@@ -279,7 +280,7 @@ async fn detail(
                 body,
                 bytes: text.len(),
             },
-            None => Compressed::of_text(&text)?,
+            None => pack(&text)?,
         })
     })
     .await
@@ -458,7 +459,7 @@ impl Native {
             .is_some_and(|throttle| throttle.gate.cooldown().is_some())
     }
     /// The day `scope` names as `mode` reads it, whole: both lists and every itinerary they
-    /// name, each its driver's. Its caller has it `Capture::checked`.
+    /// name, each checked as it arrives. Its caller checks the assembled day.
     pub(super) async fn read(
         &mut self,
         scope: &Scope,
@@ -520,8 +521,8 @@ impl Native {
                 let wire = reading.itinerary_wire(&pair.0, MAX_BODY).await?;
                 let scope = reading.scope.clone();
                 let (id, transporter) = pair.clone();
-                let detail = detail(wire, MAX_BODY, move |text| {
-                    super::capture::Outline::check(text, &id, &transporter, Some(&scope))
+                let detail = detail(wire, MAX_BODY, Compressed::temporary, move |text| {
+                    Outline::check(text, &id, &transporter, Some(&scope)).map_err(Into::into)
                 })
                 .await?;
                 Ok(ItineraryCapture {
@@ -907,12 +908,29 @@ impl Reading<'_> {
     ) -> std::result::Result<Compressed, Failure> {
         let wire = self.itinerary_wire(id, limit).await?;
         let (id, transporter) = (id.clone(), transporter.clone());
-        detail(wire, limit, move |text| {
+        let owner = |text: &str, id: &str, transporter: &str| {
             ensure(
-                owned_by(text, &id, &transporter),
+                owned_by(text, id, transporter),
                 "routes_scope_mismatch",
                 502,
             )
+            .map_err(Failure::from)
+        };
+        // Selected itineraries go to the meal reader, which checks its own evidence.
+        if self.wanted.is_some() {
+            return detail(wire, limit, Compressed::temporary, move |text| {
+                owner(text, &id, &transporter)
+            })
+            .await;
+        }
+        detail(wire, limit, Compressed::of_text, move |text| {
+            // Check the whole outline while the body is decoded and still pending. Only
+            // on failure distinguish a wrong owner from a malformed response as before.
+            if !Outline::for_archive(text, &id, &transporter) {
+                owner(text, &id, &transporter)?;
+                return Err(Failure::Invalid);
+            }
+            Ok(())
         })
         .await
     }

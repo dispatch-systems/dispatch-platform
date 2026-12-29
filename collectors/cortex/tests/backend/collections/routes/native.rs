@@ -67,12 +67,18 @@ enum Plays {
     SignInPage,
     /// The list answered is not one.
     MalformedList,
+    /// The reader's scope is for another station than the job requested.
+    WrongStation,
     /// The second itinerary never answers.
     ItineraryDown,
     /// The second itinerary is answered with the first's.
     WrongItinerary,
-    /// The second itinerary is its driver's, but not one the collection keeps.
-    UncheckedItinerary,
+    /// The second itinerary is its driver's, but its stops are malformed.
+    MalformedItinerary {
+        persistent: bool,
+    },
+    /// Matching IDs in a positional array, which the archive cannot read as a detail object.
+    PositionalItinerary,
     /// One itinerary asks for a cooldown once, then answers normally.
     ThrottledOnce,
     /// That itinerary remains throttled after retrying.
@@ -335,7 +341,13 @@ impl Stand {
                     Plays::WrongItinerary if index == 1 => {
                         self.day.itineraries[0].detail.text().unwrap()
                     }
-                    Plays::UncheckedItinerary if index == 1 => {
+                    Plays::PositionalItinerary if index == 1 && times == 1 => json!({
+                        "itineraryDetails": [id, "driver-2", COMPANY, AREA, "2026-09-25", []]
+                    })
+                    .to_string(),
+                    Plays::MalformedItinerary { persistent }
+                        if index == 1 && (persistent || times == 1) =>
+                    {
                         let mut detail: Value =
                             serde_json::from_str(&self.day.itineraries[1].detail.text().unwrap())
                                 .unwrap();
@@ -431,9 +443,13 @@ async fn answer(State(stand): State<Arc<Stand>>, request: Asked) -> Response<Bod
 /// A stand-in playing `plays`, and the session a browser signed in to it with.
 async fn stand_in(plays: Plays) -> (Arc<Stand>, SignedIn) {
     let (listener, origin) = listen().await;
+    let mut day = fixture(&request()).unwrap();
+    if matches!(plays, Plays::WrongStation) {
+        day.lists.scope.station = "TST2".into();
+    }
     let stand = Arc::new(Stand {
         plays,
-        day: fixture(&request()).unwrap(),
+        day,
         keys: Mutex::default(),
         pages: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
@@ -613,23 +629,68 @@ async fn job_reads(
 
 #[tokio::test]
 async fn a_day_a_job_reads_natively_is_kept_once_checked() {
-    let (day, method, fallback) = job_reads(&stand_in(Plays::FlakyItinerary).await).await;
-    day.unwrap().unwrap().validate(&request()).unwrap();
-    assert_eq!((method.as_deref(), fallback), (Some("routes_native"), None));
+    for plays in [
+        Plays::FlakyItinerary,
+        Plays::MalformedItinerary { persistent: false },
+        Plays::PositionalItinerary,
+    ] {
+        let site = stand_in(plays).await;
+        let (day, method, fallback) = job_reads(&site).await;
+        assert_eq!(
+            (method.as_deref(), fallback),
+            (Some("routes_native"), None),
+            "{plays:?}"
+        );
+        let day = day.unwrap().unwrap();
+        day.validate(&request()).unwrap();
+        let stand = site.0;
+        // Two lists, both itineraries and only the failed itinerary a second time.
+        assert_eq!(stand.reads.load(Ordering::SeqCst), 5);
+        assert_eq!(stand.asked("itinerary-1"), 1);
+        assert_eq!(stand.asked("itinerary-2"), 2);
+        assert_eq!(
+            day.itineraries[1].detail.text().unwrap(),
+            stand.day.itineraries[1].detail.text().unwrap()
+        );
+    }
     // Otherwise its metrics say why: as the reader names it, or a day read whole that fails the
     // checks.
     for (plays, why) in [
         (Plays::NoKey, "routes_native_no_key"),
-        (Plays::UncheckedItinerary, "routes_native_invalid"),
+        (Plays::WrongStation, "routes_native_invalid"),
+        (
+            Plays::MalformedItinerary { persistent: true },
+            "routes_native_invalid",
+        ),
     ] {
-        let (day, method, fallback) = job_reads(&stand_in(plays).await).await;
+        let site = stand_in(plays).await;
+        let (day, method, fallback) = job_reads(&site).await;
         assert!(day.unwrap().is_none(), "{plays:?}");
+        if matches!(plays, Plays::MalformedItinerary { .. }) {
+            assert_eq!(site.0.asked("itinerary-1"), 1);
+            assert_eq!(site.0.asked("itinerary-2"), 2);
+        }
         assert_eq!(
             (method, fallback.as_deref()),
             (None, Some(why)),
             "{plays:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_selected_itinerary_leaves_the_evidence_check_to_the_meal_reader() {
+    let (stand, session) = stand_in(Plays::MalformedItinerary { persistent: true }).await;
+    let scope = &stand.day.lists.scope;
+    let selected = |_: &Value| Ok(vec![("itinerary-2".to_owned(), "driver-2".to_owned())]);
+    let read = Native::new(&session)
+        .unwrap()
+        .read_some(scope, &authorized, &selected)
+        .await
+        .unwrap();
+    assert_eq!(stand.asked("itinerary-2"), 1);
+    let body: Value = serde_json::from_str(&read[0].detail.text().unwrap()).unwrap();
+    assert_eq!(body["itineraryDetails"]["stops"], "none");
 }
 
 // The next read of the job, and the job after it, sign in with the cookie Cortex set last.

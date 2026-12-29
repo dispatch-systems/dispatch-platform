@@ -24,8 +24,16 @@ fn sent(text: &str) -> Compressed {
 
 #[test]
 fn a_response_reads_as_its_text_however_it_is_compressed_and_only_whole() {
-    let text = r#"{"itineraryDetails":{"stops":[]}}"#;
-    for held in [Compressed::of_text(text).unwrap(), sent(text)] {
+    let stops: Vec<_> = (1..=120)
+        .map(|i| json!({"stopId":format!("stop-{i}"),"tasks":[{"taskId":format!("task-{i}")}]}))
+        .collect();
+    let text = &*json!({"itineraryDetails":{"stops":stops}}).to_string();
+    let previous = Compressed {
+        encoding: Encoding::Zstd,
+        body: zstd::bulk::compress(text.as_bytes(), 9).unwrap(),
+        bytes: text.len(),
+    };
+    for held in [Compressed::of_text(text).unwrap(), previous, sent(text)] {
         assert_eq!(held.text().unwrap(), text);
         let packed = held.clone().packed().unwrap();
         assert_eq!(
