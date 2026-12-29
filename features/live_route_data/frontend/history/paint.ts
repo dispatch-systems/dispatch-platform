@@ -140,7 +140,7 @@ export function paint(
         : layer === 'regions'
           ? ramp(12, 10.5)
           : layer === 'areas'
-            ? ramp(15.5, 14.4) * ramp(9.5, 10.5)
+            ? ramp(15.9, 15) * ramp(9.5, 10.5)
             : ramp(14.2, 15));
   if (alpha <= 0) return;
   let hit: Hit | undefined;
@@ -149,9 +149,11 @@ export function paint(
     ctx.globalAlpha = alpha;
     const cut = (width * data.cut) / 100;
     const test = pointer && (!data.split || old === pointer[0] < cut) ? pointer : undefined;
+    const left = data.split && !old ? cut : 0;
+    const right = data.split && old ? cut : width;
     if (data.split) {
       ctx.beginPath();
-      ctx.rect(old ? 0 : cut, 0, old ? cut : width - cut, height);
+      ctx.rect(left, 0, right - left, height);
       ctx.clip();
     }
     const names = labels(ctx);
@@ -329,20 +331,25 @@ export function paint(
             }
         });
       const captions: [string, number, number, string, boolean][] = [];
+      // Roofs are grouped by tile. Project its origin just once per frame
+      // and skip roofs outside this half of the comparison before drawing.
       let last = -1;
+      let originX = 0,
+        originY = 0;
+      const margin = scale / 8;
       ctx.save();
       for (const item of buildings) {
         const { roof, id, prior, today } = item;
         const info = old ? prior : today;
         if (!info && metric !== 'Changes' && !data.split) continue;
-        const [x, y] = project(v, cell(id, roof[1], roof[2]));
-        if (x < -scale / 8 || y < -scale / 8 || x > width + scale / 8 || y > height + scale / 8)
-          continue;
         if (last !== id) {
-          const [l, t] = project(v, cell(id, 0, 0));
-          ctx.setTransform(unit * ratio, 0, 0, unit * ratio, l * ratio, t * ratio);
+          [originX, originY] = project(v, cell(id, 0, 0));
+          ctx.setTransform(unit * ratio, 0, 0, unit * ratio, originX * ratio, originY * ratio);
           last = id;
         }
+        const x = originX + roof[1] * unit;
+        const y = originY + roof[2] * unit;
+        if (x < left - margin || y < -margin || x > right + margin || y > height + margin) continue;
         const outline = path(roof, roof[0]),
           active = selected?.roof === roof;
         ctx.fillStyle = shadeRoof(metric, item, info);
@@ -352,7 +359,14 @@ export function paint(
         ctx.stroke(outline);
         if (test && ctx.isPointInPath(outline, test[0] * ratio, test[1] * ratio, 'evenodd'))
           hit = { building: item };
-        if (info?.[1] && (active || v.zoom >= 16.6) && x > 0 && x < width && y > 0 && y < height) {
+        if (
+          info?.[1] &&
+          (active || v.zoom >= 16.6) &&
+          x > left + 5 &&
+          x < right - 5 &&
+          y > 6 &&
+          y < height - 6
+        ) {
           const args: [string, number, number, string, boolean] = [
             info[1],
             x,

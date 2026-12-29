@@ -34,7 +34,25 @@ function merge(previous: Area[], now: Area[], before: string, after: string): Ce
   return [...groups.values()];
 }
 
-export function useSurveyMap(v: Frame, period: Period, fixture: boolean, compare: boolean) {
+function measured(tiles: Map<number, Block> | undefined, before: string, after: string) {
+  const items: Building[] = [];
+  tiles?.forEach((block, id) => {
+    for (const roof of block.roofs) {
+      const prior = at(roof, before)?.[1],
+        today = at(roof, after)?.[1];
+      if (today || prior) items.push({ id, roof, prior, today, delta: change(prior, today) });
+    }
+  });
+  return items;
+}
+
+export function useSurveyMap(
+  v: Frame,
+  period: Period,
+  fixture: boolean,
+  compare: boolean,
+  target?: number,
+) {
   const { layer, query } = viewport(v);
   const { days, start, end } = period;
   const before = days[start]!.day,
@@ -45,7 +63,10 @@ export function useSurveyMap(v: Frame, period: Period, fixture: boolean, compare
   const areas = useCells(
     !fixture && layer === 'areas' ? query + '&from=' + before + '&to=' + after : '',
   );
-  const blocks = useBlocks(!fixture && layer === 'buildings' ? query : '');
+  const blocks = useBlocks(
+    !fixture && layer === 'buildings' ? query : '',
+    fixture ? undefined : target,
+  );
   const sample = useMemo(
     () => (fixture ? codes.map((state) => ({ ...sampleArea(state, days), state })) : []),
     [fixture, days],
@@ -85,17 +106,17 @@ export function useSurveyMap(v: Frame, period: Period, fixture: boolean, compare
     if (layer !== 'areas') return [];
     return areas.data ?? ids.map((a): Cell => [a.id, totals(a, before), totals(a, after)]);
   }, [layer, current.data, prior.data, sample, before, after, areas.data, ids, fixture, compare]);
-  const buildings = useMemo(() => {
-    const items: Building[] = [];
-    tiles?.forEach((block, id) => {
-      for (const roof of block.roofs) {
-        const prior = at(roof, before)?.[1],
-          today = at(roof, after)?.[1];
-        if (today || prior) items.push({ id, roof, prior, today, delta: change(prior, today) });
-      }
-    });
-    return items;
-  }, [tiles, before, after]);
+  const buildings = useMemo(() => measured(tiles, before, after), [tiles, before, after]);
+  const destination = useMemo(() => {
+    if (target === undefined) return;
+    if (tiles?.has(target)) return buildings;
+    if (fixture) {
+      const spot = sample.find((area) => area.id === target);
+      if (spot)
+        return measured(new Map([[target, sampleBlock(codes.indexOf(spot.state))]]), before, after);
+    }
+    if (blocks.shortcut.data) return measured(blocks.shortcut.data, before, after);
+  }, [target, tiles, buildings, fixture, sample, blocks.shortcut.data, before, after]);
   const inView = useMemo(
     () =>
       buildings.filter(({ id, roof }) => {
@@ -118,6 +139,8 @@ export function useSurveyMap(v: Frame, period: Period, fixture: boolean, compare
     tiles,
     points,
     buildings,
+    destination,
+    shortcut: blocks.shortcut,
     inView,
     loading: reads.some((r) => r.loading),
     failure,

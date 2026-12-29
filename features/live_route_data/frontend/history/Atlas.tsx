@@ -53,8 +53,16 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
     () => Object.fromEntries(codes.map((k) => [k, compare(days, k, start, end)])),
     [days, start, end],
   );
-  const data = useSurveyMap(v, period, fixture, changes || split);
+  const openingTile = pending && pending === opening.current;
+  const data = useSurveyMap(
+    v,
+    period,
+    fixture,
+    changes || split,
+    openingTile ? undefined : pending?.id,
+  );
   const { layer, tiles, points, buildings, inView, failure, loading } = data;
+  const destination = openingTile && tiles?.has(pending.id) ? buildings : data.destination;
   const street = layer === 'buildings';
   const current =
     selected && inView.find((b) => b.id === selected.id && b.roof[0] === selected.roof[0]);
@@ -94,22 +102,21 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
     if (id === undefined) return;
     request('');
     seek({ id, name: '' });
-    focus({ center: cell(id), zoom: 15.5 });
   }, [first.data, fixture, jump]);
-  useEffect(() => {
-    if (!pending || !tiles?.has(pending.id)) return;
+  useLayoutEffect(() => {
+    if (!pending || !destination) return;
     if (!pending.number) {
       seek(undefined);
       focus({
-        center: neighborhood(buildings, pending.id),
+        center: neighborhood(destination, pending.id),
         zoom: 17.4,
-        instant: pending === opening.current,
+        instant: openingTile,
       });
       return;
     }
     const exact = (s?: string) =>
       s?.toLowerCase() === (pending.number + ' ' + pending.name).toLowerCase();
-    const matches = buildings.filter(
+    const matches = destination.filter(
       (b) => b.id === pending.id && (exact(b.today?.[2]) || exact(b.prior?.[2])),
     );
     const match = matches.length === 1 ? matches[0] : undefined;
@@ -118,7 +125,7 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
       seek(undefined);
       focus({ center: cell(match.id, match.roof[1], match.roof[2]), zoom: 18.5 });
     }
-  }, [buildings, pending, tiles]);
+  }, [destination, pending, openingTile]);
   useEffect(() => {
     const changed = () => fill(document.fullscreenElement === panel.current);
     const key = (e: KeyboardEvent) => {
@@ -147,6 +154,7 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
     seek(undefined);
     browse(false);
     select(undefined);
+    request('');
     if (!item) return;
     if ('building' in item) select(item.building);
     else if ('id' in item) {
@@ -154,20 +162,16 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
       // shortcuts and search results may move to a different part of a cell.
       if (item.center) focus({ center: item.center, zoom: 17.4 });
       else if (layer === 'regions') focus({ center: cell(item.id), zoom: 13 });
-      else {
-        seek({ id: item.id, name: '' });
-        focus({ center: cell(item.id), zoom: 15.75 });
-      }
+      else seek({ id: item.id, name: '' });
     } else if (item.code !== code) choose(item.code);
     else focus({ center: states[item.code]![2], zoom: Math.max(7, v.zoom + 1) });
   }
   function reset() {
     hit();
-    request('');
     choose('');
     focus({ code: '' });
   }
-  const error = failure || first.error;
+  const error = failure ?? [first, data.shortcut].find((read) => read.error || read.paused);
   const unavailable =
     !error && !loading && ((street && !tiles?.size) || (layer === 'areas' && !points.length));
   const action = full ? 'Exit full screen' : 'Full screen';
@@ -179,15 +183,19 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
           go={(p) => {
             hit();
             seek(p);
-            focus({ center: cell(p.id), zoom: p.number ? 16 : 15.5 });
           }}
         />
         {full && <Dates period={period} />}
         <div className="md-tools-right">
           {code && !street && !!stats.n && (
-            <button className="md-action" onClick={() => request(code)}>
+            <button
+              className="md-action md-view"
+              aria-label="View buildings"
+              title="View buildings"
+              onClick={() => request(code)}
+            >
               <MapPin size={15} />
-              View buildings
+              <span>View buildings</span>
             </button>
           )}
           {street && (
@@ -262,17 +270,17 @@ export function Atlas({ period, changes, fixture, basemap, initial, initialZoom,
         }}
       >
         {error ? (
-          <button className="md-notice" onClick={failure ? failure.refresh : first.refresh}>
+          <button className="md-notice" onClick={error.refresh}>
             Coverage unavailable · Retry
           </button>
-        ) : loading || first.loading ? (
+        ) : loading || first.loading || data.shortcut.loading ? (
           <span className="md-notice md-loading">Loading coverage…</span>
-        ) : unavailable ? (
-          <span className="md-notice">Not measured</span>
-        ) : pending?.number && tiles?.has(pending.id) ? (
+        ) : pending?.number && destination ? (
           <button className="md-notice" onClick={() => seek(undefined)}>
             No exact match · Close
           </button>
+        ) : unavailable ? (
+          <span className="md-notice">Not measured</span>
         ) : null}
         {street &&
           !failure &&

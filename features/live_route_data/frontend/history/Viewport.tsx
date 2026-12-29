@@ -131,6 +131,7 @@ export function Viewport({
   const target = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const map = useRef<MapLibreMap | null>(null);
+  const zoomGoal = useRef<number | undefined>(undefined);
   const [cut, wipe] = useState(50);
   const [failure, fail] = useState('');
   const [preparing, setPreparing] = useState(true);
@@ -163,7 +164,7 @@ export function Viewport({
         renderWorldCopies: false,
         minZoom: 1,
         maxZoom: 20,
-        fadeDuration: 180,
+        fadeDuration: duration(180),
         transformRequest: transformTileRequest,
       });
     } catch {
@@ -255,7 +256,10 @@ export function Viewport({
       dirty = false;
       update();
     });
-    scene.on('moveend', sync);
+    scene.on('moveend', () => {
+      zoomGoal.current = undefined;
+      sync();
+    });
     scene.on('click', ({ point }) => latest.current.choose(draw.current([point.x, point.y])));
     const theme = () => {
       night = dark();
@@ -309,6 +313,7 @@ export function Viewport({
       resize.disconnect();
       observer.disconnect();
       draw.current = () => undefined;
+      zoomGoal.current = undefined;
       map.current = null;
       scene.remove();
     };
@@ -322,6 +327,16 @@ export function Viewport({
   useLayoutEffect(() => {
     draw.current();
   }, [data, cut]);
+  function step(by: number) {
+    const scene = map.current;
+    if (!scene) return;
+    onGesture();
+    // Continue a burst of taps to the requested level without stopping to
+    // fetch intermediate windows on each click.
+    const goal = (zoomGoal.current ?? scene.getZoom()) + by;
+    zoomGoal.current = Math.min(scene.getMaxZoom(), Math.max(scene.getMinZoom(), goal));
+    scene.zoomTo(zoomGoal.current, { duration: duration(250), easeId: 'coverage-zoom' });
+  }
   return (
     <div className="md-map" aria-busy={!failure && (preparing || loading)}>
       <div
@@ -356,25 +371,13 @@ export function Viewport({
         </>
       )}
       <div className="md-zoom">
-        <button
-          aria-label="Zoom in"
-          onClick={() => {
-            onGesture();
-            map.current?.zoomIn();
-          }}
-        >
+        <button aria-label="Zoom in" onClick={() => step(1)}>
           <Plus size={17} />
         </button>
         <button aria-label="Reset map" onClick={reset}>
           <Maximize size={16} />
         </button>
-        <button
-          aria-label="Zoom out"
-          onClick={() => {
-            onGesture();
-            map.current?.zoomOut();
-          }}
-        >
+        <button aria-label="Zoom out" onClick={() => step(-1)}>
           <Minus size={17} />
         </button>
       </div>

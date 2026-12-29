@@ -461,6 +461,16 @@
 .md-atlas .md-zoom button {
   width: 36px;
   height: 36px;
+  touch-action: manipulation;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .md-atlas .md-zoom button,
+  .md-atlas .md-action {
+    transition:
+      background-color 140ms,
+      border-color 140ms,
+      color 140ms;
+  }
 }
 @container map-data (max-width:820px) {
   .md-tools .md-search {
@@ -481,7 +491,7 @@
     margin-left: auto;
   }
   .md-atlas .md-map {
-    height: clamp(330px, calc(100dvh - 440px), 630px);
+    height: clamp(330px, calc(100svh - 460px), 630px);
   }
   .md-atlas .md-tools-right select {
     font-size: 12px;
@@ -489,6 +499,7 @@
     padding-right: 24px;
     background-position: right 3px center;
   }
+  .md-atlas .md-view span,
   .md-atlas .md-compare svg {
     display: none;
   }

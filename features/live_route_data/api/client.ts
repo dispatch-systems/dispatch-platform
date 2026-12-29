@@ -405,16 +405,34 @@ export function useCells(query: string) {
 }
 
 type Entry = { block: Block; bytes: number };
-export function useBlocks(query: string) {
+export function useBlocks(query: string, target?: number) {
   // Only a mounted owner map can reuse decoded tiles. Cancel superseded
   // reads, cap concurrency, and discard the cache on page exit or error.
   const cache = useRef(new Map<number, Entry>());
-  const path = query ? surveyPath + '?' + query : '';
+  const visible = useBlockRead(cache.current, query);
+  // Resolve a chosen destination without moving the viewport to an interim
+  // grid center. Share decoded blocks and let the visible window go first.
+  const shortcut = useBlockRead(
+    cache.current,
+    target === undefined || visible.loading || visible.data?.has(target) ? '' : target,
+  );
+  return { ...visible, shortcut };
+}
+
+function useBlockRead(tiles: Map<number, Entry>, query: string | number) {
+  const path =
+    typeof query === 'number'
+      ? surveyPath + '?tile=' + query
+      : query
+        ? surveyPath + '?' + query
+        : '';
   const load = useCallback(
     async (signal: AbortSignal) => {
-      const tiles = cache.current;
       try {
-        const rows = await mapRead(signal, () => api<[number][]>(path, undefined, signal));
+        const rows: [number][] =
+          typeof query === 'number'
+            ? [[query]]
+            : await mapRead(signal, () => api<[number][]>(path, undefined, signal));
         signal.throwIfAborted();
         const visible = new Map<number, Block>();
         const pending = rows.values();
@@ -448,7 +466,7 @@ export function useBlocks(query: string) {
         throw error;
       }
     },
-    [path],
+    [path, query, tiles],
   );
   return useData(path, -1, undefined, path, false, load);
 }
