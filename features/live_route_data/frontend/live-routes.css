@@ -399,6 +399,7 @@
   color: var(--foreground);
   font-weight: 600;
 }
+.lr-last-seen,
 .lr-van {
   display: inline-flex;
   align-items: center;

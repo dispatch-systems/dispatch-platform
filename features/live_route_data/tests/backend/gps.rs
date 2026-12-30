@@ -20,7 +20,7 @@ fn lists() -> source::Lists {
 }
 
 #[test]
-fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
+fn partial_batches_age_confirmed_positions_without_moving_drivers_backwards() {
     let now = 1_800_000_000_000_i64;
     let mut lists = lists();
     lists.finished_at = now;
@@ -35,6 +35,7 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
     assert!(!initial.samples["itinerary-1"].reported);
     initial.expire(now + LIFETIME_MS);
     assert!(initial.samples.is_empty());
+    assert!(initial.last_known.is_empty());
     let mut gps = Positions::default();
     let point = |driver: &str, at: i64| {
         json!({"transporterId":driver, "epochTimestamp":at,
@@ -73,6 +74,25 @@ fn partial_batches_never_move_drivers_backwards_or_keep_an_expired_marker() {
     gps.expire(now + LIFETIME_MS);
     assert!(gps.samples.is_empty());
     assert_eq!(gps.revision, 4);
+    assert_eq!(gps.last_known["itinerary-1"].at, now);
+    assert_eq!(gps.last_known["itinerary-2"].at, now - 1000);
+    gps.expire(now + 3_600_000);
+    assert_eq!(gps.revision, 4);
+    let mut next = Positions::default();
+    next.inherit(&gps, "itinerary-1");
+    next.apply_lists(shape::drivers(&lists).1, now + 3_600_000, now + 3_600_000);
+    assert!(next.samples.is_empty());
+    assert_eq!(next.last_known.len(), 1);
+    assert_eq!(next.last_known["itinerary-1"].point.latitude, 42.0);
+    let fresh = now + 3_600_000;
+    assert!(next.merge(
+        &lists.scope,
+        &drivers,
+        &json!({"transportersLocation":[point("driver-1", fresh)]}),
+        fresh
+    ));
+    assert!(next.last_known.is_empty());
+    assert_eq!(next.samples["itinerary-1"].at, fresh);
 }
 
 #[test]
@@ -124,6 +144,7 @@ fn an_untimed_point_ages_even_while_another_list_has_a_timed_fix() {
         previous = gps;
     }
     assert!(previous.samples.is_empty());
+    assert_eq!(previous.last_known["itinerary-1"].at, now);
 }
 
 #[tokio::test]
@@ -176,9 +197,40 @@ async fn a_poll_cannot_resurrect_an_unchanged_untimed_point_or_lose_a_reply() {
         {"transporterId":"driver-1","epochTimestamp":now,"geocode":point}
     ]});
     assert!(sent.receive(&dsp, &body));
-    let gps = latest.gps.lock().unwrap();
-    assert!(gps.samples["itinerary-1"].reported);
-    assert_eq!(gps.samples["itinerary-1"].point.latitude, 42.0);
+    {
+        let mut gps = latest.gps.lock().unwrap();
+        assert!(gps.samples["itinerary-1"].reported);
+        assert_eq!(gps.samples["itinerary-1"].point.latitude, 42.0);
+        gps.expire(now + LIFETIME_MS);
+    }
+    lists.finished_at += 1;
+    let continued = publish(&lists);
+    assert_eq!(
+        continued.gps.lock().unwrap().last_known["itinerary-1"].at,
+        now
+    );
+    lists.finished_at += 1;
+    lists.summaries["itinerarySummaries"][0]["transporterId"] = json!("replacement");
+    let replaced = publish(&lists);
+    assert!(
+        !replaced
+            .gps
+            .lock()
+            .unwrap()
+            .last_known
+            .contains_key("itinerary-1")
+    );
+    lists.finished_at += 1;
+    lists.summaries["itinerarySummaries"][0]["transporterId"] = json!("driver-1");
+    let restored = publish(&lists);
+    assert!(
+        !restored
+            .gps
+            .lock()
+            .unwrap()
+            .last_known
+            .contains_key("itinerary-1")
+    );
 }
 
 #[test]

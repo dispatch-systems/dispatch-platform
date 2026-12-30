@@ -18,6 +18,7 @@ export const DELIVERY_SOURCE = 'delivery-locations';
 
 export const MARKER_HIT_LAYERS = [
   'markers-active-circle',
+  'markers-van-circle',
   'markers-next-circle',
   'markers-b3-circle',
   'markers-b2-circle',
@@ -36,6 +37,7 @@ export type MarkerFeature = {
     textColor: string;
     priority: number;
     next?: boolean;
+    stale?: boolean;
     dense?: boolean;
   };
 };
@@ -268,7 +270,8 @@ function markerBand(
     layout: {
       'icon-image': [
         'concat',
-        `route:${card}:`,
+        ['case', ['==', ['get', 'stale'], true], 'last:', 'route:'],
+        `${card}:`,
         ['get', 'color'],
         ':',
         ['get', 'textColor'],

@@ -202,6 +202,8 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
 }
 export function demo(now: number) {
   const drivers = Array.from({ length: 74 }, (_, i): LiveDriver => {
+    const lastSeen = i % 17 === 1 || i === 10;
+    const point = along(starting[i % starting.length]!, 0.5);
     const total = i === 0 ? 168 : 138 + ((i * 7) % 42),
       completed = i >= 69 ? total : 102 + ((i * 3) % 27);
     const delta =
@@ -214,7 +216,8 @@ export function demo(now: number) {
       route: 'CX' + (101 + i),
       van: String(11 + i),
       phone: String(4853 + i),
-      position: along(starting[i % starting.length]!, 0.5),
+      position: lastSeen ? null : point,
+      lastKnown: lastSeen ? point : undefined,
       pace: completed === total ? 'COMPLETE' : null,
       delta,
       completed,
@@ -224,7 +227,7 @@ export function demo(now: number) {
       issues: 3 + Number(i % 2 === 0),
       remaining: count(total) - count(completed),
       assignmentAt: now,
-      positionAt: now - (i % 4 === 0 ? 135 : 25) * 1000,
+      positionAt: now - (lastSeen ? 12 * minute : (i % 4 === 0 ? 135 : 25) * 1000),
       finishAt: now + (total - completed) * minute * 3,
     };
   });

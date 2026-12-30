@@ -53,6 +53,9 @@ pub struct LiveDriver {
     pub van: Option<String>,
     pub phone: Option<String>,
     pub position: Option<LivePoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub last_known: Option<LivePoint>,
     pub pace: Option<String>,
     pub delta: Option<i32>,
     pub completed: i32,
@@ -196,6 +199,9 @@ pub struct LiveUpdates {
 pub struct LivePosition {
     pub id: String,
     pub position: Option<LivePoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub last_known: Option<LivePoint>,
     #[cfg_attr(feature = "ts", ts(type = "number | null"))]
     pub position_at: Option<i64>,
 }

@@ -50,6 +50,9 @@ pub(super) struct Positions {
     revision: u64,
     // Itinerary IDs never leave the current assignment. No trail is retained.
     samples: HashMap<String, Sample>,
+    // A timed fix moves here when it stops being live. At most one point per
+    // assignment across both maps. Never schedule another expiry for this map.
+    last_known: HashMap<String, Sample>,
     // At most one fingerprint per list, even after a fallback expires.
     untimed: HashMap<String, [Option<Observation>; 2]>,
 }
@@ -61,6 +64,8 @@ impl Positions {
         }
         if let Some(sample) = old.samples.get(id) {
             self.samples.insert(id.to_owned(), sample.clone());
+        } else if let Some(sample) = old.last_known.get(id) {
+            self.last_known.insert(id.to_owned(), sample.clone());
         }
     }
 
@@ -90,12 +95,21 @@ impl Positions {
                     first
                 });
                 let reported = reported.is_some();
+                // An untimed list fallback cannot supersede a confirmed position.
+                if self
+                    .last_known
+                    .get(&id)
+                    .is_some_and(|old| !reported || old.at >= at)
+                {
+                    continue;
+                }
                 if now.saturating_sub(at) < LIFETIME_MS
                     && self
                         .samples
                         .get(&id)
                         .is_none_or(|old| (reported, at) > (old.reported, old.at))
                 {
+                    self.last_known.remove(&id);
                     self.samples.insert(
                         id.clone(),
                         Sample {
@@ -111,8 +125,15 @@ impl Positions {
 
     fn expire(&mut self, now: i64) {
         let count = self.samples.len();
-        self.samples
-            .retain(|_, sample| now.saturating_sub(sample.at) < LIFETIME_MS);
+        self.samples.retain(|id, sample| {
+            if now.saturating_sub(sample.at) < LIFETIME_MS {
+                return true;
+            }
+            if sample.reported {
+                self.last_known.insert(id.clone(), sample.clone());
+            }
+            false
+        });
         if self.samples.len() != count {
             self.revision += 1;
         }
@@ -139,6 +160,7 @@ impl Positions {
             };
             if !shape::matches_scope(row, scope)
                 || !recent(at, now)
+                || self.last_known.get(driver.id()).is_some_and(|p| p.at >= at)
                 || self
                     .samples
                     .get(driver.id())
@@ -151,6 +173,7 @@ impl Positions {
                 && (lat != 0.0 || lon != 0.0)
                 && let Some(point) = LivePoint::at(lat, lon)
             {
+                self.last_known.remove(driver.id());
                 self.samples.insert(
                     driver.id().to_owned(),
                     Sample {
@@ -263,6 +286,9 @@ impl Roster {
             if let Some(sample) = gps.samples.get(&driver.id) {
                 driver.position = Some(sample.point.clone());
                 driver.position_at = sample.reported.then_some(sample.at);
+            } else if let Some(sample) = gps.last_known.get(&driver.id) {
+                driver.last_known = Some(sample.point.clone());
+                driver.position_at = Some(sample.at);
             }
         }
         let vans = drivers.iter().any(|d| d.van.is_some());
@@ -465,6 +491,7 @@ pub(crate) async fn updates(
                     .map(|d| LivePosition {
                         id: d.id,
                         position: d.position,
+                        last_known: d.last_known,
                         position_at: d.position_at,
                     })
                     .collect()

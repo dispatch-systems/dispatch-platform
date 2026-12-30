@@ -11,6 +11,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Clock3,
   MapPinOff,
   Package,
   Smartphone,
@@ -33,6 +34,18 @@ import {
   type Pace,
   type SortDir,
 } from './model.js';
+
+function PositionTime({ driver, time }: { driver: LiveDriver; time: Clock }) {
+  if (driver.positionAt == null) return null;
+  return driver.lastKnown ? (
+    <span className="lr-last-seen">
+      <Clock3 size={12} />
+      Last seen {time(driver.positionAt)}
+    </span>
+  ) : (
+    <span>GPS {time(driver.positionAt)}</span>
+  );
+}
 
 function Progress({ driver: d }: { driver: LiveDriver }) {
   const percent = (n: number) => Math.max(0, Math.min(100, (n * 100) / Math.max(1, d.total))) + '%';
@@ -64,7 +77,7 @@ export function Summary({ driver: d, time }: { driver: LiveDriver; time: Clock }
           </div>
           <div className="lr-meta">
             {d.route && <strong>{d.route}</strong>}
-            {d.positionAt != null && <span>GPS {time(d.positionAt)}</span>}
+            <PositionTime driver={d} time={time} />
             {d.van && (
               <span>
                 <Truck />
@@ -156,7 +169,9 @@ const DriverRow = memo(function DriverRow({
       <span className="lr-driver-top">
         {d.route && <strong className="lr-route-chip">{d.route}</strong>}
         <b>{d.name}</b>
-        {!valid(d.position) && <MapPinOff size={14} aria-label="Position unavailable" />}
+        {!valid(d.position ?? d.lastKnown ?? null) && (
+          <MapPinOff size={14} aria-label="Position unavailable" />
+        )}
         <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
       </span>
       <span className="lr-bar" aria-hidden="true">
@@ -190,7 +205,7 @@ const DriverRow = memo(function DriverRow({
             </>
           )}
         </span>
-        {d.positionAt != null && <span>GPS {time(d.positionAt)}</span>}
+        <PositionTime driver={d} time={time} />
         {d.van && (
           <span className="lr-van">
             <Truck size={11} />

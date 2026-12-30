@@ -422,6 +422,10 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   const nextRoster = new Promise<void>((resolve) => {
     refresh = resolve;
   });
+  let loseSignal!: () => void;
+  const lost = new Promise<void>((resolve) => {
+    loseSignal = resolve;
+  });
   const cursors: string[] = [];
   let sendPosition!: () => void;
   const ready = new Promise<void>((resolve) => {
@@ -479,6 +483,22 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
         } satisfies LiveUpdates,
       });
     } else if (cursor === '1:1') {
+      await lost;
+      await route.fulfill({
+        json: {
+          cursor: '1:2',
+          fleet: null,
+          positions: [
+            {
+              id: alex.id,
+              position: null,
+              lastKnown: alex.position!,
+              positionAt: Date.now() - 600_000,
+            },
+          ],
+        } satisfies LiveUpdates,
+      });
+    } else if (cursor === '1:2') {
       await nextRoster;
       await route.fulfill({
         json: {
@@ -506,6 +526,10 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   sendPosition();
   await expect(page.getByRole('region', { name: 'Driver stops' }).getByText(/^GPS /)).toBeVisible();
   await expect.poll(() => cursors).toEqual(['1:0', '1:1']);
+  loseSignal();
+  await expect(
+    page.getByRole('region', { name: 'Driver stops' }).getByText(/^Last seen /),
+  ).toBeVisible();
   expect(snapshots).toBe(1);
   expect(details).toEqual([null]);
   refresh();
@@ -514,7 +538,7 @@ test('a GPS update keeps the open route, then a failed wait recovers from a reas
   await expect(page.getByRole('button', { name: /Casey Lee/ })).toBeVisible();
   expect(snapshots).toBe(2);
   expect(details).toEqual([null, 'detail', null]);
-  await expect(page.getByText(/^GPS /)).toHaveCount(0);
+  await expect(page.getByText(/^(GPS|Last seen) /)).toHaveCount(0);
 });
 
 test('an empty map fits the first positions and keeps the chosen zoom across an empty poll', async ({

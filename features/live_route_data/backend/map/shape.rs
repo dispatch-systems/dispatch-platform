@@ -319,6 +319,7 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
                         .as_str()
                         .and_then(work_phone_digits),
                     position: None,
+                    last_known: None,
                     pace: if row["executionStatus"] == "COMPLETE" {
                         Some("COMPLETE".into())
                     } else {

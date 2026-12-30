@@ -1,10 +1,32 @@
-import { memo, useLayoutEffect, useSyncExternalStore, type RefObject } from 'react';
+import {
+  memo,
+  useEffect,
+  useState,
+  useLayoutEffect,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Package } from 'lucide-react';
 import type { LiveStop } from '../../api/index.js';
 import type { HoverStore } from '../hover.js';
 import { formatDistance, valid, type DeliveryScan, type StopLocationGroup } from '../model.js';
 import type { MarkerRecord, Markers } from './markers.js';
+
+function ReadingAge({ at }: { at: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  return (
+    <small>
+      Last seen {minutes >= 60 && Math.floor(minutes / 60) + 'h '}
+      {minutes % 60}m ago
+    </small>
+  );
+}
 
 export const MapTooltips = memo(function MapTooltips({
   hover,
@@ -42,7 +64,7 @@ export const MapTooltips = memo(function MapTooltips({
   }
   if (hoveredId && hoveredId !== stopId && hoveredId !== cardKey) {
     const hovered = byId.get(hoveredId);
-    if (hovered && hovered.kind !== 'van') tips.push(hovered);
+    if (hovered && (hovered.kind !== 'van' || hovered.lastSeen != null)) tips.push(hovered);
   }
   const singlePlanned =
     stop && !multiLocation
@@ -77,7 +99,10 @@ export const MapTooltips = memo(function MapTooltips({
           style={{ zIndex: tip.id === hoveredId ? 8 : 7 }}
         >
           <span className="lr-tip" role="status">
-            <span>{tip.title}</span>
+            <span>
+              {tip.title}
+              {tip.lastSeen != null && <ReadingAge at={tip.lastSeen} />}
+            </span>
             {tip.packages != null && (
               <>
                 <Package size={13} />

@@ -373,7 +373,7 @@ export const RouteMap = memo(function RouteMap({
     syncTipsRef.current = syncTips;
     syncActiveRef.current = syncActive;
 
-    const hitAt = (point: { x: number; y: number }): MarkerRecord | undefined => {
+    const hitAt = (point: { x: number; y: number }, hovering = false): MarkerRecord | undefined => {
       const hits = scene.queryRenderedFeatures([point.x, point.y], {
         layers: [...MARKER_HIT_LAYERS],
       });
@@ -381,7 +381,7 @@ export const RouteMap = memo(function RouteMap({
         const props = hit.properties as Record<string, unknown> | undefined;
         const kind = props?.kind;
         const id = props?.id;
-        if (kind === 'van' || typeof id !== 'string') continue;
+        if (typeof id !== 'string' || (kind === 'van' && !(hovering && props?.stale))) continue;
         const record = byIdRef.current.get(id);
         if (record) return record;
       }
@@ -429,7 +429,7 @@ export const RouteMap = memo(function RouteMap({
     });
     scene.on('mousemove', (e) => {
       if (dragging) return;
-      const record = hitAt(e.point);
+      const record = hitAt(e.point, true);
       const next = record?.id;
       canvasContainer.style.cursor = next ? 'pointer' : '';
       if (next === mapHovered) return;
@@ -671,7 +671,7 @@ export const RouteMap = memo(function RouteMap({
     const opening = driver
       ? deliveryFrame()
       : finishFit.current
-        ? [...drivers.map((d) => d.position), ...fitted]
+        ? [...drivers.map((d) => d.position ?? d.lastKnown ?? null), ...fitted]
         : fitted;
     if (preliminary) finishFit.current = { preview: frameKey(opening) };
     pendingCamera.current = focus(scene, opening, last.current !== undefined);
