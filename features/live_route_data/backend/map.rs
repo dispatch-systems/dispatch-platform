@@ -48,8 +48,7 @@ const DEADLINE: Duration = Duration::from_secs(12);
 /// an interactive click or live poll.
 const BG_STEP_DEADLINE: Duration = Duration::from_secs(6);
 const CACHED_ROUTES: usize = 32;
-/// Max `trId`s sent per `POST /operations/execution/api/tasks/trDetails` batch.
-const TR_DETAILS_BATCH: usize = 100;
+const UNAVAILABLE: Code = Code::new("live_routes_unavailable");
 const NOT_FOUND: Code = Code::new("not_found");
 
 #[derive(Default)]
@@ -225,7 +224,7 @@ fn missing() -> Error {
 }
 
 fn unavailable() -> Error {
-    Error::new("live_routes_unavailable", 503)
+    Error::new(UNAVAILABLE, 503)
 }
 
 fn active_day(dsp: &str) -> Option<Arc<Day>> {
@@ -457,8 +456,12 @@ pub(crate) async fn stop_details(
             .await?;
     }
     let (rms_route_id, tasks) = roster.route_stop_tasks(&id, &stop_id).ok_or_else(missing)?;
-    let missing_tasks = roster.shift.missing_queries(&tasks);
-    if missing_tasks.is_empty() || demo(&state.config) || rms_route_id.is_none() {
+    if demo(&state.config) || rms_route_id.is_none() {
+        let mut details = roster.shift.stop_details(&stop_id, &tasks);
+        details.retry_after_ms = None;
+        return Ok(details);
+    }
+    if roster.shift.missing_queries(&tasks).is_empty() {
         return Ok(roster.shift.stop_details(&stop_id, &tasks));
     }
 
@@ -513,14 +516,6 @@ pub(crate) async fn stop_details(
         }
         answer => answer,
     }
-}
-
-fn batches(
-    queries: &[routes::TaskDetailQuery],
-) -> impl Iterator<Item = &[routes::TaskDetailQuery]> {
-    queries
-        .chunk_by(|a, b| a.task_type == b.task_type)
-        .flat_map(|tasks| tasks.chunks(TR_DETAILS_BATCH))
 }
 
 impl Roster {
@@ -733,7 +728,7 @@ impl Roster {
     ) -> Result<LiveStopDetails> {
         let mut selected = self.selected.lock().await;
         // Re-check after acquiring the lock: another viewer may have fetched this stop already.
-        let missing_tasks = self.shift.missing_queries(tasks);
+        let mut missing_tasks = self.shift.missing_queries(tasks);
         if missing_tasks.is_empty() {
             check().await?;
             return Ok(self.shift.stop_details(stop_id, tasks));
@@ -745,20 +740,25 @@ impl Roster {
             .filter_map(|t| Some((t.query.as_ref()?.tr_id.as_str(), t.tracking.as_deref()?)))
             .collect();
         let mut overflow = None;
-        for chunk in batches(&missing_tasks) {
-            let driver = self.driver(route_id).ok_or_else(missing)?;
-            let details = match self
-                .shift
-                .protection
-                .tasks
-                .batch(
-                    &driver.enrichment,
-                    retry::Batch::Stop(chunk.len()),
-                    native.read_task_details(&self.scope, check, rms_route_id, chunk, until),
-                )
+        let driver = self.driver(route_id).ok_or_else(missing)?;
+        let mut pass = self.shift.protection.tasks.pass(
+            &driver.enrichment,
+            retry::Lane::Stop,
+            &mut missing_tasks,
+        );
+        let mut failed = false;
+        while let Some(chunk) = pass.next() {
+            let details = match pass
+                .read_stop(chunk.len(), until, |deadline| {
+                    native.read_task_details(&self.scope, check, rms_route_id, chunk, deadline)
+                })
                 .await
             {
-                Ok(details) => details,
+                Ok(Some(details)) => details,
+                Ok(None) => {
+                    failed = true;
+                    continue;
+                }
                 Err(Failure::Stopped(error)) => {
                     if error.is(Code::CaptchaRequired) {
                         selected.native = None;
@@ -780,9 +780,22 @@ impl Roster {
             self.shift
                 .record_stop_batch(chunk, &details, &tracking_by_tr, &mut overflow);
         }
-        let stop_details = self
+        if failed {
+            // A failed request can finish after the assignment changed.
+            check().await?;
+        }
+        let mut stop_details = self
             .shift
             .stop_with_overflow(stop_id, tasks, overflow.as_ref());
+        if failed {
+            // An empty answered batch can have a longer omission cooldown
+            // than a failed batch. Preserve it for the client's only retry.
+            if stop_details.parcels.is_empty() && stop_details.retry_after_ms.is_none() {
+                return Err(unavailable());
+            }
+            stop_details.retry_after_ms =
+                Some(stop_details.retry_after_ms.unwrap_or(0).max(15_000));
+        }
         self.update_cached_stop(route_id, &stop_details);
         Ok(stop_details)
     }

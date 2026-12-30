@@ -251,21 +251,28 @@ the dashboard read cache or browser.
   comparison only. Stop lookups always use current membership. A missing base or changed
   stop order returns the full route. The client retries a mismatched patch once
   without a cursor. A hydrated tote or note gets a fresh cursor too.
-  Viewers share transient failures per load and endpoint with a one-second retry
-  delay doubling to 15 seconds. Provider failures on three distinct loads in
-  30 seconds pause that endpoint for 15 seconds. In-flight network timeouts count.
-  Admission waits and viewer cancellation do not. Success or an invalid response
-  resets the sequence. The next demand after the pause tests recovery.
+  Viewers share transient failures per load with a one-second retry delay doubling
+  to 15 seconds. Itinerary, background task and open-stop requests have independent
+  failure timers. Three distinct loads failing in 30 seconds pause that work for
+  15 seconds or longer for background tasks. In-flight network timeouts count.
+  Admission waits and viewer cancellation do not. The next demand after the pause
+  tests recovery. The DSP turn and account throttle still cover all reads.
   A delivery completed during that wait keeps its pending task lookup while
   it remains on the same load and RMS route. A fresh itinerary removes work
   for parcels no longer assigned to it.
   Background task probes prefer loads without recent failures, then the oldest
   retry. During an outage they wait 30 seconds between the first probes,
-  then one minute and at most two minutes. A stop opened by a dispatcher
-  still uses the 15-second pause. A successful task reply clears both delays.
+  then one minute and at most two minutes. A successful open-stop request can
+  also resume the background worker. Task reads group by task type, up to 50
+  at once. A service failure or malformed task reply reduces the limit to 25,
+  then 12. Each pass tries only disjoint groups and ends after two failures.
+  The next pass rotates through the remaining tasks to give untried packages a turn.
   Live counters record failed task batches, their total requested items,
   distinct affected loads per interval, load recoveries and task HTTP errors.
-  These counts contain no parcel or driver identifiers.
+  For open stops and background work separately they count answers and provider
+  failures by batch size (1–12, 13–25, 26–50), items and elapsed milliseconds
+  for those batches, and locally blocked attempts. Zero values for these extra
+  counters are omitted. They contain no parcel or driver identifiers.
   A rejected session stops detail work until the next successful list publication.
 - `GET /api/dsp/live-routes/{id}/stops/{stop}` returns tote bags, customer notes and access codes
   for one stop on an opened route via Cortex's `POST /operations/execution/api/tasks/trDetails`.
@@ -280,8 +287,12 @@ the dashboard read cache or browser.
   reopen just that route. Stop totals are a fallback when package totals are absent.
   An equal-count swap invisible to both lists can be detected on the next fresh
   itinerary open. Only missing task and type pairs are requested again.
-  Unanswered tasks remain unknown. A partial reply cools down for 30 seconds before a
-  foreground retry, with another background attempt on a later poll after five minutes.
+  Unanswered tasks remain unknown. Open stops keep the answered parcels and retry
+  once after the longer applicable delay (30 seconds for omissions, 15 for service
+  errors). Network work stops one second before the stop deadline so access can
+  be checked again before returning the available parcels. Closing the stop or
+  changing its version cancels the retry. Background work can try again on a
+  later poll after five minutes.
   If a pending load lacks its RMS route ID, retry in five minutes, or ten minutes
   for a quiet, not-yet-departed route more than five minutes before its wave.
   A change of wave, activity, departure, rescue, load change or reaching the

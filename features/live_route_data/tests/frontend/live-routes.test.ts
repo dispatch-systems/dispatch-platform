@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyDetail, applyOverview } from '../../api/detail.js';
+import { applyDetail, applyOverview, loadStop } from '../../api/detail.js';
 import type { LiveOverview } from '../../api/index.js';
 import type { LiveDriver, LiveParcel, LiveRoutePatch, LiveStop } from '../../api/index.js';
 import {
@@ -438,4 +438,43 @@ test('a detail patch replaces changed stops and estimates only on its own base',
   assert.equal(applyDetail(base, { ...patch, estimates: [[0, 3]] }), undefined);
   assert.equal(applyDetail(base, { ...patch, changes: [[0, other]] }), undefined);
   assert.equal(applyDetail(base, { ...patch, count: 3 }), undefined);
+});
+
+test('a partial stop appears immediately, retries once and cancels when closed', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const received: string[] = [];
+  let reads = 0;
+  function open() {
+    const controller = new AbortController();
+    loadStop(
+      controller.signal,
+      (parcels) => received.push(...parcels.map((p) => p.id)),
+      async () => ({
+        stopId: 'stop',
+        parcels: [{ id: String(++reads), notes: [], accessCodes: [], tote: null }],
+        retryAfterMs: 30_000,
+      }),
+    );
+    return controller;
+  }
+  const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+  open();
+  await flush();
+  assert.deepEqual(received, ['1']);
+  t.mock.timers.tick(29_999);
+  assert.equal(reads, 1);
+  t.mock.timers.tick(1_000);
+  await flush();
+  assert.deepEqual(received, ['1', '2']);
+  t.mock.timers.tick(60_000);
+  assert.equal(reads, 2);
+  const second = open();
+  await flush();
+  second.abort();
+  t.mock.timers.tick(60_000);
+  assert.equal(reads, 3);
+  const closed = open();
+  closed.abort();
+  await flush();
+  assert.deepEqual(received, ['1', '2', '3']);
 });

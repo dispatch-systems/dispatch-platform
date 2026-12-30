@@ -1,4 +1,4 @@
-import type { LiveOverview, LiveRouteDetail, LiveRoutePatch } from './index.js';
+import type { LiveOverview, LiveRouteDetail, LiveRoutePatch, LiveStopDetails } from './index.js';
 
 // A changed route replaces all its stops, including an empty list when its
 // last issue clears. The server scopes cursors to continuous assignments and one map tab.
@@ -106,4 +106,27 @@ export function applyDetail(
     updatedAt: patch.updatedAt,
     stops: seen.size ? stops : previous.stops,
   };
+}
+
+// Paint useful rows immediately. Only the open stop gets one quiet retry.
+// The server rechecks membership and asks Cortex only for missing tasks.
+export function loadStop(
+  signal: AbortSignal,
+  receive: (parcels: LiveStopDetails['parcels']) => void,
+  read: () => Promise<LiveStopDetails>,
+) {
+  async function attempt(first: boolean) {
+    if (signal.aborted) return;
+    const answer = await read().catch(() => undefined);
+    if (signal.aborted) return;
+    receive(answer?.parcels ?? []);
+    if (!first || answer?.retryAfterMs == null) return;
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', cancel);
+      void attempt(false);
+    }, answer.retryAfterMs + 100);
+    const cancel = () => clearTimeout(timer);
+    signal.addEventListener('abort', cancel, { once: true });
+  }
+  void attempt(true);
 }

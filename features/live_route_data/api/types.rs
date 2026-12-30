@@ -160,6 +160,9 @@ pub struct LiveParcel {
 pub struct LiveStopDetails {
     pub stop_id: String,
     pub parcels: Vec<LiveParcelDetails>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub retry_after_ms: Option<u32>,
 }
 
 #[derive(Clone, Serialize)]

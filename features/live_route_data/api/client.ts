@@ -13,7 +13,7 @@ import { messageOf } from '../../../core/shell/frontend/lib/errors.js';
 import { api, ApiError } from '../../../core/shell/frontend/runtime/api.js';
 import { picture } from '../../../core/shell/frontend/runtime/transfer.js';
 import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
-import { applyDetail, applyOverview } from './detail.js';
+import { applyDetail, applyOverview, loadStop } from './detail.js';
 import type {
   LiveDriver,
   LiveOverview,
@@ -429,10 +429,20 @@ export function fetchStopDetails(
   routeId: string,
   stopId: string,
   assignment: number,
-  signal?: AbortSignal,
-): Promise<LiveStopDetails> {
+  signal: AbortSignal,
+  receive: (parcels: LiveStopDetails['parcels']) => void,
+) {
   const path = fleet + '/' + encodeURIComponent(routeId) + '/stops/' + encodeURIComponent(stopId);
-  return api<LiveStopDetails>(path + '?assignment=' + assignment, undefined, signal);
+  loadStop(signal, receive, async () => {
+    try {
+      return await api<LiveStopDetails>(path + '?assignment=' + assignment, undefined, signal);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'live_routes_unavailable') {
+        return { stopId, parcels: [], retryAfterMs: 15_000 };
+      }
+      throw error;
+    }
+  });
 }
 
 const additions = fleet + '/map-data/';

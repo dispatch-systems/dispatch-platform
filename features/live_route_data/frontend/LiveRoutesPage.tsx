@@ -39,8 +39,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [stopExtras, setStopExtras] = useState<{
     scope: string;
     byParcel: Record<string, LiveParcelDetails>;
-    covered: Record<string, boolean>;
-  }>({ scope: '', byParcel: {}, covered: {} });
+  }>({ scope: '', byParcel: {} });
   const [loadingStopId, setLoadingStopId] = useState<string>();
   const [hoverLoc, setHoverLoc] = useState<string>();
   const [lockedLoc, setLockedLoc] = useState<string>();
@@ -88,45 +87,28 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const stop = useMemo(() => stops.find((s) => s.id === stopId), [stops, stopId]);
   const driverId = driver?.id;
   const assignment = driver?.assignmentAt;
-  const needsStopFetch = Boolean(
-    !sample &&
-    driver &&
-    stop &&
-    routeScope &&
-    stop.packages.some((p) => !p.detailsLoaded && !activeExtras?.covered[p.id]),
-  );
+  // Merging a partial answer changes the stop object. Keep the same request
+  // alive until this selection, assignment or route version actually changes.
+  const needsStopFetch = !sample && stop?.packages.some((p) => !p.detailsLoaded);
   useEffect(() => {
-    if (!needsStopFetch || !driverId || assignment === undefined || !stop) {
+    if (!needsStopFetch || !driverId || assignment === undefined || !stopId || !routeScope) {
       setLoadingStopId(undefined);
       return;
     }
-    const requestedIds = stop.packages.filter((p) => !p.detailsLoaded).map((p) => p.id);
     const controller = new AbortController();
-    setLoadingStopId(stop.id);
-    fetchStopDetails(driverId, stop.id, assignment, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        setStopExtras((prev) => {
-          const base =
-            prev.scope === routeScope ? prev : { scope: routeScope, byParcel: {}, covered: {} };
-          const byParcel = { ...base.byParcel };
-          const covered = { ...base.covered };
-          for (const id of requestedIds) covered[id] = true;
-          for (const parcel of res.parcels) {
-            byParcel[parcel.id] = parcel;
-            covered[parcel.id] = true;
-          }
-          return { scope: routeScope, byParcel, covered };
-        });
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadingStopId((curr) => (curr === stop.id ? undefined : curr));
-        }
+    const signal = AbortSignal.any([controller.signal, data.active]);
+    setLoadingStopId(stopId);
+    fetchStopDetails(driverId, stopId, assignment, signal, (parcels) => {
+      setLoadingStopId(undefined);
+      if (!parcels.length) return;
+      setStopExtras((prev) => {
+        const byParcel = prev.scope === routeScope ? { ...prev.byParcel } : {};
+        for (const parcel of parcels) byParcel[parcel.id] = parcel;
+        return { scope: routeScope, byParcel };
       });
+    });
     return () => controller.abort();
-  }, [needsStopFetch, driverId, assignment, stop, routeScope]);
+  }, [needsStopFetch, driverId, assignment, stopId, routeScope, data.active]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
   const normalizedQuery = query.trim().toLowerCase();
   const matching = useMemo(
@@ -206,9 +188,6 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   );
   const chooseStop = useCallback(
     (s?: LiveStop) => {
-      // Suppress retries only while this stop stays open. A partial response is
-      // eligible again on the next open, without losing any successful lookups.
-      setStopExtras((prev) => ({ ...prev, covered: {} }));
       setStop(s?.id);
       setHoverLoc(undefined);
       setLockedLoc(undefined);
