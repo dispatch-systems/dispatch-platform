@@ -59,6 +59,9 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         LiveRoutePatch,
         LiveStop,
         LiveParcel,
+        LiveStopSummary,
+        LivePopupParcel,
+        LiveStopPopup,
         LiveStopDetails,
         LiveParcelDetails,
     )

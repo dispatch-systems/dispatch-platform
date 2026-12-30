@@ -3,6 +3,7 @@
 mod cache;
 pub(crate) mod gps;
 pub(crate) mod overview;
+mod popup;
 mod retry;
 mod scan;
 mod shape;
@@ -87,7 +88,7 @@ struct Roster {
     cached: Mutex<updates::Details>,
     overview: Mutex<overview::Index>,
     /// Current-poll stop membership per opened itinerary (cleared on every poll refresh).
-    route_tasks: Mutex<HashMap<String, Arc<RouteTaskIndex>>>,
+    route_tasks: Mutex<HashMap<String, Arc<popup::CurrentRoute>>>,
     shift: Arc<ShiftCache>,
     turn: Arc<AsyncMutex<()>>,
     interactive_waiters: Arc<AtomicUsize>,
@@ -572,23 +573,24 @@ impl Roster {
             super::contributions::offer(folder, &self.scope.date, shaped.capture);
         }
         let detail = Arc::new(shaped.detail);
-        if let Some(driver) = self.driver(&detail.id) {
+        let facts = self.driver(&detail.id).and_then(|driver| {
             self.overview
                 .lock()
                 .expect("stop overview")
-                .remember(&detail, driver.shown.assignment_at);
-        }
+                .remember(&detail, driver.shown.assignment_at)
+        });
         let itinerary_id = &detail.id;
         let route = Arc::new(RouteTaskIndex {
             rms_route_id: shaped.rms_route_id,
             stops: shaped.stop_tasks,
         });
         self.shift.inspected(&route);
+        let current = Arc::new(popup::CurrentRoute::new(route.clone(), &detail, facts));
         let first = self
             .route_tasks
             .lock()
             .expect("live route tasks")
-            .insert(itinerary_id.clone(), route.clone())
+            .insert(itinerary_id.clone(), current)
             .is_none();
         // The newest full read supersedes a partial plan, including equal-size rescues.
         if let Some(driver) = self.driver(itinerary_id) {
@@ -611,7 +613,7 @@ impl Roster {
         stop_id: &str,
     ) -> Option<(Option<String>, Vec<shape::StopTaskRef>)> {
         let guard = self.route_tasks.lock().expect("live route tasks");
-        let route = guard.get(itinerary_id)?;
+        let route = &guard.get(itinerary_id)?.tasks;
         let tasks = route.stops.get(stop_id)?;
         Some((route.rms_route_id.clone(), tasks.clone()))
     }
@@ -625,7 +627,7 @@ impl Roster {
             let detail = Arc::make_mut(detail);
             let mut changed = false;
             for stop in &mut detail.stops {
-                if let Some(tasks) = route.stops.get(&stop.id) {
+                if let Some(tasks) = route.tasks.stops.get(&stop.id) {
                     let extras = self.shift.stop_details(&stop.id, tasks);
                     changed |= ShiftCache::fill_stop(stop, &extras);
                 }

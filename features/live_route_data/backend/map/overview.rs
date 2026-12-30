@@ -4,6 +4,7 @@ use super::{READER, SWITCH, ShiftCache, current, missing, shape::Driver};
 use crate::api::rows::{Edits, MapRow};
 use crate::api::types::{
     LiveMapRoute, LiveMapStop, LiveOverview, LivePackageIssue, LiveRouteDetail, LiveStop,
+    LiveStopPopup, LiveStopSummary,
 };
 use dispatch_core::{Result, State, accounts::Context, db::Store, manifest::LiveReader};
 use std::{
@@ -62,6 +63,7 @@ impl Projection {
 #[derive(Clone)]
 struct Entry {
     all: Projection,
+    facts: Arc<[LiveStopSummary]>,
     issues: Projection,
     counts: [usize; 3],
     packages: usize,
@@ -389,11 +391,20 @@ impl Index {
         }
     }
 
-    pub(super) fn remember(&mut self, detail: &LiveRouteDetail, assignment_at: i64) {
-        self.store(detail, assignment_at, Change::Quiet);
+    pub(super) fn remember(
+        &mut self,
+        detail: &LiveRouteDetail,
+        assignment_at: i64,
+    ) -> Option<Arc<[LiveStopSummary]>> {
+        self.store(detail, assignment_at, Change::Quiet)
     }
 
-    fn store(&mut self, detail: &LiveRouteDetail, assignment_at: i64, change: Change) {
+    fn store(
+        &mut self,
+        detail: &LiveRouteDetail,
+        assignment_at: i64,
+        change: Change,
+    ) -> Option<Arc<[LiveStopSummary]>> {
         let old = self.routes.remove(&detail.id);
         if let Some(entry) = &old {
             for (total, n) in self.counts.iter_mut().zip(entry.counts) {
@@ -407,7 +418,7 @@ impl Index {
                 self.scope = None;
             }
             self.retry.insert(detail.id.clone(), Retry::after(RECHECK));
-            return;
+            return None;
         }
         self.retry.remove(&detail.id);
         let mut counts = [0; 3];
@@ -438,10 +449,12 @@ impl Index {
         if all.revision == next || issues.revision == next {
             self.revision = next;
         }
+        let facts: Arc<[_]> = detail.stops.iter().map(super::popup::summary).collect();
         self.insert(
             detail.id.clone(),
             Entry {
                 all,
+                facts: facts.clone(),
                 issues,
                 counts,
                 packages,
@@ -450,6 +463,7 @@ impl Index {
                 inherited: false,
             },
         );
+        Some(facts)
     }
 
     fn snapshot(
@@ -514,6 +528,68 @@ impl Index {
     }
 }
 
+impl Index {
+    fn visible(&self, id: &str, assignment: i64, scope: &str) -> Option<&Entry> {
+        self.routes.get(id).filter(|row| {
+            self.scope.as_deref() == Some(scope)
+                && row.all.route.assignment_at == assignment
+                && row.read.elapsed() < EXPIRE
+        })
+    }
+}
+
+/// Read only what the map has already collected. Current task membership
+/// comes from the selected roster, never from a carried marker.
+pub(crate) fn popup(
+    db: &Store,
+    state: &State,
+    member: &Context,
+    id: &str,
+    assignment: i64,
+    scope: &str,
+    stop: &str,
+) -> Result<Option<LiveStopPopup>> {
+    let roster = super::selected(
+        db,
+        state,
+        crate::api::routes::VIEW,
+        member,
+        id,
+        Some(assignment),
+    )?;
+    let (route, facts) = {
+        let index = roster.overview.lock().expect("stop overview");
+        let Some(row) = index.visible(id, assignment, scope) else {
+            return Ok(None);
+        };
+        (row.all.route.clone(), row.facts.clone())
+    };
+    let mut matches = route.stops.iter().enumerate().filter(|(_, s)| s.id == stop);
+    let Some((index, point)) = matches.next() else {
+        return Ok(None);
+    };
+    if matches.next().is_some() {
+        return Ok(None);
+    }
+    let current = roster
+        .route_tasks
+        .lock()
+        .expect("live route tasks")
+        .get(id)
+        .cloned();
+    let packages = current
+        .and_then(|r| r.packages(&facts, index, stop, &roster.shift))
+        .unwrap_or_default();
+    Ok(Some(LiveStopPopup {
+        id: point.id.clone(),
+        number: point.number,
+        state: point.state,
+        updated_at: roster.updated,
+        summary: facts[index].clone(),
+        packages,
+    }))
+}
+
 /// An early map for a slow opening. Never request work, extend a viewer lease,
 /// or authorize parcel details from this projection.
 pub(crate) fn opening(
@@ -534,13 +610,7 @@ pub(crate) fn opening(
     )?;
     let index = roster.overview.lock().expect("stop overview");
     Ok(index
-        .routes
-        .get(id)
-        .filter(|row| {
-            index.scope.as_deref() == Some(scope)
-                && row.all.route.assignment_at == assignment
-                && row.read.elapsed() < EXPIRE
-        })
+        .visible(id, assignment, scope)
         .map(|row| row.all.route.clone()))
 }
 

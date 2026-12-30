@@ -9,6 +9,7 @@ import { jobSucceeded } from '../../../../core/collection/tests/support/collect.
 import { connectCortex } from '../../../../collectors/cortex/tests/support/connect.js';
 import type { LiveRoutes } from '../../api/generated/LiveRoutes.js';
 import type { LiveRouteDetail } from '../../api/generated/LiveRouteDetail.js';
+import type { LiveStopPopup } from '../../api/index.js';
 import type { LiveOverview } from '../../api/generated/LiveOverview.js';
 
 test('the live map and a selected route require the separate part and permission for this DSP', async (t) => {
@@ -165,7 +166,10 @@ test('the live map and a selected route require the separate part and permission
     encodeURIComponent((roster.value as LiveRoutes).mapScope!) +
     '&assignment=' +
     drivers[1]!.assignmentAt;
+  const popup = opening.replace('view=route', 'view=stop') + '&stop=stop-2-2';
   assert.equal((await owner.get(opening)).value, null);
+  assert.equal((await owner.get(popup)).value, null);
+  assert.equal((await owner.get(opening.replace('view=route', 'view=stop'))).status, 400);
   assert.equal((await owner.read(all)).loaded, 0);
   const opened = `${path}/${drivers[1]!.id}`;
   const response = await owner.get(opened);
@@ -213,6 +217,22 @@ test('the live map and a selected route require the separate part and permission
       ],
     },
   ]);
+  const card = await owner.get(popup);
+  assert.equal(card.headers.get('cache-control'), 'no-store');
+  const selected = card.value as LiveStopPopup;
+  assert.deepEqual([selected.id, selected.number, selected.state], ['stop-2-2', 1, 'issue']);
+  assert.deepEqual([selected.summary.count, selected.summary.locations], [2, 2]);
+  assert.equal(selected.summary.executedAt, first.packages[1]!.executedAt);
+  assert.deepEqual(
+    selected.packages.map((p) => [p.status, p.tracking]),
+    [
+      ['delivered', 'TBA000000000001'],
+      ['issue', 'TBA000000000002'],
+    ],
+  );
+  assert.equal((await owner.get(popup.replace('stop-2-2', 'stop-2-1'))).value, null);
+  assert.equal((await owner.get(popup.replace('&scope=', '&scope=old'))).value, null);
+  assert.equal((await owner.get(popup.replace(/assignment=\d+/, 'assignment=0'))).status, 404);
   const earlyMap = await owner.get(opening);
   assert.equal(earlyMap.headers.get('cache-control'), 'no-store');
   assert.deepEqual(earlyMap.value, summary.routes![0]);
@@ -250,6 +270,7 @@ test('the live map and a selected route require the separate part and permission
     path,
     all,
     opening,
+    popup,
     opened,
     changed,
     feed,
@@ -265,6 +286,7 @@ test('the live map and a selected route require the separate part and permission
     path,
     all,
     opening,
+    popup,
     opened,
     changed,
     feed,
@@ -290,6 +312,7 @@ test('the live map and a selected route require the separate part and permission
   }
   await owner.select(other.id);
   assert.equal((await owner.get(all)).status, 404);
+  assert.equal((await owner.get(popup)).status, 404);
   assert.equal((await owner.get(current)).value, null);
   for (const url of [privateLabel, privateDetail])
     assert.equal((await f.raw(url, undefined, owner.headers)).status, 404);
