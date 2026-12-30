@@ -50,6 +50,7 @@ pub fn routes() -> Vec<Route> {
         )
         .bookkeeping(),
         read("/api/dsp/timecards", VIEW, daily::timecards).logged(),
+        coalesced_read("/api/dsp/timecards/work-hours", VIEW, daily::work_hours).logged(),
         coalesced_read_by(
             "/api/dsp/timecards/page",
             VIEW,

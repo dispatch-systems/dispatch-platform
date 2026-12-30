@@ -1,7 +1,7 @@
 # Timecard
 
 Paycom's employees, punches and timecards and the meal breaks Cortex reports, on the Timecard
-page (Daily, Meal Breaks and Employee Search) and its page of Settings. Rust interprets punches and
+page (Daily, Work Hours, Meal Breaks and Employee Search) and its page of Settings. Rust interprets punches and
 assesses meals; the frontend only formats the results. Its addresses keep their old names
 (`#dsp/<id>/paycom`, `/api/dsp/paycom/…`), and its jobs keep theirs from when they were the
 only ones (`/api/dsp/jobs`), though they serve only Timecard's collections. It names drivers
@@ -9,8 +9,17 @@ through Driver Match.
 
 - **Switch:** `timecard`, off for every DSP until the platform owner switches it on. It needs
   timecards (Paycom), and its Meal Breaks tab alone needs meal breaks (Cortex); each switches
-  on with what needs it. Its three tabs are parts of its own: Timecard, Meal Breaks and Employee
+  on with what needs it. Its four tabs are parts of its own: Timecard, Meal Breaks and Employee
   Search.
+- **Work Hours:** `timecard.work_hours` is a separate tab under `timecard.view`.
+  `GET /api/dsp/timecards/work-hours?date=YYYY-MM-DD` reads today in the DSP's timezone and
+  the six previous days in one range, including individual corrections and live Paycom cards.
+  Driver Match links payroll IDs and published assignments from `scheduled_shifts`. Without
+  that day's schedule the tab opens on all drivers. Backups and days off appear there too.
+  For variable or multiple assignments it uses the earliest start and latest possible end.
+  Incomplete prior days, missing punches and unmatched drivers get no deadline. A collected
+  clock-in supersedes local planned starts. Only completed breaks extend the clock-out time.
+  The dashboard updates elapsed minutes, projections and priority locally. No new job runs.
 - **Drivers and employees:** the Meal Breaks tab pairs each driver with their employee through
   core's directory, which Driver Match answers; it matches no names itself. A driver Driver
   Match hasn't reached yet, as while a collection runs, waits unmatched, as does every driver

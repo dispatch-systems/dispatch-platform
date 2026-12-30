@@ -37,12 +37,15 @@ import { lateLink, shownTimecardTabs, preferredTimecardTab, selectedTimecardTab 
 
 const loadEmployees = loads(() => import('./tabs/employees/EmployeesPage.js'));
 const loadTimecards = loads(() => import('./tabs/daily/TimecardsPage.js'));
+const loadWorkHours = loads(() => import('./tabs/work-hours/WorkHoursPage.js'));
+const WorkHoursPage = component(loadWorkHours, (m) => m.WorkHoursPage);
 const loadMeals = loads(() => import('./tabs/meal-breaks/MealBreaksPage.js'));
 const EmployeesPage = component(loadEmployees, (m) => m.EmployeesPage);
 const TimecardsPage = component(loadTimecards, (m) => m.TimecardsPage);
 const MealBreaksPage = component(loadMeals, (m) => m.MealBreaksPage);
 
 function loadTab(tab: string) {
+  if (tab === 'work-hours') return loadWorkHours();
   return tab === 'employees'
     ? loadEmployees()
     : tab === 'meal-breaks'
@@ -191,6 +194,10 @@ export function PaycomPage({ view }: { view: DspView }) {
         <Suspense fallback={<Loading />}>
           {hosting.open ? (
             <HostedTab tab={hosting.open} />
+          ) : tab === 'work-hours' ? (
+            <CommittedTab tab={tab}>
+              <WorkHoursPage key={view.dsp.id + today} today={today} timezone={view.dsp.timezone} />
+            </CommittedTab>
           ) : tab === 'meal-breaks' ? (
             <CommittedTab tab={tab}>
               <MealBreaksPage

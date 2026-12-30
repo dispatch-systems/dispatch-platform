@@ -6,6 +6,7 @@ import { dspHash, hashQuery } from '../../../core/shell/frontend/runtime/navigat
 // Each is a tab the platform switches on its own; the page has at least one while on.
 const tabs = [
   ['timecards', 'Timecard', 'timecard.daily'],
+  ['work-hours', 'Work Hours', 'timecard.work_hours'],
   ['meal-breaks', 'Meal Breaks', 'timecard.meal_breaks'],
   ['employees', 'Employees', 'timecard.employees'],
 ] as const;

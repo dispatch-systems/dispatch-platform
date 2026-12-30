@@ -4,6 +4,7 @@ import type { EmployeesResponse } from '../api/index.js';
 import { readUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import {
+  workHoursUrl,
   dailyPageUrl,
   employeesPath,
   employeeTimecardUrl,
@@ -14,6 +15,7 @@ import { hasFeature } from '../../../core/shell/frontend/runtime/features.js';
 import { dspHash } from '../../../core/shell/frontend/runtime/navigation.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { admitted, warm } from '../../../core/shell/frontend/runtime/route-prefetch.js';
+import { localDate } from '../../../core/shell/frontend/lib/day.js';
 import { selectedPaycomDate } from './paycom-date.js';
 import { selectedTimecardTab } from './tabs.js';
 
@@ -27,6 +29,8 @@ function timecardUrls(tab: string, date: string, view: DspView): string[] {
     const sort = readUpdateState('timecard-sort', { id: 'name', desc: false }, hash);
     const page = readUpdateState('timecard-page', 0, hash);
     urls.push(dailyPageUrl(date, sort.id, sort.desc, page));
+  } else if (tab === 'work-hours' && hasFeature(view, 'timecard.work_hours')) {
+    urls.push(workHoursUrl(localDate(view.dsp.timezone)));
   } else if (tab === 'meal-breaks' && hasFeature(view, 'timecard.meal_breaks')) {
     const sort = readUpdateState('meal-sort', { id: 'employee', desc: false }, hash);
     const query = readUpdateState('meal-query', '', hash);

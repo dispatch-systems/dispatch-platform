@@ -1433,6 +1433,7 @@ dependencies = [
  "dispatch-core",
  "dispatch-cortex",
  "dispatch-paycom",
+ "dispatch-shifts-contract",
  "dispatch-timecard-contract",
  "jiff 1.1.1",
  "rusqlite",

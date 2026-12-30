@@ -5,6 +5,7 @@ import { useCachedData, useData } from '../../../core/shell/frontend/runtime/dat
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import { cancelPrefetches, prefetchData } from '../../../core/shell/frontend/runtime/prefetch.js';
 import type {
+  WorkHours,
   DailyTimecards,
   DailyTimecard,
   DailyTimecardPage,
@@ -20,6 +21,7 @@ import type {
   PaycomSettings,
 } from './index.js';
 import {
+  workHoursUrl,
   dailyTimecardsUrl,
   dailyPageUrl,
   mealPageUrl,
@@ -106,6 +108,8 @@ export const useEmployees = (
     0,
     refreshKey,
   );
+export const useWorkHours = (date: string) =>
+  useCachedData<WorkHours>(workHoursUrl(date), performancePolicy.recoveryPollMs);
 export const useDailyTimecards = (url: string, refreshKey?: string | null) =>
   useCachedData<DailyTimecardPage>(url, performancePolicy.recoveryPollMs, refreshKey);
 export const useMealComparison = (url: string, refreshKey?: string | null) =>

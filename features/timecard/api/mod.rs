@@ -7,3 +7,4 @@ pub(crate) mod routes;
 pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod types;
+pub(crate) mod work_hours;

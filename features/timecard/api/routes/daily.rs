@@ -14,6 +14,30 @@ use dispatch_core::{
     },
 };
 
+pub(super) fn work_hours(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    use crate::backend::work_hours;
+    use dispatch_core::{foundation::clock, manifest::people};
+    tab(c, "timecard.work_hours")?;
+    v::fields(&input.query, &["date"])?;
+    let zone = clock::zone(&c.dsp.timezone)?;
+    let today = clock::today(&zone);
+    let date = v::text(&input.query, "date", 10, 10)?;
+    dispatch_core::ensure(date == today.to_string(), "invalid_date", 400)?;
+    let dsp = c.dsp_id();
+    let schedules = c.has("shifts");
+    let live = db.any_active_job(dsp, &[dispatch_paycom::timecards::JOB_KIND])?;
+    super::fresh_or_kept_json(
+        c,
+        live,
+        work_hours::CACHED,
+        format!("{today}:{}:{schedules}", c.dsp.timezone),
+        || {
+            let everyone = people::everyone(db, c.state, dsp)?;
+            work_hours::read(db, dsp, &everyone, today, &zone, schedules)
+        },
+    )
+}
+
 const SORTS: &[&str] = &[
     "name",
     "hours",

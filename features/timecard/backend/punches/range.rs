@@ -26,6 +26,8 @@ pub(crate) struct DailySource {
     /// When the newest collection of the day's selected rows was made, or else of its
     /// publication: a period lists every day in it, and only the days up to then are real.
     pub collected_at: Option<String>,
+    /// An employee sync or a staged card advances only its own coverage.
+    pub row_reads: BTreeMap<String, String>,
 }
 
 pub(crate) fn daily_sources(
@@ -139,6 +141,9 @@ pub(crate) fn daily_sources(
                     }
                     source.rows.insert(code.into(), card);
                     // Newest last, and never older than the publication it overlays.
+                    source
+                        .row_reads
+                        .insert(code.into(), s(&sync, "collected_at").to_owned());
                     source.collected_at = Some(s(&sync, "collected_at").to_owned());
                 }
             }
@@ -162,7 +167,9 @@ pub(crate) fn daily_sources(
             }
             collecting |= !items.is_empty();
             for row in items {
-                source.rows.insert(s(&row, "employeeCode").to_owned(), row);
+                let code = s(&row, "employeeCode");
+                source.row_reads.insert(code.to_owned(), now.clone());
+                source.rows.insert(code.to_owned(), row);
             }
         }
         // A running collection's rows are as of now.

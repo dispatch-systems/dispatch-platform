@@ -44,6 +44,8 @@ pub struct Shift {
     pub shift_name: String,
     /// When it starts, in minutes after the day's midnight: the earliest it may.
     pub start_minute: i64,
+    /// Latest scheduled end, including variable starts and lengths. May fall after midnight.
+    pub end_minute: i64,
     /// Whether the schedule holding it is published, so the driver sees it.
     pub published: bool,
 }

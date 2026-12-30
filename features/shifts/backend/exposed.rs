@@ -31,6 +31,7 @@ impl FromRow for Listed {
             kind,
             shift_name: row.get("shift_name")?,
             start_minute: row.get("start_min")?,
+            end_minute: row.get("end_minute")?,
             published: row.get::<Option<String>>("state")?.as_deref() == Some("PUBLISH"),
         })))
     }
@@ -59,7 +60,8 @@ impl ScheduledShifts for Exposed {
         };
         let shifts = db
             .query_as::<Listed>(
-                "SELECT transporter_id,driver_name,kind,shift_type,shift_name,start_min,state \
+                "SELECT transporter_id,driver_name,kind,shift_type,shift_name,start_min,\
+                 start_max+duration_max end_minute,state \
                  FROM shift_assignments WHERE listed=1 AND status='ACTIVE' \
                  AND service_area_id=? AND date=? ORDER BY start_min,driver_name,mapping_id",
                 params![service_area, day],

@@ -175,6 +175,7 @@ test('comparison filters, search and details use the assessed meal data', async 
   await open(page);
   await expect(page.getByRole('tablist', { name: 'Timecard' }).getByRole('tab')).toHaveText([
     'Timecard',
+    'Work Hours',
     'Meal Breaks',
     'Employees',
   ]);

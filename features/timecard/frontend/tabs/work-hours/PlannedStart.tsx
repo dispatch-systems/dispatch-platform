@@ -1,0 +1,115 @@
+import { useState } from 'react';
+import { Minus, Pencil, Plus, X } from 'lucide-react';
+import { Popover } from '../../../../../core/shell/frontend/ui/index.js';
+import { clock, duration, inputTime, type Projection } from './hours.js';
+
+export function PlannedStart({
+  row,
+  group,
+  onSet,
+}: {
+  row?: Projection;
+  group: number | null;
+  onSet: (minute: number | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState<number | null>(null);
+  const current = row ? row.start : group;
+  const label = row ? row.driver.name + ' planned clock-in' : 'Planned clock-in';
+  const text = current === null ? (row ? 'Set time' : 'Schedule') : clock(current);
+  const due = row && row.capacity !== null && value !== null ? value + row.capacity : null;
+  const end = row?.driver.shiftEnd;
+  const reset =
+    row && !row.scheduled
+      ? 'Clear time'
+      : row && group !== null
+        ? 'Use ' + clock(group)
+        : 'Use schedule';
+  const save = (time: number | null) => {
+    onSet(time);
+    setOpen(false);
+  };
+  const move = (minutes: number) => setValue(((value ?? current ?? 570) + minutes + 1440) % 1440);
+  return (
+    <Popover
+      className="wh-editor"
+      panelClassName="wh-panel"
+      triggerClassName={`wh-start${(row ? row.planned : group !== null) ? ' wh-custom' : ''}`}
+      label={label}
+      trigger={
+        <>
+          {text}
+          <Pencil size={13} />
+        </>
+      }
+      open={open}
+      onRequestOpen={() => {
+        setValue(current ?? 570);
+        setOpen(true);
+      }}
+      onRequestClose={() => setOpen(false)}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (value !== null) save(value);
+        }}
+      >
+        <div className="wh-line">
+          <strong>{row?.driver.name ?? label}</strong>
+          <button
+            type="button"
+            className="wh-plain"
+            aria-label="Close"
+            onClick={() => setOpen(false)}
+          >
+            <X size={16} />
+          </button>
+        </div>
+        {row?.scheduled && (
+          <small>
+            {clock(row.driver.shiftStart)} – {clock(row.driver.shiftEnd)}
+          </small>
+        )}
+        <div className="wh-step">
+          <button type="button" aria-label="15 minutes earlier" onClick={() => move(-15)}>
+            <Minus size={14} />
+          </button>
+          <input
+            type="time"
+            aria-label="Clock-in time"
+            required
+            value={value === null ? '' : inputTime(value)}
+            onChange={(event) => {
+              const stamp = event.currentTarget.valueAsNumber;
+              setValue(Number.isFinite(stamp) ? Math.floor(stamp / 60000) : null);
+            }}
+          />
+          <button type="button" aria-label="15 minutes later" onClick={() => move(15)}>
+            <Plus size={14} />
+          </button>
+        </div>
+        {row && (
+          <div className="wh-result">
+            <div className="wh-line">
+              Clock out by<strong>{clock(due)}</strong>
+            </div>
+            {end != null && due !== null && end > due && (
+              <div className="wh-line wh-risk">
+                Short by<strong>{duration(end - due)}</strong>
+              </div>
+            )}
+          </div>
+        )}
+        <div className="wh-line">
+          <button type="button" className="wh-plain" onClick={() => save(null)}>
+            {reset}
+          </button>
+          <button className="primary" disabled={value === null}>
+            Set time
+          </button>
+        </div>
+      </form>
+    </Popover>
+  );
+}

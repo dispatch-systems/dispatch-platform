@@ -1,4 +1,6 @@
 // API types generated from the Rust response models.
+export type { WorkHours } from './generated/WorkHours.js';
+export type { WorkDriver } from './generated/WorkDriver.js';
 export type { Employee } from './generated/Employee.js';
 export type { Punch } from './generated/Punch.js';
 export type { Timecard } from './generated/Timecard.js';

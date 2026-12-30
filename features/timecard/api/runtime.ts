@@ -2,6 +2,7 @@ import { z } from 'zod/mini';
 import { employeeSyncSchema } from './employee-sync-runtime.js';
 import { dailySyncSchema, paycomStatusSchema } from './status-runtime.js';
 import type {
+  WorkHours,
   Employee,
   EmployeeTimecardResponse,
   EmployeesResponse,
@@ -21,6 +22,7 @@ import type {
 import { jobSchema, jobsSchema } from '../../../core/collection/api/runtime.js';
 import { count, text, type Replies } from '../../../core/foundation/api/runtime.js';
 import {
+  workHoursPath,
   employeesPath,
   dailyPagePath,
   mealPagePath,
@@ -34,6 +36,34 @@ import {
 
 const optionalText = z.optional(z.nullable(text));
 const whole = z.number().check(z.int());
+const workHoursSchema = z.object({
+  date: text,
+  scheduleAvailable: z.boolean(),
+  collectedAt: z.nullable(text),
+  drivers: z.array(
+    z.object({
+      id: text,
+      name: text,
+      assignment: z.nullable(z.enum(['working', 'backup', 'off'])),
+      shiftStart: z.nullable(count),
+      shiftEnd: z.nullable(count),
+      days: z.tuple([
+        z.nullable(count),
+        z.nullable(count),
+        z.nullable(count),
+        z.nullable(count),
+        z.nullable(count),
+        z.nullable(count),
+        z.nullable(count),
+      ]),
+      issue: z.nullable(z.enum(['unmatched', 'incomplete', 'punch'])),
+      clockIn: z.nullable(count),
+      clockOut: z.nullable(count),
+      runningSince: z.nullable(whole),
+      deadline: z.nullable(count),
+    }),
+  ),
+}) satisfies z.ZodMiniType<WorkHours>;
 const employeeSchema = z.object({
   code: text,
   name: text,
@@ -246,6 +276,7 @@ const paycomSettingsSchema = z.object({
 export const replies: Replies = (route, method) => {
   if (route === '/api/dsp/jobs/employees') return employeeSyncSchema;
   if (method === 'GET') {
+    if (route === workHoursPath) return workHoursSchema;
     if (route === dailySyncPath) return dailySyncSchema;
     if (route === paycomStatusPath) return paycomStatusSchema;
     if (route === '/api/dsp/jobs') return jobsSchema;

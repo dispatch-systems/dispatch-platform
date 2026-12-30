@@ -11,6 +11,7 @@ import {
   type FrontendFeature,
 } from '../../../core/shell/frontend/runtime/slots.js';
 import {
+  workHoursPath,
   employeesPath,
   mealBreaksPath,
   mealPeriodGapsPath,
@@ -87,6 +88,10 @@ export const feature: FrontendFeature = {
       if (begins(url, paycomStatusPath, '/api/dsp/jobs')) return true;
       return changes.some((change) => {
         if (change.provider === 'all') return true;
+        // The whole seven-day range, including individual Paycom corrections and
+        // the latest schedule, shares a single read. No per-driver requests.
+        if (route === workHoursPath)
+          return change.provider === 'paycom' || change.provider === 'cortex';
         if (change.provider === 'cortex' && !route.startsWith(mealBreaksPath)) return false;
         // The period's gaps read who Paycom lists and none of its days, so an employee's days
         // arriving, many a second while Paycom is collected, leave them as they are.
@@ -111,7 +116,7 @@ export const feature: FrontendFeature = {
       // A Driver Match decision moves drivers between rows of the meal-break comparison, and
       // changes whose photo an employee shows.
       if (write.startsWith('/api/dsp/driver-match'))
-        return begins(url, mealBreaksPath) || begins(url, employeesPath);
+        return begins(url, mealBreaksPath, employeesPath, workHoursPath);
       return undefined;
     },
   },
