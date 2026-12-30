@@ -103,7 +103,11 @@ test('a timed-out live read checks for a second outage when the browser still sa
       checks++;
       throw new TypeError('Failed to fetch');
     }
-    return Response.json({}, { headers: { 'x-request-id': 'request-1' } });
+    const reply =
+      url === '/api/browser-update'
+        ? { build: 'a'.repeat(64), ready: true }
+        : { revision: 'two', changes: [] };
+    return Response.json(reply, { headers: { 'x-request-id': 'request-1' } });
   });
   const url = '/api/dsp/collection-updates?after=one';
   await assert.rejects(api(url, undefined, AbortSignal.abort()), { name: 'AbortError' });
@@ -115,7 +119,7 @@ test('a timed-out live read checks for a second outage when the browser still sa
     async (signal) => {
       reads++;
       const timeout = AbortSignal.abort(new DOMException('Timed out', 'TimeoutError'));
-      await api(url, undefined, AbortSignal.any([signal, timeout]));
+      await api(url, undefined, reads === 1 ? AbortSignal.any([signal, timeout]) : signal);
     },
     (error) => assert.ok(error instanceof ApiError && error.code === 'request_timeout'),
   );

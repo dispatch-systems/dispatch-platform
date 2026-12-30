@@ -72,12 +72,15 @@ export async function dispatchFetch(url: string, init: RequestInit) {
     return response;
   } catch (error) {
     // A second loss while the browser still reports offline won't fire another event.
+    // A deadline can be the first sign of it. Leaving a page cancels its reads on purpose.
+    const reason: unknown = init.signal?.reason;
+    const timedOut = reason instanceof DOMException && reason.name === 'TimeoutError';
     if (
       started === generation &&
       connected() &&
       !pending &&
       navigator.onLine === false &&
-      !init.signal?.aborted
+      (!init.signal?.aborted || timedOut)
     ) {
       reset();
       void check();
