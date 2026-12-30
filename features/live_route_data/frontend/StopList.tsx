@@ -5,19 +5,15 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
+  type ReactNode,
   useSyncExternalStore,
 } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
-import type { LiveParcel, LiveStop } from '../api/index.js';
+import type { LiveStop } from '../api/index.js';
 import type { HoverStore } from './hover.js';
 import {
-  formatDistance,
-  formatOutcome,
-  issueCode,
   nextStop,
-  parseTote,
   stopIssueTags,
   stopLocations,
   stopState,
@@ -27,50 +23,7 @@ import {
   type StopTab,
 } from './model.js';
 
-const pkgCount = (n: number) => `${n} ${n === 1 ? 'package' : 'packages'}`;
-
-function ParcelRow({ parcel: p, time }: { parcel: LiveParcel; time: Clock }) {
-  const tote = parseTote(p.tote);
-
-  const code = p.status === 'issue' && p.reason ? issueCode(p.reason) : null;
-  const outcome = formatOutcome(p);
-  const when = p.executedAt != null ? time(p.executedAt) : null;
-  const icon = p.status === 'issue' ? '!' : p.status === 'delivered' ? '✓' : '•';
-  return (
-    <div className="lr-pkg">
-      <div className="lr-pkg-top">
-        <span className="lr-pkg-ico" data-state={p.status} aria-hidden="true">
-          {icon}
-        </span>
-        <span className="lr-pkg-tba">{p.tracking ?? 'Package'}</span>
-        {(tote || p.driverAid) && (
-          <span className="lr-tote-dan">
-            {tote && (
-              <span className="lr-tote">
-                <i className="lr-tote-dot" style={{ background: tote.color }} />
-                {tote.label}
-              </span>
-            )}
-            {tote && p.driverAid && <span className="lr-tote-sep">/</span>}
-            {p.driverAid && <span className="lr-dan">{p.driverAid}</span>}
-          </span>
-        )}
-      </div>
-      {(p.status !== 'picked_up' || p.task === 'PICK_UP') && (
-        <div className="lr-pkg-meta">
-          {code && <span className="lr-issue-tag">{code}</span>}
-          <b data-state={p.status}>{outcome}</b>
-          {when && <span>· {when}</span>}
-          {p.status === 'left' && p.startAt != null && p.endAt != null && (
-            <span>
-              · {time(p.startAt)} – {time(p.endAt)}
-            </span>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
+import { StopDetails, pkgCount, stopTime } from './StopDetails.js';
 
 type Props = {
   stops: LiveStop[];
@@ -78,7 +31,9 @@ type Props = {
   loadingStopId?: string;
   focusLoc?: string;
   onHoverLoc: (key?: string) => void;
-  onToggleLoc: (key: string) => void;
+  children: ReactNode;
+  lockedLoc?: string;
+  onSelectLoc: (key?: string) => void;
   tab: StopTab;
   search: string;
   filter: (tab: StopTab, query: string) => void;
@@ -90,10 +45,6 @@ type Props = {
 const StopRow = memo(function StopRow({
   row: s,
   active,
-  loadingDetails,
-  focusLoc,
-  onHoverLoc,
-  onToggleLoc,
   next,
   anchor,
   time,
@@ -102,10 +53,6 @@ const StopRow = memo(function StopRow({
 }: {
   row: LiveStop;
   active: boolean;
-  loadingDetails: boolean;
-  focusLoc?: string;
-  onHoverLoc: (key?: string) => void;
-  onToggleLoc: (key: string) => void;
   next: boolean;
   anchor: boolean;
 } & Pick<Props, 'time' | 'hover' | 'select'>) {
@@ -116,38 +63,9 @@ const StopRow = memo(function StopRow({
   const state = stopState(s);
   const issueTags = useMemo(() => (state === 'issue' ? stopIssueTags(s) : []), [s, state]);
   const loc = useMemo(() => stopLocations(s), [s]);
-  const at =
-    state === 'left'
-      ? (s.expectedAt ?? s.plannedAt)
-      : s.packages.find(
-          (p) => p.executedAt != null && (p.status !== 'picked_up' || p.task === 'PICK_UP'),
-        )?.executedAt;
+  const at = stopTime(s);
   const heading =
     (s.address || 'Stop ' + s.number) + (loc.multiLocation ? ` (+${loc.groups.length - 1})` : '');
-  const disclosure = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(active);
-  useLayoutEffect(() => {
-    if (active) {
-      setMounted(true);
-      return;
-    }
-    if (!mounted) return;
-    // Retain only the closing content while its grid collapses. Reduced
-    // motion and a close before the first paint have no transition.
-    const transitions = disclosure.current?.getAnimations();
-    if (!transitions?.length) {
-      setMounted(false);
-      return;
-    }
-    let closed = true;
-    void Promise.allSettled(transitions.map((t) => t.finished)).then(() => {
-      if (closed) setMounted(false);
-    });
-    return () => {
-      closed = false;
-    };
-  }, [active, mounted]);
-  const bulk = s.packages.length >= 6;
   return (
     <div
       className="lr-stop"
@@ -158,8 +76,7 @@ const StopRow = memo(function StopRow({
     >
       <button
         className="lr-stop-row"
-        aria-expanded={active}
-        onClick={() => select(active ? undefined : s)}
+        onClick={() => select(s)}
         onPointerEnter={() => hover.set(s.id)}
         onPointerLeave={() => hover.clear(s.id)}
       >
@@ -191,90 +108,8 @@ const StopRow = memo(function StopRow({
           </small>
         </span>
         {at != null && <span>{time(at)}</span>}
-        <ChevronDown size={15} />
+        <ChevronRight size={15} />
       </button>
-      <div ref={disclosure} className="lr-disclosure" inert={!active} aria-hidden={!active}>
-        <div>
-          {(active || mounted) && (
-            <div className="lr-stop-panel">
-              {(loc.multiLocation || loc.animal) && (
-                <div className="lr-flags">
-                  {loc.multiLocation && (
-                    <span className="lr-flag lr-flag-multi">Multi-location</span>
-                  )}
-                  {loc.animal && <span className="lr-flag lr-flag-dog">Animal present</span>}
-                </div>
-              )}
-              <div className="lr-times">
-                {s.expectedAt != null && (
-                  <span>
-                    Expected <b>{time(s.expectedAt)}</b>
-                  </span>
-                )}
-                <span>
-                  Planned <b>{time(s.plannedAt)}</b>
-                </span>
-              </div>
-              {loadingDetails && <div className="lr-stop-loading">Loading tote &amp; notes…</div>}
-              <div className={bulk ? 'lr-loc-list lr-loc-bulk' : 'lr-loc-list'}>
-                {loc.groups.map((group) => {
-                  const interactive = loc.multiLocation;
-                  const hot = interactive && focusLoc === group.key;
-                  const dim = interactive && !!focusLoc && focusLoc !== group.key;
-                  return (
-                    <div
-                      key={group.key}
-                      className="lr-loc-card"
-                      data-interactive={interactive || undefined}
-                      data-hot={hot || undefined}
-                      data-dim={dim || undefined}
-                      onPointerEnter={interactive ? () => onHoverLoc(group.key) : undefined}
-                      onPointerLeave={interactive ? () => onHoverLoc(undefined) : undefined}
-                      onClick={interactive ? () => onToggleLoc(group.key) : undefined}
-                    >
-                      {loc.multiLocation && (
-                        <div className="lr-loc-head">
-                          <span className="lr-loc-num">{group.index}</span>
-                          <span className="lr-loc-addr">{group.address}</span>
-                          {state === 'completed' && group.maxFeet != null && (
-                            <span className="lr-loc-dist" data-far={group.far || undefined}>
-                              {formatDistance(group.maxFeet)}
-                            </span>
-                          )}
-                          <small>
-                            {group.packages.length} {group.packages.length === 1 ? 'pkg' : 'pkgs'}
-                          </small>
-                        </div>
-                      )}
-                      {(group.accessCodes.length > 0 || group.notes.length > 0) && (
-                        <div className="lr-note-box">
-                          {group.accessCodes.length > 0 && (
-                            <div className="lr-access-codes">
-                              {group.accessCodes.map((code) => (
-                                <span key={code} className="lr-code-chip">
-                                  Code {code}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          {group.notes.length > 0 && (
-                            <p>
-                              <b>Notes:</b> {group.notes.join(' · ')}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                      {group.packages.map((p) => (
-                        <ParcelRow key={p.id} parcel={p} time={time} />
-                      ))}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
     </div>
   );
 });
@@ -285,7 +120,9 @@ export const StopList = memo(function StopList({
   loadingStopId,
   focusLoc,
   onHoverLoc,
-  onToggleLoc,
+  onSelectLoc,
+  lockedLoc,
+  children,
   tab,
   search,
   filter,
@@ -296,6 +133,16 @@ export const StopList = memo(function StopList({
   const next = useMemo(() => nextStop(stops), [stops]);
   const anchor = tab === 'all' && !query ? (next ?? rows.at(-1)) : undefined;
   const listRef = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (selected) {
+      returnTo.current =
+        listRef.current?.querySelector<HTMLButtonElement>('[data-active="true"] button') ?? null;
+    } else {
+      returnTo.current?.focus({ preventScroll: true });
+      returnTo.current = null;
+    }
+  }, [selected]);
   const anchored = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (tab !== 'all' || query) {
@@ -304,7 +151,12 @@ export const StopList = memo(function StopList({
     }
     const list = listRef.current;
     const key = `${tab}\0${query}`;
-    if (!list || !rows.length || selected || anchored.current === key) return;
+    if (!list || !rows.length || anchored.current === key) return;
+    // Opening from the map or Issues already positioned the selected row.
+    if (selected) {
+      anchored.current = key;
+      return;
+    }
     const target = list.querySelector<HTMLElement>('[data-anchor="true"]');
     if (!target) return;
     anchored.current = key;
@@ -320,53 +172,66 @@ export const StopList = memo(function StopList({
   }, [stops]);
   return (
     <>
-      <div className="lr-tabs" role="group" aria-label="Stop status">
-        {(Object.keys(stopTabs) as StopTab[]).map((key) => (
-          <button
-            key={key}
-            data-state={key}
-            aria-pressed={!query && key === tab}
-            onClick={() => filter(key, '')}
-          >
-            {stopTabs[key]}
-            <b data-nonzero={counts[key] > 0}>{counts[key]}</b>
-          </button>
-        ))}
-      </div>
-      <div className="lr-search">
-        <SearchInput
-          type="search"
-          label="Search stops"
-          placeholder="Stop, address, TBA, DAN or tote"
-          value={search}
-          onChange={(text) => filter(tab, text)}
-        />
-      </div>
-      <WindowRows
-        listRef={listRef}
-        key={tab + query}
-        rows={rows}
-        selected={selected}
-        anchor={anchor}
-        keyOf={(s) => s.id}
-        estimate={() => 56}
-        empty={<div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
-      >
-        {(s) => (
-          <StopRow
-            {...other}
-            key={s.id}
-            row={s}
-            next={s === next}
-            anchor={s === anchor}
-            active={selected === s}
-            loadingDetails={selected === s && loadingStopId === s.id}
-            focusLoc={selected === s ? focusLoc : undefined}
-            onHoverLoc={onHoverLoc}
-            onToggleLoc={onToggleLoc}
+      <div className="lr-itinerary" inert={!!selected} aria-hidden={!!selected}>
+        {children}
+        <div className="lr-tabs" role="group" aria-label="Stop status">
+          {(Object.keys(stopTabs) as StopTab[]).map((key) => (
+            <button
+              key={key}
+              data-state={key}
+              aria-pressed={!query && key === tab}
+              onClick={() => filter(key, '')}
+            >
+              {stopTabs[key]}
+              <b data-nonzero={counts[key] > 0}>{counts[key]}</b>
+            </button>
+          ))}
+        </div>
+        <div className="lr-search">
+          <SearchInput
+            type="search"
+            label="Search stops"
+            placeholder="Stop, address, TBA, DAN or tote"
+            value={search}
+            onChange={(text) => filter(tab, text)}
           />
-        )}
-      </WindowRows>
+        </div>
+        <WindowRows
+          listRef={listRef}
+          key={tab + query}
+          rows={rows}
+          selected={selected}
+          anchor={anchor}
+          keyOf={(s) => s.id}
+          estimate={() => 56}
+          empty={<div className="lr-empty">{query ? 'No matching stops' : 'No stops'}</div>}
+        >
+          {(s) => (
+            <StopRow
+              {...other}
+              key={s.id}
+              row={s}
+              next={s === next}
+              anchor={s === anchor}
+              active={selected === s}
+            />
+          )}
+        </WindowRows>
+      </div>
+      {selected && (
+        <StopDetails
+          key={selected.id}
+          stop={selected}
+          rows={rows}
+          time={other.time}
+          select={other.select}
+          loading={loadingStopId === selected.id}
+          focusLoc={focusLoc}
+          lockedLoc={lockedLoc}
+          onHoverLoc={onHoverLoc}
+          onSelectLoc={onSelectLoc}
+        />
+      )}
     </>
   );
 });

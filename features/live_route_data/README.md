@@ -192,8 +192,10 @@ the dashboard read cache or browser.
   in one Dispatch snapshot before refreshing the open itinerary. A continuing view
   keeps its patch cursor. A failed subscription falls back to a fresh snapshot.
   While viewed, an eligible fleet shares one native locationUpdate POST every 30 seconds
-  or slower under account throttling. The current driver's last valid reading survives
-  partial failures for up to five minutes. Assignment changes discard that position.
+  or slower under account throttling. After five minutes without a fresh fix the last
+  confirmed GPS point stays on the map with a clock and its original timestamp. It is
+  kept separately from live readings, in memory for this assignment and shift only.
+  Assignment changes discard both positions.
   When the roster changes in flight, a reply still serves continuous assignments.
   An assignment that changed away and back cannot inherit the old driver's point.
   The newest usable timestamped location from either list can supply an initial point.
@@ -225,7 +227,10 @@ the dashboard read cache or browser.
   have delivery tasks. Customer returns and mixed delivery stops stay visible.
   Empty UNKNOWN tasks alongside station pickups are ignored. The map opens on
   deliveries and Fit map includes the van and pickups. Loaded deliveries remain Left.
-  Only completed stops show lines to delivery scans.
+  Opening a stop keeps the filtered list behind its detail view. Previous and next follow
+  that list. All locations stay open. Package search steps through matches in place and
+  location selection links the list and planned map pins. Only completed stops show lines
+  to delivery scans.
   The map sends the assignment timestamp on detail and stop requests. A changed
   assignment returns 404. With an `after` cursor, the server can send changed stops
   and compact estimated-time updates against that exact version. It holds one

@@ -19,6 +19,7 @@ export type MarkerRecord = {
   lngLat: [number, number];
   title: string;
   packages?: number;
+  lastSeen?: number;
   stop?: LiveStop;
   point?: FleetPoint;
   feature: MarkerFeature;
@@ -51,8 +52,10 @@ function group(
   const lookup = new Map<string, MarkerRecord>();
   const nextId = nextStop(stops)?.id;
   for (const d of driver ? [driver] : (fleetDrivers ?? [])) {
-    if (!valid(d.position)) continue;
-    const lngLat: [number, number] = [d.position.longitude, d.position.latitude];
+    const position = d.position ?? d.lastKnown ?? null;
+    if (!valid(position)) continue;
+    const lastSeen = d.lastKnown ? (d.positionAt ?? undefined) : undefined;
+    const lngLat: [number, number] = [position.longitude, position.latitude];
     const kind = driver ? 'van' : 'driver';
     const title = [d.name, d.route, paceLabel(d)].filter(Boolean).join(' · ');
     const palette = PACE_COLORS[pace(d)];
@@ -63,13 +66,14 @@ function group(
         id: d.id,
         kind,
         label: initials(d.name),
+        stale: lastSeen != null || undefined,
         color: palette.color,
         textColor: palette.textColor,
         priority: kind === 'van' ? 6 : 1,
       },
     };
     features.push(feature);
-    lookup.set(d.id, { id: d.id, kind, lngLat, title, feature });
+    lookup.set(d.id, { id: d.id, kind, lngLat, title, lastSeen, feature });
   }
   for (const s of overview ?? opening ?? stops) {
     const point = 'key' in s ? (s as FleetPoint) : undefined;
@@ -209,6 +213,7 @@ function samePin(a: MarkerFeature, b: MarkerFeature) {
     x.textColor === y.textColor &&
     x.priority === y.priority &&
     x.next === y.next &&
+    x.stale === y.stale &&
     x.dense === y.dense
   );
 }

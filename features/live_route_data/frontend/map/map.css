@@ -81,6 +81,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.lr-tip small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: #d5e2f8;
+}
 .lr-tip svg {
   border-left: 1px solid #fff6;
   margin-left: 2px;
@@ -114,6 +120,9 @@
 }
 .lr-loc-anchor[data-dim='true'] {
   opacity: 0.24;
+}
+.lr-route-scale .lr-loc-sq:not([data-hot]) {
+  visibility: hidden;
 }
 .lr-loc-sq {
   width: 22px;

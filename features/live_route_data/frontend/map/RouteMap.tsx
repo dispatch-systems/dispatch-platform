@@ -61,6 +61,7 @@ type Props = {
   stops: LiveStop[];
   stop?: LiveStop;
   focusLoc?: string;
+  lockedLoc?: string;
   onHoverLoc: (key?: string) => void;
   onToggleLoc: (key: string) => void;
   hover: HoverStore;
@@ -161,6 +162,7 @@ export const RouteMap = memo(function RouteMap({
   stops,
   stop,
   focusLoc,
+  lockedLoc,
   onHoverLoc,
   onToggleLoc,
   hover,
@@ -194,13 +196,13 @@ export const RouteMap = memo(function RouteMap({
     [project, mode, stops, fleetDrivers, driver, overview, preliminary],
   );
 
-  const locInfo = useMemo(
-    () => (stop && stopState(stop) === 'completed' ? stopLocations(stop) : null),
-    [stop],
-  );
+  const locInfo = useMemo(() => (stop ? stopLocations(stop) : null), [stop]);
   const groups = useMemo(() => locInfo?.groups ?? [], [locInfo]);
   const multiLocation = locInfo?.multiLocation ?? false;
-  const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
+  const scans = useMemo(
+    () => (stop && stopState(stop) === 'completed' ? (locInfo?.allScans ?? []) : []),
+    [locInfo, stop],
+  );
   const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(scans, focusLoc), [scans, focusLoc]);
 
   const byIdRef = useRef(byId);
@@ -282,6 +284,9 @@ export const RouteMap = memo(function RouteMap({
         if (!width || !height) return;
       }
       const zoom = scene.getZoom();
+      // At route scale the location numbers would cover the stop and one another.
+      // The selected location stays at its real point at every zoom.
+      overlay.classList.toggle('lr-route-scale', zoom < 16);
       const mapLookup = byIdRef.current;
       const selectedStop = stopRef.current;
       const currentGroups = groupsRef.current;
@@ -373,7 +378,7 @@ export const RouteMap = memo(function RouteMap({
     syncTipsRef.current = syncTips;
     syncActiveRef.current = syncActive;
 
-    const hitAt = (point: { x: number; y: number }): MarkerRecord | undefined => {
+    const hitAt = (point: { x: number; y: number }, hovering = false): MarkerRecord | undefined => {
       const hits = scene.queryRenderedFeatures([point.x, point.y], {
         layers: [...MARKER_HIT_LAYERS],
       });
@@ -381,7 +386,7 @@ export const RouteMap = memo(function RouteMap({
         const props = hit.properties as Record<string, unknown> | undefined;
         const kind = props?.kind;
         const id = props?.id;
-        if (kind === 'van' || typeof id !== 'string') continue;
+        if (typeof id !== 'string' || (kind === 'van' && !(hovering && props?.stale))) continue;
         const record = byIdRef.current.get(id);
         if (record) return record;
       }
@@ -429,7 +434,7 @@ export const RouteMap = memo(function RouteMap({
     });
     scene.on('mousemove', (e) => {
       if (dragging) return;
-      const record = hitAt(e.point);
+      const record = hitAt(e.point, true);
       const next = record?.id;
       canvasContainer.style.cursor = next ? 'pointer' : '';
       if (next === mapHovered) return;
@@ -589,8 +594,10 @@ export const RouteMap = memo(function RouteMap({
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
   const targetStop = stop ?? selectedPoint ?? preliminary?.find((s) => s.id === openingStopId);
-  const stopLat = targetStop?.position?.latitude;
-  const stopLng = targetStop?.position?.longitude;
+  const planned =
+    multiLocation && lockedLoc ? groups.find((g) => g.key === lockedLoc)?.planned : null;
+  const stopLat = (planned ?? targetStop?.position)?.latitude;
+  const stopLng = (planned ?? targetStop?.position)?.longitude;
   const navigation = driver
     ? JSON.stringify([driver.id, driver.assignmentAt, !!(stops.length || preliminary?.length)])
     : mode;
@@ -671,7 +678,7 @@ export const RouteMap = memo(function RouteMap({
     const opening = driver
       ? deliveryFrame()
       : finishFit.current
-        ? [...drivers.map((d) => d.position), ...fitted]
+        ? [...drivers.map((d) => d.position ?? d.lastKnown ?? null), ...fitted]
         : fitted;
     if (preliminary) finishFit.current = { preview: frameKey(opening) };
     pendingCamera.current = focus(scene, opening, last.current !== undefined);

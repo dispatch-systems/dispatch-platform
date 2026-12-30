@@ -42,11 +42,13 @@ function applyPositions(current: LiveRoutes, update: LiveUpdates): LiveRoutes {
       if (
         !p ||
         (p.positionAt === d.positionAt &&
+          p.lastKnown?.latitude === d.lastKnown?.latitude &&
+          p.lastKnown?.longitude === d.lastKnown?.longitude &&
           p.position?.latitude === d.position?.latitude &&
           p.position?.longitude === d.position?.longitude)
       )
         return d;
-      return { ...d, position: p.position, positionAt: p.positionAt };
+      return { ...d, position: p.position, positionAt: p.positionAt, lastKnown: p.lastKnown };
     }),
   };
 }

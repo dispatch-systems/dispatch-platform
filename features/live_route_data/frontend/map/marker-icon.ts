@@ -34,17 +34,37 @@ export function installMarkerIcons(map: Map) {
       });
       return;
     }
-    const parts = /^route:(#[\da-f]{6}):(#[\da-f]{6}):(#[\da-f]{6}):(.+)$/i.exec(id);
+    const parts = /^(?:route|last):(#[\da-f]{6}):(#[\da-f]{6}):(#[\da-f]{6}):(.+)$/i.exec(id);
     if (!parts) return;
     const [, edge, fill, ink, label] = parts;
     if (!edge || !fill || !ink || !label) return;
     ctx.clearRect(0, 0, 34, 34);
     disc(17, edge);
+    const stale = id.startsWith('last:');
+    ctx.globalAlpha = stale ? 0.58 : 1;
     disc(15, fill);
-    ctx.fillStyle = ink;
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = stale ? (edge === '#ffffff' ? '#111827' : '#ffffff') : ink;
     ctx.font = /^\d+$/.test(label) ? '600 15px Inter, sans-serif' : '600 13px Inter, sans-serif';
     const { actualBoundingBoxAscent, actualBoundingBoxDescent } = ctx.measureText(label);
     ctx.fillText(label, 17, 17 + (actualBoundingBoxAscent - actualBoundingBoxDescent) / 2, 25);
+    if (stale) {
+      // Draw inside the same sprite so the marker's geographic center stays fixed.
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(27, 27, 6, 0, 2 * Math.PI);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = '#374151';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(27, 23.5);
+      ctx.lineTo(27, 27);
+      ctx.lineTo(29.5, 28.5);
+      ctx.stroke();
+      ctx.restore();
+    }
     map.addImage(id, ctx.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio });
   });
 }
