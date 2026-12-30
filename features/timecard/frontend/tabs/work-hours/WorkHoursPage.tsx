@@ -1,5 +1,18 @@
-import { useCallback, useDeferredValue, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, X } from 'lucide-react';
+import { holdAddress } from '../../../../../core/shell/frontend/runtime/holds.js';
+import {
+  LeaveGuards,
+  leaving,
+  type Guards,
+} from '../../../../../core/shell/frontend/runtime/leave.js';
 import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
 import { DataState, Empty, SortHeader } from '../../../../../core/shell/frontend/ui/index.js';
 import { time, timeOfDay } from '../../../../../core/shell/frontend/lib/format.js';
@@ -38,16 +51,21 @@ function subscribe(notify: () => void) {
 }
 const currentMinute = () => Math.floor(Date.now() / 60000);
 
-export function WorkHoursPage({ today, timezone }: { today: string; timezone: string }) {
+type Page = { timezone: string; guards: Guards };
+
+export function WorkHoursPage({ today, timezone, guards }: Page & { today: string }) {
   const { data, error, refresh } = useWorkHours(today);
+  useEffect(() => holdAddress((then) => leaving(guards, then)), [guards]);
   return (
-    <DataState data={data} error={error} retry={refresh}>
-      {(hours) => <DailyList data={hours} timezone={timezone} />}
-    </DataState>
+    <LeaveGuards value={guards}>
+      <DataState data={data} error={error} retry={refresh}>
+        {(hours) => <DailyList data={hours} timezone={timezone} guards={guards} />}
+      </DataState>
+    </LeaveGuards>
   );
 }
 
-function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
+function DailyList({ data, timezone, guards }: Page & { data: WorkHours }) {
   const [plan, setPlan] = useUpdateState<Plan>('work-hours-' + data.date, {
     group: null,
     starts: {},
@@ -140,7 +158,7 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
           <button
             aria-pressed={!all}
             disabled={!data.scheduleAvailable}
-            onClick={() => setEveryone(false)}
+            onClick={() => leaving(guards, () => setEveryone(false))}
           >
             Scheduled today <span>{data.scheduleAvailable ? scheduled : '—'}</span>
           </button>
@@ -183,7 +201,10 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
             aria-label="Driver name"
             placeholder="Search drivers"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              leaving(guards, () => setQuery(next));
+            }}
             ref={focusSearch}
             onKeyDown={(event) => {
               if (event.key === 'Escape') setQuery(null);

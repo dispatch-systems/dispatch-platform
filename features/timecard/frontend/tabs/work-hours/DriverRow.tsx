@@ -188,7 +188,11 @@ export const DriverRow = memo(function DriverRow({
         </td>
         <td className="wh-capacity">
           <strong className={blocked ? 'wh-danger' : undefined}>{duration(row.capacity)}</strong>
-          {shortfall > 0 && <small className="wh-risk">{duration(shortfall)} short</small>}
+          {shortfall === null ? (
+            <small className="wh-risk">Review</small>
+          ) : (
+            shortfall > 0 && <small className="wh-risk">{duration(shortfall)} short</small>
+          )}
         </td>
         <td className="wh-due">
           <Deadline row={row} checkStart={checkStart} />

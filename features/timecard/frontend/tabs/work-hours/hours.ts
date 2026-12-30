@@ -41,25 +41,28 @@ export function clock(minutes: number | null) {
 
 export type ClockChanges = WorkHours['clockChanges'];
 
-export function validStart(start: number, changes: ClockChanges) {
+export function uniqueTime(minute: number, changes: ClockChanges) {
   return !changes.some(
-    ([before, after]) => start >= Math.min(before, after) && start < Math.max(before, after),
+    ([before, after]) => minute >= Math.min(before, after) && minute < Math.max(before, after),
   );
 }
 
 // The station clock can jump while the driver works. A repeated deadline alone
 // would not say which occurrence is safe, so withhold it for review.
 export function plannedDeadline(start: number, remaining: number, changes: ClockChanges) {
-  if (!validStart(start, changes)) return null;
+  if (!uniqueTime(start, changes)) return null;
   let due = start + remaining;
   for (const [before, after] of changes) {
     if (start < before && due >= before) due += after - before;
   }
-  return validStart(due, changes) ? due : null;
+  return uniqueTime(due, changes) ? due : null;
 }
 
 export function shortBy(end: number | null, due: number | null, changes: ClockChanges) {
-  if (end === null || due === null || end <= due) return 0;
+  if (end === null || due === null) return 0;
+  // A schedule gives only a wall time, with no offset to resolve a repeated hour.
+  if (!uniqueTime(end, changes)) return null;
+  if (end <= due) return 0;
   let minutes = end - due;
   for (const [before, after] of changes) {
     if (due < before && end >= after) minutes -= after - before;
@@ -94,12 +97,12 @@ export function project(
   let due = null;
   if (remaining !== null && !blocked && !done && start !== null) {
     if (driver.clockIn === null) due = plannedDeadline(start, remaining, changes);
-    else if (driver.deadline !== null && validStart(driver.deadline, changes))
+    else if (driver.deadline !== null && uniqueTime(driver.deadline, changes))
       due = driver.deadline;
   }
   const shortfall = shortBy(driver.shiftEnd, due, changes);
   const uncertain = !done && !blocked && start !== null && due === null;
-  const rank = total === null ? 3 : blocked ? 0 : shortfall > 0 || uncertain ? 1 : 2;
+  const rank = total === null ? 3 : blocked ? 0 : shortfall !== 0 || uncertain ? 1 : 2;
   return {
     driver,
     changes,

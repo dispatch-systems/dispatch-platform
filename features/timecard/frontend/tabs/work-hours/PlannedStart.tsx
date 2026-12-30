@@ -1,14 +1,14 @@
-import { useState } from 'react';
+import { useImperativeHandle, useRef, useState, type Ref } from 'react';
 import { Minus, Pencil, Plus, X } from 'lucide-react';
 import { Popover } from '../../../../../core/shell/frontend/ui/index.js';
-import { useSaveChanges } from '../../../../../core/shell/frontend/runtime/useSaveChanges.js';
+import { useUnsavedEdits } from '../../../../../core/shell/frontend/runtime/useUnsavedEdits.js';
 import {
   clock,
   duration,
   inputTime,
   plannedDeadline,
   shortBy,
-  validStart,
+  uniqueTime,
   type ClockChanges,
   type Projection,
 } from './hours.js';
@@ -34,49 +34,20 @@ function placeEditor(form: HTMLFormElement | null) {
   };
 }
 
-export function PlannedStart({
-  row,
-  group,
-  changes,
-  onSet,
-}: {
+type StartProps = {
   row?: Projection;
   group: number | null;
   changes: ClockChanges;
   onSet: (minute: number | null) => void;
-}) {
+};
+
+export function PlannedStart(props: StartProps) {
+  const { row, group } = props;
   const [open, setOpen] = useState(false);
-  const [value, setValue] = useState<number | null>(null);
+  const close = useRef<() => void>(null);
   const current = row ? row.start : group;
   const label = row ? row.driver.name + ' planned clock-in' : 'Planned clock-in';
   const text = current === null ? (row ? 'Set time' : 'Schedule') : clock(current);
-  const valid = value !== null && validStart(value, changes);
-  const due =
-    row && row.remaining !== null && valid ? plannedDeadline(value, row.remaining, changes) : null;
-  const shortfall = shortBy(row?.driver.shiftEnd ?? null, due, changes);
-  const { leave, asking } = useSaveChanges({
-    dirty: open && value !== (current ?? 570),
-    saveable: valid,
-    save: () => {
-      if (valid) onSet(value);
-      return Promise.resolve(valid);
-    },
-    above: true,
-  });
-  const close = () => {
-    if (!asking) leave(() => setOpen(false));
-  };
-  const reset =
-    row && !row.scheduled
-      ? 'Clear time'
-      : row && group !== null
-        ? 'Use ' + clock(group)
-        : 'Use schedule';
-  const save = (time: number | null) => {
-    onSet(time);
-    setOpen(false);
-  };
-  const move = (minutes: number) => setValue(((value ?? current ?? 570) + minutes + 1440) % 1440);
   return (
     <Popover
       className="wh-editor"
@@ -90,12 +61,55 @@ export function PlannedStart({
         </>
       }
       open={open}
-      onRequestOpen={() => {
-        setValue(current ?? 570);
-        setOpen(true);
-      }}
-      onRequestClose={close}
+      onRequestOpen={() => setOpen(true)}
+      onRequestClose={() => close.current?.()}
     >
+      <StartEditor {...props} ref={close} initial={current ?? 570} dismiss={() => setOpen(false)} />
+    </Popover>
+  );
+}
+
+// Only an open editor registers a guard or computes a preview.
+function StartEditor({
+  row,
+  group,
+  changes,
+  onSet,
+  ref,
+  initial,
+  dismiss,
+}: StartProps & { ref: Ref<() => void>; initial: number; dismiss: () => void }) {
+  const [value, setValue] = useState<number | null>(initial);
+  const valid = value !== null && uniqueTime(value, changes);
+  const due =
+    row && row.remaining !== null && valid ? plannedDeadline(value, row.remaining, changes) : null;
+  const shortfall = shortBy(row?.driver.shiftEnd ?? null, due, changes);
+  const save = (time: number | null) => {
+    onSet(time);
+    dismiss();
+  };
+  const { leave, asking } = useUnsavedEdits({
+    dirty: value !== initial,
+    saveable: valid,
+    save: () => {
+      if (valid) save(value);
+      return Promise.resolve(valid);
+    },
+    discard: dismiss,
+  });
+  const close = () => {
+    if (!asking) leave(dismiss);
+  };
+  useImperativeHandle(ref, () => close);
+  const reset =
+    row && !row.scheduled
+      ? 'Clear time'
+      : row && group !== null
+        ? 'Use ' + clock(group)
+        : 'Use schedule';
+  const move = (minutes: number) => setValue(((value ?? initial) + minutes + 1440) % 1440);
+  return (
+    <>
       <form
         ref={placeEditor}
         onSubmit={(event) => {
@@ -104,7 +118,7 @@ export function PlannedStart({
         }}
       >
         <div className="wh-line">
-          <strong>{row?.driver.name ?? label}</strong>
+          <strong>{row?.driver.name ?? 'Planned clock-in'}</strong>
           <button type="button" className="wh-plain" aria-label="Close" onClick={close}>
             <X size={16} />
           </button>
@@ -136,12 +150,18 @@ export function PlannedStart({
         {row && (
           <div className="wh-result">
             <div className="wh-line">
-              Clock out by<strong>{clock(due)}</strong>
+              Clock out by<strong>{due === null && valid ? 'Review' : clock(due)}</strong>
             </div>
-            {shortfall > 0 && (
+            {shortfall === null ? (
               <div className="wh-line wh-risk">
-                Short by<strong>{duration(shortfall)}</strong>
+                Short by<strong>Review</strong>
               </div>
+            ) : (
+              shortfall > 0 && (
+                <div className="wh-line wh-risk">
+                  Short by<strong>{duration(shortfall)}</strong>
+                </div>
+              )
             )}
           </div>
         )}
@@ -155,6 +175,6 @@ export function PlannedStart({
         </div>
       </form>
       {asking}
-    </Popover>
+    </>
   );
 }

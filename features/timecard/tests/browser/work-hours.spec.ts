@@ -81,8 +81,24 @@ test('Work Hours edits a planned start and filters the same seven-day read', asy
   await expect(table).toContainText('Prior 6 days');
   await page.getByRole('button', { name: 'All drivers' }).click();
   await expect(table).toContainText('Alex Reed');
+  const alex = page.getByRole('button', { name: 'Alex Reed planned clock-in' });
+  await alex.click();
+  await page.getByLabel('Clock-in time').fill('08:45');
+  await page.getByRole('button', { name: 'Scheduled today' }).press('Enter');
+  await expect(table).toContainText('Alex Reed');
+  await changes.getByRole('button', { name: 'Save changes' }).click();
+  await expect(table).not.toContainText('Alex Reed');
+  await page.getByRole('button', { name: 'All drivers' }).click();
+  await expect(alex).toContainText('8:45 AM');
   await page.getByRole('button', { name: 'Search drivers' }).click();
   await page.getByRole('searchbox', { name: 'Driver name' }).fill('Reed');
   await expect(table).not.toContainText('Jordan Lee');
   expect(reads).toBe(initialReads);
+
+  await group.click();
+  await plan.getByLabel('Clock-in time').fill('10:30');
+  const daily = page.getByRole('tab', { name: 'Timecard', exact: true });
+  await daily.press('Enter');
+  await changes.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(daily).toHaveAttribute('aria-selected', 'true');
 });

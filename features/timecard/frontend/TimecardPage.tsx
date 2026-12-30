@@ -1,3 +1,4 @@
+import { leaving, type Guards } from '../../../core/shell/frontend/runtime/leave.js';
 import { useUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
 import {
   Suspense,
@@ -81,6 +82,7 @@ export function PaycomPage({ view }: { view: DspView }) {
     'timecard',
   );
   const [pending, startTransition] = useTransition();
+  const [startEdits] = useState<Guards>(() => new Set());
   const { date: chosenDate, today, selectDate } = usePaycomDate(view.dsp.id, view.dsp.timezone);
   // A link to a day's late DAs opens Meal Breaks on it at once, then as the page's own choice;
   // Meal Breaks takes its Late DAs from the same link and clears it.
@@ -177,11 +179,13 @@ export function PaycomPage({ view }: { view: DspView }) {
           prefetchTimecardTab(value, date, view);
         }}
         onChange={(value) =>
-          hosting.change(value, (own) => {
-            void loadTab(own).catch(() => undefined);
-            prefetchTimecardTab(own, date, view, true);
-            startTransition(() => setTab(own));
-          })
+          leaving(startEdits, () =>
+            hosting.change(value, (own) => {
+              void loadTab(own).catch(() => undefined);
+              prefetchTimecardTab(own, date, view, true);
+              startTransition(() => setTab(own));
+            }),
+          )
         }
         items={hosting.items}
         links={hosting.links}
@@ -196,7 +200,12 @@ export function PaycomPage({ view }: { view: DspView }) {
             <HostedTab tab={hosting.open} />
           ) : tab === 'work-hours' ? (
             <CommittedTab tab={tab}>
-              <WorkHoursPage key={view.dsp.id + today} today={today} timezone={view.dsp.timezone} />
+              <WorkHoursPage
+                key={view.dsp.id + today}
+                guards={startEdits}
+                today={today}
+                timezone={view.dsp.timezone}
+              />
             </CommittedTab>
           ) : tab === 'meal-breaks' ? (
             <CommittedTab tab={tab}>

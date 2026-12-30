@@ -55,6 +55,22 @@ test('plans use elapsed minutes through clock changes and deduct work carried in
   assert.equal(overnight.due, 90);
 });
 
+test('an ambiguous or skipped schedule end needs review without hiding a known cutoff', () => {
+  const early: WorkDriver = {
+    ...nina,
+    shiftStart: 0,
+    shiftEnd: 90,
+    days: [600, 600, 600, 600, 600, 570, 0],
+  };
+  const fall = project(early, schedule, 0, [[120, 60]]);
+  assert.equal(fall.due, 30);
+  assert.equal(fall.shortfall, null);
+  assert.equal(fall.rank, 1);
+  assert.equal(project({ ...early, shiftEnd: 150 }, schedule, 0, [[120, 180]]).shortfall, null);
+  assert.equal(project({ ...early, shiftEnd: 180 }, schedule, 0, [[120, 60]]).shortfall, 210);
+  assert.equal(project({ ...early, shiftEnd: 180 }, schedule, 0, [[120, 180]]).shortfall, 90);
+});
+
 test('at the limit, projected overages, then the closest remaining drivers, with unknown history held for review', () => {
   const drivers: WorkDriver[] = [
     {
