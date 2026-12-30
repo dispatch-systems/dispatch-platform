@@ -1,4 +1,4 @@
-//! Read the seven station dates once for the whole roster. No collection and no per-driver
+//! Read the window and overnight carryover once for the whole roster. No collection or per-driver
 //! queries. The response holds punch facts, never a cached countdown.
 use super::punches::{
     DailyRead, DailySource,
@@ -25,6 +25,7 @@ const LIMIT: i32 = 60 * 60;
 struct Driver {
     row: WorkDriver,
     codes: Vec<String>,
+    carry: Option<i32>,
 }
 impl Driver {
     fn new(id: String, name: String, codes: Vec<String>) -> Self {
@@ -43,6 +44,7 @@ impl Driver {
                 deadline: None,
             },
             codes,
+            carry: Some(0),
         }
     }
 
@@ -152,7 +154,8 @@ pub(crate) fn read(
         schedule_available = true;
     }
 
-    let from = (today - 6.days()).to_string();
+    // The preceding card can include time after midnight on the first date in the window.
+    let from = (today - 7.days()).to_string();
     let sources = daily_sources(db, dsp, &from, &date, None, DailyRead::WorkHours)?;
     let collected_at = sources
         .get(&date)
@@ -172,18 +175,45 @@ pub(crate) fn read(
                 &mut source,
                 &day,
                 published.as_deref(),
-                index == 6,
+                index == 7,
                 zone,
             )?;
-            driver.row.days[index] = worked;
+            if index > 0 {
+                driver.row.days[index - 1] = worked;
+            }
         }
     }
     Ok(WorkHours {
         date,
         schedule_available,
+        clock_changes: clock_changes(today, zone),
         collected_at,
         drivers: drivers.into_values().map(|driver| driver.row).collect(),
     })
+}
+
+fn wall_minute(today: Date, zone: &TimeZone, at: i64) -> i32 {
+    let local = clock::local(zone, at);
+    (local.date() - today).get_days() * 1440
+        + i32::from(local.hour()) * 60
+        + i32::from(local.minute())
+}
+
+// A start late today can be followed by up to 60 hours. Include a day's margin for
+// zone offsets at each end. Ordinarily there are no transitions to send.
+fn clock_changes(today: Date, zone: &TimeZone) -> Vec<(i32, i32)> {
+    const DAY: i64 = 86_400_000;
+    let midnight = clock::utc(today.at(0, 0, 0, 0));
+    let start = jiff::Timestamp::from_millisecond(midnight - DAY).unwrap();
+    zone.following(start)
+        .map(|change| change.timestamp().as_millisecond())
+        .take_while(|at| *at < midnight + 5 * DAY)
+        .filter_map(|at| {
+            let before = wall_minute(today, zone, at - 60_000) + 1;
+            let after = wall_minute(today, zone, at);
+            (before != after && before.max(after) > 0).then_some((before, after))
+        })
+        .collect()
 }
 
 fn read_day(at: &str, zone: &TimeZone) -> Option<String> {
@@ -199,7 +229,9 @@ fn work_on(
     zone: &TimeZone,
 ) -> Result<Option<i32>> {
     let row = &mut driver.row;
-    let mut minutes = 0;
+    let carry = driver.carry;
+    let mut minutes = carry.unwrap_or_default();
+    let mut after_midnight = 0;
     let mut covered = false;
     let mut invalid = false;
     for code in &driver.codes {
@@ -207,11 +239,13 @@ fn work_on(
         if entry.is_none() && !source.roster.contains_key(code) {
             continue;
         }
-        let overlay = entry
-            .as_ref()
-            .and_then(|(_, at)| at.as_deref())
-            .and_then(|at| read_day(at, zone));
-        let reached = overlay.as_deref().or(published);
+        let overlay = entry.as_ref().and_then(|(_, at)| at.as_deref());
+        let collected = overlay.and_then(|at| read_day(at, zone));
+        let reached = if overlay.is_some() {
+            collected.as_deref()
+        } else {
+            published
+        };
         if !today && reached.is_none_or(|at| at <= date) {
             // A previous pay period can end with a still-partial day. A refresh for
             // another employee is not evidence that this employee's day is complete.
@@ -232,13 +266,14 @@ fn work_on(
             }
             row.clock_in = Some(start.minute);
         }
-        let Some((worked, state)) = segments(&card, &day, zone) else {
+        let Some(work) = segments(&card, &day, zone) else {
             invalid = true;
             row.issue = Some(WorkIssue::Punch);
             continue;
         };
-        minutes += worked;
-        match state {
+        minutes += work.minutes - work.after_midnight;
+        after_midnight += work.after_midnight;
+        match work.state {
             WorkState::Outside => {
                 if today && let Some(end) = day.out_day {
                     row.clock_out = Some(end.minute);
@@ -249,16 +284,17 @@ fn work_on(
                 row.issue = Some(WorkIssue::Punch);
             }
             WorkState::Working(start) | WorkState::Meal(start) => {
-                if matches!(state, WorkState::Working(_)) {
+                if matches!(work.state, WorkState::Working(_)) {
                     row.running_since = Some(start);
                 }
                 // Until a matching IN LUNCH arrives, give no credit for an unconfirmed break.
                 if let Some(prior) = row.days[..6].iter().copied().sum::<Option<i32>>() {
                     let left = (LIMIT - prior - minutes).max(0);
-                    let end = clock::local(zone, (start + i64::from(left)) * 60_000);
-                    let offset = (end.date() - clock::date(date)?).get_days();
-                    row.deadline =
-                        Some(offset * 1440 + i32::from(end.hour()) * 60 + i32::from(end.minute()));
+                    row.deadline = Some(wall_minute(
+                        clock::date(date)?,
+                        zone,
+                        (start + i64::from(left)) * 60_000,
+                    ));
                 }
             }
         }
@@ -267,7 +303,11 @@ fn work_on(
         invalid = true;
         row.issue.get_or_insert(WorkIssue::Incomplete);
     }
-    Ok((!invalid).then_some(minutes))
+    driver.carry = (!invalid).then_some(after_midnight);
+    if today && row.issue.is_some() {
+        row.deadline = None;
+    }
+    Ok((!invalid && carry.is_some()).then_some(minutes))
 }
 
 #[cfg(test)]

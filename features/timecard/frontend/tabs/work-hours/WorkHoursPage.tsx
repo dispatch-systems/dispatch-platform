@@ -61,12 +61,16 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
   const all = everyone || !data.scheduleAvailable;
   // Keep settled and planned rows referentially stable when the active clocks tick.
   const base = useMemo(
-    () => data.drivers.map((d) => (d.runningSince === null ? project(d, plan, 0) : d)),
+    () =>
+      data.drivers.map((d) =>
+        d.runningSince === null ? project(d, plan, 0, data.clockChanges) : d,
+      ),
     [data, plan],
   );
   const rows = useMemo(
-    () => base.map((row) => ('driver' in row ? row : project(row, plan, minute))),
-    [base, plan, minute],
+    () =>
+      base.map((row) => ('driver' in row ? row : project(row, plan, minute, data.clockChanges))),
+    [base, plan, minute, data.clockChanges],
   );
   const [hour, min] = dateFormatter('en-GB', {
     timeZone: timezone,
@@ -124,6 +128,7 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
           <div className="wh-plan">
             <span>Planned clock-in</span>
             <PlannedStart
+              changes={data.clockChanges}
               group={plan.group}
               onSet={(group) => setPlan((prev) => ({ ...prev, group }))}
             />

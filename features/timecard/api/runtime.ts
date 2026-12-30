@@ -39,6 +39,7 @@ const whole = z.number().check(z.int());
 const workHoursSchema = z.object({
   date: text,
   scheduleAvailable: z.boolean(),
+  clockChanges: z.array(z.tuple([whole, whole])),
   collectedAt: z.nullable(text),
   drivers: z.array(
     z.object({

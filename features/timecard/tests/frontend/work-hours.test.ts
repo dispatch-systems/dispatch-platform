@@ -44,6 +44,17 @@ test('a planned start can change priority, while Paycom takes over both plans an
   assert.equal(out.shortfall, 0);
 });
 
+test('plans use elapsed minutes through clock changes and deduct work carried in from yesterday', () => {
+  const early: WorkDriver = { ...nina, shiftStart: 30, days: [570, 570, 570, 570, 570, 570, 0] };
+  assert.equal(project(early, schedule, 0, [[120, 60]]).due, 150);
+  assert.equal(project(early, schedule, 0, [[120, 180]]).due, 270);
+  assert.equal(project(early, { ...schedule, group: 90 }, 0, [[120, 60]]).due, null);
+  assert.equal(project(early, { ...schedule, group: 150 }, 0, [[120, 180]]).due, null);
+  const overnight = project({ ...early, days: [570, 570, 570, 570, 570, 570, 120] }, schedule, 0);
+  assert.equal(overnight.remaining, 60);
+  assert.equal(overnight.due, 90);
+});
+
 test('at the limit, projected overages, then the closest remaining drivers, with unknown history held for review', () => {
   const drivers: WorkDriver[] = [
     {

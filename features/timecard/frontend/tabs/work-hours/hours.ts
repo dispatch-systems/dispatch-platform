@@ -1,4 +1,4 @@
-import type { WorkDriver } from '../../../api/index.js';
+import type { WorkDriver, WorkHours } from '../../../api/index.js';
 import { punchTime } from '../../timecard-format.js';
 
 export const limit = 60 * 60;
@@ -39,9 +39,42 @@ export function clock(minutes: number | null) {
   );
 }
 
+export type ClockChanges = WorkHours['clockChanges'];
+
+export function validStart(start: number, changes: ClockChanges) {
+  return !changes.some(
+    ([before, after]) => start >= Math.min(before, after) && start < Math.max(before, after),
+  );
+}
+
+// The station clock can jump while the driver works. A repeated deadline alone
+// would not say which occurrence is safe, so withhold it for review.
+export function plannedDeadline(start: number, remaining: number, changes: ClockChanges) {
+  if (!validStart(start, changes)) return null;
+  let due = start + remaining;
+  for (const [before, after] of changes) {
+    if (start < before && due >= before) due += after - before;
+  }
+  return validStart(due, changes) ? due : null;
+}
+
+export function shortBy(end: number | null, due: number | null, changes: ClockChanges) {
+  if (end === null || due === null || end <= due) return 0;
+  let minutes = end - due;
+  for (const [before, after] of changes) {
+    if (due < before && end >= after) minutes -= after - before;
+  }
+  return Math.max(0, minutes);
+}
+
 // No future break credit. The last real IN DAY wins over all local plans, including
 // when the rest of the timecard needs review. Completed segments already exclude meals.
-export function project(driver: WorkDriver, plan: Plan, nowMinute: number) {
+export function project(
+  driver: WorkDriver,
+  plan: Plan,
+  nowMinute: number,
+  changes: ClockChanges = [],
+) {
   const scheduled = driver.assignment === 'working';
   const override = plan.starts[driver.id] ?? (scheduled ? plan.group : null);
   const start = driver.clockIn ?? override ?? driver.shiftStart;
@@ -59,16 +92,20 @@ export function project(driver: WorkDriver, plan: Plan, nowMinute: number) {
   const capacity = total === null || prior === null ? null : Math.max(0, limit - prior);
   const blocked = remaining !== null && remaining <= 0;
   const due =
-    capacity === null || blocked || done || start === null
+    remaining === null || blocked || done || start === null
       ? null
       : driver.clockIn === null
-        ? start + capacity
-        : driver.deadline;
-  const shortfall =
-    due === null || driver.shiftEnd === null ? 0 : Math.max(0, driver.shiftEnd - due);
-  const rank = total === null ? 3 : blocked ? 0 : shortfall > 0 ? 1 : 2;
+        ? plannedDeadline(start, remaining, changes)
+        : driver.deadline !== null && validStart(driver.deadline, changes)
+          ? driver.deadline
+          : null;
+  const shortfall = shortBy(driver.shiftEnd, due, changes);
+  const uncertain = !done && !blocked && start !== null && due === null;
+  const rank = total === null ? 3 : blocked ? 0 : shortfall > 0 || uncertain ? 1 : 2;
   return {
     driver,
+    changes,
+    uncertain,
     scheduled,
     start,
     planned,

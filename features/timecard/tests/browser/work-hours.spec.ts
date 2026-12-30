@@ -28,6 +28,7 @@ test('Work Hours edits a planned start and filters the same seven-day read', asy
       date: new URL(route.request().url()).searchParams.get('date')!,
       collectedAt: null,
       scheduleAvailable: true,
+      clockChanges: [],
       drivers: [
         {
           ...driver,
@@ -57,11 +58,25 @@ test('Work Hours edits a planned start and filters the same seven-day read', asy
   await page.getByRole('button', { name: 'Jordan Lee planned clock-in' }).click();
   const editor = page.getByRole('dialog', { name: 'Jordan Lee planned clock-in' });
   await expect(editor).toBeInViewport({ ratio: 1 });
+  await editor.getByRole('button', { name: '15 minutes later' }).click();
+  await page.keyboard.press('Escape');
+  const changes = page.getByRole('dialog', { name: 'Save changes?' });
+  await changes.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(editor).toBeHidden();
+  await page.getByRole('button', { name: 'Jordan Lee planned clock-in' }).click();
+  await expect(editor.getByLabel('Clock-in time')).toHaveValue('09:30');
   await editor.getByLabel('Clock-in time').fill('10:00');
   await expect(editor).toContainText('5:30 PM');
   await editor.getByRole('button', { name: 'Set time' }).click();
   await expect(table).toContainText('5:30 PM');
   await expect(table).not.toContainText('At risk');
+  const group = page.getByRole('button', { name: 'Planned clock-in', exact: true });
+  await group.click();
+  const plan = page.getByRole('dialog', { name: 'Planned clock-in', exact: true });
+  await plan.getByLabel('Clock-in time').fill('10:15');
+  await plan.getByRole('button', { name: 'Close' }).click();
+  await changes.getByRole('button', { name: 'Save changes' }).click();
+  await expect(group).toContainText('10:15 AM');
   await page.getByRole('button', { name: 'Jordan Lee', exact: true }).click();
   await expect(table).toContainText('Prior 6 days');
   await page.getByRole('button', { name: 'All drivers' }).click();

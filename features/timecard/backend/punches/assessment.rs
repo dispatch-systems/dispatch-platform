@@ -154,8 +154,14 @@ fn worked_minutes(card: &Timecard, day: &PaycomDay, timezone: &str) -> Option<i3
         return None;
     }
     let zone = dispatch_core::foundation::clock::zone(timezone).ok()?;
-    let (minutes, state) = segments(card, day, &zone)?;
-    matches!(state, WorkState::Outside).then_some(minutes)
+    let work = segments(card, day, &zone)?;
+    matches!(work.state, WorkState::Outside).then_some(work.minutes)
+}
+
+pub(crate) struct Segments {
+    pub minutes: i32,
+    pub after_midnight: i32,
+    pub state: WorkState,
 }
 
 /// A valid sequence can still be open today. Never use an open segment to settle a past day.
@@ -163,7 +169,7 @@ pub(crate) fn segments(
     card: &Timecard,
     day: &PaycomDay,
     timezone: &jiff::tz::TimeZone,
-) -> Option<(i32, WorkState)> {
+) -> Option<Segments> {
     if day.review {
         return None;
     }
@@ -186,7 +192,11 @@ pub(crate) fn segments(
         return (card.punches.is_empty()
             && card.hours == 0.0
             && matches!(card.status.as_str(), "Complete" | "No punches"))
-        .then_some((0, WorkState::Outside));
+        .then_some(Segments {
+            minutes: 0,
+            after_midnight: 0,
+            state: WorkState::Outside,
+        });
     }
     if !matches!(card.status.as_str(), "Complete" | "Missing punch") {
         return None;
@@ -194,6 +204,7 @@ pub(crate) fn segments(
     let midnight = card.date.parse::<jiff::civil::Date>().ok()?.at(0, 0, 0, 0);
     let mut state = WorkState::Outside;
     let mut total: i32 = 0;
+    let mut after_midnight = 0;
     let mut previous = i64::MIN;
     for event in &day.events {
         let local = midnight
@@ -208,14 +219,24 @@ pub(crate) fn segments(
         previous = minute;
         state = match (state, event.kind.as_str()) {
             (WorkState::Outside, "IN DAY") => WorkState::Working(minute),
-            (WorkState::Working(start), "OUT LUNCH") => {
-                total = total.checked_add(i32::try_from(minute - start).ok()?)?;
-                WorkState::Meal(minute)
-            }
             (WorkState::Meal(_), "IN LUNCH") => WorkState::Working(minute),
-            (WorkState::Working(start), "OUT DAY") => {
+            (WorkState::Working(start), out @ ("OUT LUNCH" | "OUT DAY")) => {
                 total = total.checked_add(i32::try_from(minute - start).ok()?)?;
-                WorkState::Outside
+                if local.date() > midnight.date() {
+                    let next = midnight.checked_add(1.day()).ok()?;
+                    let split = timezone
+                        .to_ambiguous_timestamp(next)
+                        .compatible()
+                        .ok()?
+                        .as_second()
+                        .div_euclid(60);
+                    after_midnight += i32::try_from(minute - start.max(split)).ok()?;
+                }
+                if out == "OUT LUNCH" {
+                    WorkState::Meal(minute)
+                } else {
+                    WorkState::Outside
+                }
             }
             _ => return None,
         };
@@ -223,7 +244,11 @@ pub(crate) fn segments(
     if matches!(state, WorkState::Outside) && card.status != "Complete" {
         return None;
     }
-    Some((total, state))
+    Some(Segments {
+        minutes: total,
+        after_midnight,
+        state,
+    })
 }
 
 impl Timecard {

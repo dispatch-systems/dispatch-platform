@@ -45,6 +45,8 @@ pub struct WorkDriver {
 pub struct WorkHours {
     pub date: String,
     pub schedule_available: bool,
+    /// Wall minutes before and after each clock change within reach of today's plans.
+    pub clock_changes: Vec<(i32, i32)>,
     pub collected_at: Option<String>,
     pub drivers: Vec<WorkDriver>,
 }

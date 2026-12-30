@@ -170,6 +170,7 @@ impl Checkpoint {
                 Ok(Resume { token,pages:BTreeMap::new(),since })
             })?;
             live_metadata["checkpointToken"]=json!(resume.token);
+            live_metadata["collectedAt"]=json!(db::at(resume.since));
             drop(storage);
             db.start_live(&job,&owner,&live_metadata)?;
             for employee in &roster {

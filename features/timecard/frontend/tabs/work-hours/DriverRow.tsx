@@ -48,7 +48,7 @@ function Status({ row }: { row: Projection }) {
 
 function Deadline({ row, checkStart }: { row: Projection; checkStart: boolean }) {
   const { driver, done, blocked, active, due, remaining } = row;
-  if (driver.issue) return <span className="wh-risk">Review</span>;
+  if (driver.issue || row.uncertain) return <span className="wh-risk">Review</span>;
   if (done)
     return (
       <>
@@ -86,7 +86,7 @@ function Breakdown({ row, date }: { row: Projection; date: string }) {
                 <small>{labelDay.format(new Date(day + 'T00:00:00Z'))}</small>
                 {value === null ? (
                   <span className="wh-risk">—</span>
-                ) : today && driver.clockIn === null ? (
+                ) : today && driver.clockIn === null && value === 0 ? (
                   '—'
                 ) : value === 0 && !today ? (
                   'Off'
@@ -173,7 +173,12 @@ export const DriverRow = memo(function DriverRow({
           {paycom || blocked || driver.issue ? (
             clock(start)
           ) : (
-            <PlannedStart group={group} row={row} onSet={(value) => setStart(driver.id, value)} />
+            <PlannedStart
+              changes={row.changes}
+              group={group}
+              row={row}
+              onSet={(value) => setStart(driver.id, value)}
+            />
           )}
           {start !== null && (
             <small className={paycom ? 'wh-verified' : undefined}>

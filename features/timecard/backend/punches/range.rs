@@ -206,7 +206,6 @@ pub(crate) fn daily_sources(
             continue;
         };
         source.available |= live.available;
-        let mut collecting = false;
         for (metadata, items) in live.runs {
             if with_roster {
                 for employee in metadata["roster"].as_array().into_iter().flatten() {
@@ -216,14 +215,18 @@ pub(crate) fn daily_sources(
                     );
                 }
             }
-            collecting |= !items.is_empty();
-            for row in items {
-                source.overlay(row, &now, work)?;
+            // A resumed page can predate midnight even when read the next morning.
+            let at = if work {
+                s(&metadata, "collectedAt")
+            } else {
+                &now
+            };
+            if !items.is_empty() {
+                source.collected_at = (!at.is_empty()).then(|| at.to_owned());
             }
-        }
-        // A running collection's rows are as of now.
-        if collecting {
-            source.collected_at = Some(now.clone());
+            for row in items {
+                source.overlay(row, at, work)?;
+            }
         }
     }
     Ok(days)

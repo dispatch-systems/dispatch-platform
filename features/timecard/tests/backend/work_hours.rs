@@ -1,6 +1,6 @@
 use super::*;
 use crate::{TimecardStore, testing};
-use dispatch_paycom::fixtures;
+use dispatch_paycom::{PaycomStore, fixtures};
 use serde_json::json;
 
 #[test]
@@ -59,8 +59,7 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
     assert!(open.running_since.is_some());
 
     // The first live IN DAY must take over before the whole collection publishes.
-    {
-        use dispatch_paycom::PaycomStore;
+    let live = {
         testing::ready_connection(&db, &dsp, dispatch_paycom::PROVIDER)?;
         db.enqueue_timecards(&dsp, None, "hours-live")?;
         let job = db.claim_job("worker", |_, _| true)?.unwrap();
@@ -69,7 +68,8 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
             &job.id,
             "worker",
             &json!({
-                "from":current["from"],"to":current["to"],"roster":[employee]
+                "from":current["from"],"to":current["to"],"roster":[employee],
+                "collectedAt":"2026-09-20T16:10:00Z"
             }),
         )?;
         db.stage_paycom(&job.id, "worker", employee, &[json!({
@@ -79,7 +79,8 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
         let staged = driver(fetch()?);
         assert_eq!(staged.clock_in, Some(542));
         assert_eq!(staged.deadline, Some(18 * 60 + 2));
-    }
+        job
+    };
 
     let last = previous["timecards"]
         .as_array_mut()
@@ -94,6 +95,101 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
     let missing = driver(fetch()?);
     assert_eq!(missing.issue, Some(WorkIssue::Punch));
     assert_eq!(missing.deadline, None);
+
+    // A job that started at 11:50 PM Saturday cannot certify a zero for Saturday.
+    let employee = &current["employees"][0];
+    db.start_live(
+        &live.id,
+        "worker",
+        &json!({
+            "from":previous["from"],"to":previous["to"],"roster":[employee],
+            "collectedAt":"2026-09-20T06:50:00Z"
+        }),
+    )?;
+    db.stage_paycom(
+        &live.id,
+        "worker",
+        employee,
+        &[json!({
+            "employeeCode":"E001","date":"2026-09-19","hours":0,
+            "status":"No punches","punches":[]
+        })],
+    )?;
+    let partial = driver(fetch()?);
+    assert_eq!(partial.issue, Some(WorkIssue::Incomplete));
+    assert_eq!(partial.deadline, None);
+    Ok(())
+}
+
+#[test]
+fn overnight_minutes_are_split_at_both_window_edges_and_exclude_meals() -> Result<()> {
+    testing::install(
+        &[&dispatch_cortex::COLLECTOR, &dispatch_paycom::COLLECTOR],
+        &[&crate::FEATURE],
+    );
+    let (_root, db, dsp) = testing::bootstrapped();
+    let today = clock::date("2026-09-20")?;
+    let zone = clock::zone("America/Los_Angeles")?;
+    let mut previous = fixtures::fixture_date("UTC", Some(today - 1.day()))?;
+    previous["collectedAt"] = json!("2026-09-20T10:00:00Z");
+    for card in previous["timecards"].as_array_mut().unwrap() {
+        if card["employeeCode"] != "E001" {
+            continue;
+        }
+        if card["date"] == "2026-09-13" {
+            card["punches"] = json!([
+                {"in":"22:00","inKind":"IN DAY","out":"02:00","outKind":"OUT DAY","hours":null}
+            ]);
+        } else if card["date"] == "2026-09-19" {
+            card["punches"] = json!([
+                {"in":"22:00","inKind":"IN DAY","out":"00:30","outKind":"OUT LUNCH","hours":null},
+                {"in":"01:00","inKind":"IN LUNCH","out":"02:00","outKind":"OUT DAY","hours":null}
+            ]);
+        }
+    }
+    db.publish_timecards(&dsp, &previous)?;
+    let mut current = fixtures::fixture_date("UTC", Some(today))?;
+    current["collectedAt"] = json!("2026-09-20T21:00:00Z");
+    let card = &mut current["timecards"][0];
+    card["status"] = json!("Missing punch");
+    card["punches"] =
+        json!([{"in":"09:00","inKind":"IN DAY","out":null,"outKind":null,"hours":null}]);
+    db.publish_timecards(&dsp, &current)?;
+    let hours = read(&db, &dsp, &Everyone::default(), today, &zone, false)?;
+    let row = hours
+        .drivers
+        .iter()
+        .find(|row| row.id == "employee:E001")
+        .unwrap();
+    assert_eq!(row.issue, None);
+    assert_eq!(
+        row.days,
+        [
+            Some(630),
+            Some(510),
+            Some(510),
+            Some(510),
+            Some(510),
+            Some(120),
+            Some(90)
+        ]
+    );
+    assert_eq!(row.deadline, Some(21 * 60));
+    Ok(())
+}
+
+#[test]
+fn station_clock_changes_cover_late_plans_and_following_days() -> Result<()> {
+    let zone = clock::zone("America/Los_Angeles")?;
+    assert_eq!(
+        clock_changes(clock::date("2026-11-01")?, &zone),
+        [(120, 60)]
+    );
+    assert_eq!(
+        clock_changes(clock::date("2026-03-07")?, &zone),
+        [(1560, 1620)]
+    );
+    assert!(clock_changes(clock::date("2026-03-09")?, &zone).is_empty());
     Ok(())
 }
 

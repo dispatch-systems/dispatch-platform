@@ -15,6 +15,7 @@ GET /api/dsp/paycom/settings Dsp("timecard.view") Read
 GET /api/dsp/paycom/status Dsp("timecard.view") Read
 GET /api/dsp/timecards/punches/{code} Dsp("timecard.view") Read
 GET /api/dsp/timecards/page Dsp("timecard.view") Read
+GET /api/dsp/timecards/work-hours Dsp("timecard.view") Read
 GET /api/dsp/timecards Dsp("timecard.view") Read
 POST /api/dsp/cortex/meal-breaks/collect Dsp("collections.run") Bookkeeping
 POST /api/dsp/employees/{code}/sync Dsp("collections.run") Bookkeeping
