@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { longPoll } from '../../frontend/runtime/long-poll.js';
-import { ApiError } from '../../frontend/runtime/api.js';
+import { api, ApiError } from '../../frontend/runtime/api.js';
 
-function page(t: test.TestContext) {
+function page(t: test.TestContext, onLine = true) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const [key, value] of Object.entries({
     document: { hidden: false },
-    navigator: { onLine: true },
+    navigator: { onLine },
   })) {
     const before = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, value });
@@ -92,4 +92,40 @@ test('transport failures retry, success resets the failure streak, and access re
   const stoppedAt = reads;
   t.mock.timers.tick(30_000);
   assert.equal(reads, stoppedAt);
+});
+
+test('a timed-out live read checks for a second outage when the browser still says offline', async (t) => {
+  page(t, false);
+  let checks = 0;
+  t.mock.method(globalThis, 'fetch', async (url: string, { signal }: RequestInit) => {
+    signal?.throwIfAborted();
+    if (url === '/api/health') {
+      checks++;
+      throw new TypeError('Failed to fetch');
+    }
+    return Response.json({}, { headers: { 'x-request-id': 'request-1' } });
+  });
+  const url = '/api/dsp/collection-updates?after=one';
+  await assert.rejects(api(url, undefined, AbortSignal.abort()), { name: 'AbortError' });
+  assert.equal(checks, 0);
+
+  // The browser already said offline while requests worked. No new event warns of the loss.
+  let reads = 0;
+  const poll = longPoll(
+    async (signal) => {
+      reads++;
+      const timeout = AbortSignal.abort(new DOMException('Timed out', 'TimeoutError'));
+      await api(url, undefined, AbortSignal.any([signal, timeout]));
+    },
+    (error) => assert.ok(error instanceof ApiError && error.code === 'request_timeout'),
+  );
+  t.after(() => poll.dispose());
+  await poll.listen();
+  assert.equal(checks, 1);
+  await poll.listen();
+  assert.equal(reads, 1);
+  // A successful response restores the tab even without a browser event.
+  await api('/api/browser-update');
+  await poll.listen();
+  assert.equal(reads, 2);
 });
