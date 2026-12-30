@@ -49,7 +49,8 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         .unwrap()
         .unwrap();
     let day = Arc::new(Day::default());
-    let native = routes::Native::new(&session).unwrap();
+    let mut native = routes::Native::new(&session).unwrap();
+    native.measure_into(&day.traffic);
     Publication::prepare(
         &reading,
         &day,
@@ -115,6 +116,46 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
         }
     }
 
+    let counts: HashMap<_, _> = day.traffic.take().into_iter().collect();
+    assert_eq!(counts["itinerary_requests"], 2);
+    let roster = day.latest.lock().unwrap().clone().unwrap();
+    let id = "itinerary-2";
+    let stop_id = "stop-2-2";
+    let assignment = roster.driver(id).unwrap().shown.assignment_at;
+    let scope = roster.overview.lock().unwrap().scope().unwrap();
+    // Evict all full routes. Neither a cold shift-cache hit nor a miss opens one.
+    *roster.cached.lock().unwrap() = Default::default();
+    let card = |scope: &str| {
+        popup(&store, &state, &member, id, assignment, scope, stop_id)
+            .unwrap()
+            .unwrap()
+    };
+    assert!(card(&scope).packages[1].notes.is_empty());
+    roster.shift.record_details(
+        &[routes::TaskDetailQuery {
+            tr_id: "ref-14".into(),
+            task_type: "DROP_OFF".into(),
+        }],
+        &[routes::TaskDetail {
+            tr_id: "ref-14".into(),
+            notes: vec!["Side door".into()],
+            access_codes: vec!["4321".into()],
+            bag: Some("Red 27".into()),
+            ..Default::default()
+        }],
+        &HashMap::new(),
+    );
+    for _ in 0..100 {
+        let selected = card(&scope);
+        assert_eq!(selected.packages.len(), 2);
+        assert!(selected.packages[0].access_codes.is_empty());
+        assert_eq!(selected.packages[1].access_codes, ["4321"]);
+        assert_eq!(selected.packages[1].tote.as_deref(), Some("Red 27"));
+        assert_eq!(selected.packages[1].notes, ["Side door"]);
+    }
+    assert!(roster.cached(id).is_none());
+    assert!(day.traffic.take().is_empty());
+
     // A replacement has pending tote work. If its itinerary fails validation,
     // falling through to tote capture must not repeat that same provider call.
     let mut lists = sample.lists;
@@ -149,6 +190,19 @@ async fn a_scheduled_scan_prepares_both_tabs_with_no_viewer_or_duplicate_itinera
             .loaded,
         1
     );
+
+    // The second driver's map survived. Its prior package membership did not.
+    let latest = day.latest.lock().unwrap().clone().unwrap();
+    let next_scope = latest.overview.lock().unwrap().scope().unwrap();
+    let carried = card(&next_scope);
+    assert_eq!(carried.summary.count, 2);
+    assert!(carried.packages.is_empty());
+    assert!(
+        popup(&store, &state, &member, id, assignment, &scope, stop_id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(day.traffic.take().is_empty());
 
     // A good itinerary that no longer fits on the map can still supply its
     // pending parcel queries. Capture the tote before delivery clears it.
@@ -290,6 +344,8 @@ async fn continuous_maps_share_only_visible_changes_and_reset_when_a_load_expire
     assert_eq!(cleared.package_issues, 1);
     assert_eq!(cleared.completed, 1);
     tokio::time::advance(EXPIRE).await;
+    let old_scope = next.scope().unwrap();
+    assert!(next.visible(&detail.id, assignment, &old_scope).is_none());
     let mut expired = Index::default();
     expired.inherit(&mut next, &drivers, &old);
     let empty = expired
@@ -889,4 +945,123 @@ fn viewers_share_encoded_rows_without_changing_route_json() {
             }
         }
     }
+}
+
+fn popup_tasks(stop: &LiveStop) -> Arc<super::super::RouteTaskIndex> {
+    Arc::new(super::super::RouteTaskIndex {
+        rms_route_id: None,
+        stops: HashMap::from([(
+            stop.id.clone(),
+            stop.packages
+                .iter()
+                .map(|p| shape::StopTaskRef {
+                    parcel_id: p.id.clone(),
+                    query: None,
+                    tracking: p.tracking.clone(),
+                    delivered: p.status == "delivered",
+                })
+                .collect(),
+        )]),
+    })
+}
+
+#[test]
+fn popup_distinguishes_loadout_from_customer_pickup() {
+    let (_, mut detail) = fleet(1);
+    let stop = &mut detail.stops[0];
+    for (parcel, task) in stop.packages.iter_mut().zip(["DROP_OFF", "PICK_UP"]) {
+        parcel.status = "picked_up";
+        parcel.exception = None;
+        parcel.task = Some(task.into());
+    }
+    let tasks = popup_tasks(stop);
+    let facts = Index::default().remember(&detail, 1).unwrap();
+    let current = super::super::popup::CurrentRoute::new(tasks, &detail, Some(facts.clone()));
+    let rows = current
+        .packages(&facts, 0, &detail.stops[0].id, &ShiftCache::default())
+        .unwrap();
+    assert_eq!([rows[0].status, rows[1].status], ["left", "picked_up"]);
+}
+
+#[test]
+fn popup_times_a_mixed_stop_by_delivery_and_a_pickup_only_stop_by_pickup() {
+    let (_, mut detail) = fleet(1);
+    let [drop_off, pickup] = detail.stops[0].packages.as_mut_slice() else {
+        panic!("expected mixed stop")
+    };
+    drop_off.task = Some("DROP_OFF".into());
+    drop_off.executed_at = Some(100);
+    pickup.task = Some("PICK_UP".into());
+    pickup.status = "picked_up";
+    pickup.exception = None;
+    pickup.executed_at = Some(200);
+    let mut index = Index::default();
+    let mixed = index.remember(&detail, 1).unwrap();
+    assert_eq!(mixed[0].executed_at, Some(100));
+    detail.stops[0].packages.remove(0);
+    let pickup = index.remember(&detail, 1).unwrap();
+    assert_eq!(pickup[0].executed_at, Some(200));
+}
+
+#[test]
+fn popup_separates_doors_and_requires_the_exact_read_even_when_the_map_is_unchanged() {
+    use super::super::popup::CurrentRoute;
+    let (_, mut detail) = fleet(1);
+    let stop = &mut detail.stops[0];
+    for (i, parcel) in stop.packages.iter_mut().enumerate() {
+        parcel.address_id = Some(format!("door-{i}"));
+        parcel.address = Some("One Main".into());
+    }
+    let id = stop.id.clone();
+    let tasks = popup_tasks(stop);
+    let mut index = Index::default();
+    let facts = index.remember(&detail, 1).unwrap();
+    let current = CurrentRoute::new(tasks, &detail, Some(facts.clone()));
+    let shift = ShiftCache::default();
+    let rows = current.packages(&facts, 0, &id, &shift).unwrap();
+    assert_eq!(facts[0].locations, 2);
+    assert_eq!(rows[0].location.as_deref(), Some("1 · One Main"));
+    assert_eq!(rows[1].location.as_deref(), Some("2 · One Main"));
+    let revision = index.revision;
+    detail.stops[0].packages[1].address_id = Some("door-0".into());
+    let next = index.remember(&detail, 1).unwrap();
+    assert_eq!(index.revision, revision);
+    assert_eq!(next[0].locations, 1);
+    assert!(current.packages(&next, 0, &id, &shift).is_none());
+}
+
+#[test]
+fn popup_uses_each_delivery_point_and_only_the_failed_tasks_attempt_time() {
+    use crate::api::types::LivePoint;
+    let (_, mut detail) = fleet(1);
+    let stop = &mut detail.stops[0];
+    let point = |north| {
+        Some(LivePoint {
+            latitude: 34.0 + north,
+            longitude: -118.0,
+        })
+    };
+    let [delivered, issue] = stop.packages.as_mut_slice() else {
+        panic!("expected mixed stop")
+    };
+    delivered.executed_at = Some(200);
+    delivered.planned_position = point(0.0);
+    delivered.position = point(0.0001);
+    issue.planned_position = point(0.1);
+    issue.position = point(0.1004);
+    issue.animal = true;
+    issue.executed_at = Some(100);
+    let facts = super::super::popup::summary(stop, &super::point(stop));
+    assert_eq!(facts.executed_at, Some(100));
+    assert!(facts.animal);
+    assert!((145.0..147.0).contains(&facts.feet.unwrap()));
+
+    // No attempt scan on a missing parcel. A pickup and the delivery on this
+    // stop cannot supply its missing timestamp.
+    stop.packages[1].executed_at = None;
+    stop.packages[1].position = None;
+    stop.packages[0].task = Some("PICK_UP".into());
+    let facts = super::super::popup::summary(stop, &super::point(stop));
+    assert_eq!(facts.executed_at, None);
+    assert_eq!(facts.feet, None);
 }

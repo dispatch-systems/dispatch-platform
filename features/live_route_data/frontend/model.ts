@@ -161,7 +161,7 @@ export function formatReason(raw: string): string {
     .replace(/\botp\b/g, 'OTP');
   return words[0]!.toUpperCase() + words.slice(1);
 }
-export function formatOutcome(parcel: LiveParcel): string {
+export function formatOutcome(parcel: Pick<LiveParcel, 'status' | 'reason'>): string {
   if (parcel.status === 'issue') {
     return parcel.reason ? formatReason(parcel.reason) : 'Issue';
   }
@@ -387,7 +387,7 @@ export type Clock = ReturnType<typeof clockIn>;
 
 const EARTH_RADIUS_FEET = 20_902_231;
 const SCAN_CLUSTER_FEET = 12;
-const FAR_SCAN_FEET = 100;
+export const FAR_SCAN_FEET = 100;
 
 export function distanceFeet(a: LivePoint, b: LivePoint): number {
   const rad = Math.PI / 180;

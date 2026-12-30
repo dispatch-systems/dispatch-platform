@@ -325,3 +325,59 @@ pub struct LiveRoutePatch {
     #[cfg_attr(feature = "ts", ts(type = "[number, number | null][]"))]
     pub estimates: Vec<(usize, Option<i64>)>,
 }
+
+/// Small, non-identifying facts from the same read as a fleet marker.
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStopSummary {
+    pub count: usize,
+    pub locations: usize,
+    pub animal: bool,
+    pub feet: Option<f64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub planned_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub expected_at: Option<i64>,
+    #[cfg_attr(feature = "ts", ts(type = "number | null"))]
+    pub executed_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LivePopupParcel {
+    pub tracking: Option<String>,
+    pub driver_aid: Option<String>,
+    pub status: &'static str,
+    pub reason: Option<String>,
+    pub location: Option<String>,
+    pub tote: Option<String>,
+    pub notes: Vec<String>,
+    pub access_codes: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveStopPopup {
+    pub id: String,
+    pub number: i32,
+    pub state: &'static str,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub updated_at: i64,
+    pub summary: LiveStopSummary,
+    pub packages: Vec<LivePopupParcel>,
+}

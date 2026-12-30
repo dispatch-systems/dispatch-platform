@@ -178,6 +178,19 @@ the dashboard read cache or browser.
   A slow driver opening may read `view=route` with the current roster scope and
   assignment after 120 ms. This reads one existing projection and never queues work.
   Full itinerary reads, interactive priority and the current refresh rate are unchanged.
+- Selecting a marker in All stops or Issues uses `live-route-stops?view=stop`
+  with the route, assignment, map scope and stop ID. The card reads only retained
+  map facts and current task membership. It never starts a scan, opens a route,
+  promotes a cached itinerary or requests missing tasks. Each successful map read
+  refreshes just the selected card, even when marker states have not changed.
+  Closing it, changing selections or losing the live session cancels the read.
+  Each marker has a separate in-memory summary of times, counts, the animal flag
+  and the farthest valid delivery or attempt scan from its own planned location.
+  These summaries expire with the map and never enter the fleet response. Compact
+  package rows belong to the current roster only. Notes, codes and totes come from
+  its matching tasks in the shift cache. An inherited summary shows no package rows
+  until that route has been read again. An unavailable summary leaves the marker
+  and Open route usable. Phones omit package rows.
 
   For synthetic benchmarks set `DISPATCH_FLEET_BENCH=1` and run `dispatchdev test`
   with `--keep --owner live_route_data --file` for `features/live_route_data/tests/backend/overview.rs`

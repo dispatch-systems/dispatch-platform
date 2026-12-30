@@ -15,3 +15,6 @@ export type { LiveStopDetails } from './generated/LiveStopDetails.js';
 export type { LiveParcelDetails } from './generated/LiveParcelDetails.js';
 export type { LivePoint } from './generated/LivePoint.js';
 export type { LiveRoutePatch } from './generated/LiveRoutePatch.js';
+export type { LiveStopSummary } from './generated/LiveStopSummary.js';
+export type { LivePopupParcel } from './generated/LivePopupParcel.js';
+export type { LiveStopPopup } from './generated/LiveStopPopup.js';

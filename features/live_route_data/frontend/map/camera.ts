@@ -105,19 +105,23 @@ export function focus(
   return moveCamera(map, target, animate ? (far ? 900 : 550) : 0, far ? easeInOut : easeOut);
 }
 
-/** Pans to an off-screen stop without changing zoom; leaves on-screen stops alone. */
+/** Pan to a covered stop, leaving visible stops alone. */
 export function reveal(map: MapLibreMap, point: LivePoint): CameraTarget | undefined {
   const container = map.getContainer();
   const width = container.clientWidth;
   const height = container.clientHeight;
   if (!width || !height) return undefined;
+  // A short phone expands the map on selection. Project into the new viewport
+  // before the asynchronous resize observer runs.
+  const card = container.parentElement?.querySelector<HTMLElement>('.lr-card-space');
+  if (card && map.getCanvas().clientHeight !== height) map.resize();
   const lngLat: [number, number] = [point.longitude, point.latitude];
   const pixel = map.project(lngLat);
   const marginX = Math.min(48, width * 0.15);
   const marginTop = topInset(container);
-  const card = container.parentElement?.querySelector<HTMLElement>('.lr-fleet-card');
+  // Reserve the card's full footprint once, before the selected stop arrives.
   const viewportBottom = height - Math.min(48, height * 0.15);
-  const bottom = card ? Math.min(viewportBottom, card.offsetTop - 20) : viewportBottom;
+  const bottom = card ? Math.min(viewportBottom, card.offsetTop - 26) : viewportBottom;
   if (
     pixel.x >= marginX &&
     pixel.x <= width - marginX &&
@@ -127,8 +131,35 @@ export function reveal(map: MapLibreMap, point: LivePoint): CameraTarget | undef
   ) {
     return undefined;
   }
-  const center = card
-    ? map.unproject([pixel.x, pixel.y + (height - marginTop - bottom) / 2]).toArray()
-    : lngLat;
-  return moveCamera(map, { center, zoom: map.getZoom() }, 350, easeOut);
+  let center = lngLat;
+  let zoom = map.getZoom();
+  if (card) {
+    const left = card.offsetLeft + card.offsetWidth;
+    const beside = bottom < marginTop && width - left > 140;
+    const x = beside ? (left + width - marginX) / 2 : width / 2;
+    const y = (marginTop + (beside ? viewportBottom : bottom)) / 2;
+    // The bundled demo has hard edges. Zoom just enough to keep its tiles
+    // under the viewport when a pan alone would leave the pin behind the card.
+    const bounds = map.getMaxBounds();
+    let scale = 1;
+    if (bounds?.contains(lngLat)) {
+      const nw = map.project(bounds.getNorthWest());
+      const se = map.project(bounds.getSouthEast());
+      scale = Math.min(
+        2 ** (map.getMaxZoom() - zoom),
+        Math.max(
+          1,
+          x / (pixel.x - nw.x),
+          (width - x) / (se.x - pixel.x),
+          y / (pixel.y - nw.y),
+          (height - y) / (se.y - pixel.y),
+        ),
+      );
+      zoom += Math.log2(scale);
+    }
+    center = map
+      .unproject([pixel.x + (width / 2 - x) / scale, pixel.y + (height / 2 - y) / scale])
+      .toArray();
+  }
+  return moveCamera(map, { center, zoom }, 350, easeOut);
 }

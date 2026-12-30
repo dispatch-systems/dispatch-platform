@@ -76,7 +76,7 @@ function Outcome({
   );
 }
 
-function Notes({ notes, accessCodes }: Pick<StopLocationGroup, 'notes' | 'accessCodes'>) {
+export function Notes({ notes, accessCodes }: Pick<StopLocationGroup, 'notes' | 'accessCodes'>) {
   if (!notes.length && !accessCodes.length) return null;
   return (
     <div className="lr-stop-notes">
