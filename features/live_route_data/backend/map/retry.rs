@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
     time::Duration,
 };
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout_at};
 
 #[derive(Default)]
 pub(super) struct Protection {
@@ -87,6 +87,11 @@ impl Batches {
 
 const LIMIT: usize = 50;
 
+fn provider_failure(error: &dispatch_core::Error, lane: Option<Lane>) -> bool {
+    error.is(Code::ProviderUnavailable)
+        || (lane.is_some() && error.is(Code::new("cortex_content_incomplete")))
+}
+
 /// Each pass visits a task at most once. Only a disjoint slice of the
 /// original request can proceed after a transient error. Two such errors
 /// end the pass, even for a route with hundreds of parcels.
@@ -114,6 +119,28 @@ impl<'a> Pass<'a> {
         Some(chunk)
     }
 
+    // Reserve the last second of the stop budget for revalidating access and
+    // returning earlier answers. Admission and decoding can stall too, so
+    // bound the whole read as well as the native download.
+    pub(super) async fn read_stop<T, F>(
+        &mut self,
+        size: usize,
+        until: Instant,
+        request: impl FnOnce(Instant) -> F,
+    ) -> Result<Option<T>, Failure>
+    where
+        F: Future<Output = Result<T, Failure>>,
+    {
+        let deadline = until - Duration::from_secs(1);
+        if Instant::now() < deadline
+            && let Ok(result) = timeout_at(deadline, self.read(size, request(deadline))).await
+        {
+            return result;
+        }
+        self.remaining = &[];
+        Ok(None)
+    }
+
     pub(super) async fn read<T>(
         &mut self,
         size: usize,
@@ -124,7 +151,7 @@ impl<'a> Pass<'a> {
             .request(self.load, Some(self.lane), size, self.failures > 0, request)
             .await;
         match result {
-            Err(Failure::Unavailable(err)) if err.is(Code::ProviderUnavailable) => {
+            Err(Failure::Unavailable(err)) if provider_failure(&err, Some(self.lane)) => {
                 self.limit = (self.limit / 2).max(12);
                 self.failures += 1;
                 if self.failures >= 2 {
@@ -265,7 +292,7 @@ impl Gate {
         let result = request.await;
         let mut state = self.0.lock().expect("Cortex retry");
         let provider_error =
-            matches!(&result, Err(Failure::Unavailable(e)) if e.is(Code::ProviderUnavailable));
+            matches!(&result, Err(Failure::Unavailable(e)) if provider_failure(e, lane));
         if let Some(lane) = lane
             && (result.is_ok() || provider_error)
         {

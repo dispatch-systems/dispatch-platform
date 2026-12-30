@@ -264,9 +264,9 @@ the dashboard read cache or browser.
   retry. During an outage they wait 30 seconds between the first probes,
   then one minute and at most two minutes. A successful open-stop request can
   also resume the background worker. Task reads group by task type, up to 50
-  at once. A provider failure reduces the limit to 25, then 12. Each pass
-  tries only disjoint groups and ends after two failures. The next pass rotates
-  through the remaining tasks to give untried packages a turn.
+  at once. A service failure or malformed task reply reduces the limit to 25,
+  then 12. Each pass tries only disjoint groups and ends after two failures.
+  The next pass rotates through the remaining tasks to give untried packages a turn.
   Live counters record failed task batches, their total requested items,
   distinct affected loads per interval, load recoveries and task HTTP errors.
   For open stops and background work separately they count answers and provider
@@ -288,9 +288,11 @@ the dashboard read cache or browser.
   An equal-count swap invisible to both lists can be detected on the next fresh
   itinerary open. Only missing task and type pairs are requested again.
   Unanswered tasks remain unknown. Open stops keep the answered parcels and retry
-  once after the indicated delay (30 seconds for omissions, 15 for service errors).
-  Closing the stop or changing its version cancels the retry. Background work can
-  try again on a later poll after five minutes.
+  once after the longer applicable delay (30 seconds for omissions, 15 for service
+  errors). Network work stops one second before the stop deadline so access can
+  be checked again before returning the available parcels. Closing the stop or
+  changing its version cancels the retry. Background work can try again on a
+  later poll after five minutes.
   If a pending load lacks its RMS route ID, retry in five minutes, or ten minutes
   for a quiet, not-yet-departed route more than five minutes before its wave.
   A change of wave, activity, departure, rescue, load change or reaching the

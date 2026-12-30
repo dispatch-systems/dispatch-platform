@@ -749,10 +749,9 @@ impl Roster {
         let mut failed = false;
         while let Some(chunk) = pass.next() {
             let details = match pass
-                .read(
-                    chunk.len(),
-                    native.read_task_details(&self.scope, check, rms_route_id, chunk, until),
-                )
+                .read_stop(chunk.len(), until, |deadline| {
+                    native.read_task_details(&self.scope, check, rms_route_id, chunk, deadline)
+                })
                 .await
             {
                 Ok(Some(details)) => details,
@@ -789,7 +788,9 @@ impl Roster {
             .shift
             .stop_with_overflow(stop_id, tasks, overflow.as_ref());
         if failed {
-            if stop_details.parcels.is_empty() {
+            // An empty answered batch can have a longer omission cooldown
+            // than a failed batch. Preserve it for the client's only retry.
+            if stop_details.parcels.is_empty() && stop_details.retry_after_ms.is_none() {
                 return Err(unavailable());
             }
             stop_details.retry_after_ms =

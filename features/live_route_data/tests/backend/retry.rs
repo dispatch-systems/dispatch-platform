@@ -208,3 +208,44 @@ async fn repeated_failures_bound_work_rotate_past_bad_tasks_and_respect_throttli
         .await;
     assert!(matches!(result, Err(Failure::Throttled(_))));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stalled_lookup_leaves_time_for_the_final_access_check_and_stops_new_reads() {
+    let gate = Gate::default();
+    let load = Arc::default();
+    let mut tasks = queries(120);
+    let mut pass = gate.pass(&load, Lane::Stop, &mut tasks);
+    let until = Instant::now() + super::super::DEADLINE;
+    let mut answered = 0;
+    let mut started = 0;
+    while let Some(chunk) = pass.next() {
+        let result = pass
+            .read_stop(chunk.len(), until, |deadline| {
+                started += 1;
+                let attempt = started;
+                async move {
+                    if attempt == 1 {
+                        return Ok(chunk.len());
+                    }
+                    assert!(deadline < until);
+                    std::future::pending().await
+                }
+            })
+            .await
+            .unwrap();
+        answered += result.unwrap_or_default();
+    }
+    assert_eq!(answered, 50);
+    assert_eq!(started, 2);
+    assert!(Instant::now() + Duration::from_millis(500) < until);
+
+    // A request queued for the DSP turn may arrive with no network time left.
+    let mut queued = gate.pass(&load, Lane::Stop, &mut tasks);
+    let chunk = queued.next().unwrap();
+    let result = queued
+        .read_stop(chunk.len(), until, |_| async { Ok(()) })
+        .await
+        .unwrap();
+    assert!(result.is_none());
+    assert!(queued.next().is_none());
+}

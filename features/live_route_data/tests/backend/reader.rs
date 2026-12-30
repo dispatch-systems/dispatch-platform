@@ -1072,15 +1072,32 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
 
 #[tokio::test]
 async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
-    stop_details_with_partial_reply(false).await;
+    stop_details_with_partial_reply(StopReply::Omitted).await;
 }
 
 #[tokio::test]
 async fn a_failed_delivery_lookup_still_returns_the_pickup_details_at_the_same_stop() {
-    stop_details_with_partial_reply(true).await;
+    stop_details_with_partial_reply(StopReply::FailedDelivery).await;
 }
 
-async fn stop_details_with_partial_reply(fail_delivery: bool) {
+#[tokio::test]
+async fn a_malformed_delivery_reply_does_not_hide_the_pickup() {
+    stop_details_with_partial_reply(StopReply::MalformedDelivery).await;
+}
+
+#[tokio::test]
+async fn a_failed_delivery_and_omitted_pickup_wait_for_both_to_be_retryable() {
+    stop_details_with_partial_reply(StopReply::EmptyPickup).await;
+}
+
+enum StopReply {
+    Omitted,
+    FailedDelivery,
+    MalformedDelivery,
+    EmptyPickup,
+}
+
+async fn stop_details_with_partial_reply(reply: StopReply) {
     use dispatch_core::{
         accounts::{SessionLifetime, SignIn},
         foundation::{clock, config::Site},
@@ -1116,6 +1133,7 @@ async fn stop_details_with_partial_reply(fail_delivery: bool) {
         json!("HIGH");
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskState"] = json!("YOU_ARE_NEXT");
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["executionStatus"] = json!("PENDING");
+    let fail_delivery = !matches!(reply, StopReply::Omitted);
     if fail_delivery {
         // The delivery is requested separately and sorts before the pickup.
         first_json["itineraryDetails"]["stops"][0]["tasks"][1]["taskType"] = json!("DROP_OFF");
@@ -1155,9 +1173,17 @@ async fn stop_details_with_partial_reply(fail_delivery: bool) {
         json_response(&before_delivery),
     ];
     if fail_delivery {
-        replies.push(response(500, None, ""));
+        replies.push(if matches!(reply, StopReply::MalformedDelivery) {
+            json_response("{}")
+        } else {
+            response(500, None, "")
+        });
     }
-    replies.push(json_response(&tr_details_body));
+    replies.push(if matches!(reply, StopReply::EmptyPickup) {
+        json_response(r#"{"trDetails":[]}"#)
+    } else {
+        json_response(&tr_details_body)
+    });
     if !fail_delivery {
         replies.push(json_response(&after_delivery));
     }
@@ -1236,6 +1262,16 @@ async fn stop_details_with_partial_reply(fail_delivery: bool) {
     )
     .await
     .unwrap();
+    if matches!(reply, StopReply::EmptyPickup) {
+        assert!(fetched.parcels.is_empty());
+        assert!(
+            fetched
+                .retry_after_ms
+                .is_some_and(|ms| ms > 15_000 && ms <= 30_000)
+        );
+        server.await.unwrap();
+        return;
+    }
     assert_eq!(fetched.parcels.len(), 1, "Only the pickup was answered");
     assert!(fetched.retry_after_ms.is_some());
     assert_eq!(fetched.parcels[0].tote.as_deref(), Some("Yellow 427"));
