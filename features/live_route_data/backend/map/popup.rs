@@ -3,7 +3,7 @@
 //! extras only for the selected stop. No provider, viewer lease or route opening.
 use super::{RouteTaskIndex, ShiftCache};
 use crate::api::types::{
-    LiveParcel, LivePoint, LivePopupParcel, LiveRouteDetail, LiveStop, LiveStopSummary,
+    LiveMapStop, LiveParcel, LivePoint, LivePopupParcel, LiveRouteDetail, LiveStop, LiveStopSummary,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -55,7 +55,7 @@ fn location_key<'a>(stop: &LiveStop, parcel: &'a LiveParcel) -> (Option<&'a str>
     )
 }
 
-pub(super) fn summary(stop: &LiveStop) -> LiveStopSummary {
+pub(super) fn summary(stop: &LiveStop, marker: &LiveMapStop) -> LiveStopSummary {
     let packages = &stop.packages;
     let locations = if packages.len() < 2 {
         packages.len()
@@ -66,7 +66,6 @@ pub(super) fn summary(stop: &LiveStop) -> LiveStopSummary {
             .collect::<HashSet<_>>()
             .len()
     };
-    let issue = packages.iter().any(|p| p.status == "issue");
     LiveStopSummary {
         count: packages.len(),
         locations,
@@ -79,13 +78,10 @@ pub(super) fn summary(stop: &LiveStop) -> LiveStopSummary {
         expected_at: stop.expected_at,
         executed_at: packages
             .iter()
-            .filter(|p| {
-                if issue {
-                    p.status == "issue"
-                } else {
-                    p.status == "delivered"
-                        || (p.status == "picked_up" && p.task.as_deref() == Some("PICK_UP"))
-                }
+            .filter(|p| match (marker.state, marker.pickup) {
+                ("issue", _) => p.status == "issue",
+                (_, Some(true)) => p.status == "picked_up",
+                _ => p.status == "delivered" && p.task.as_deref() != Some("PICK_UP"),
             })
             .filter_map(|p| p.executed_at)
             .max(),
@@ -128,7 +124,14 @@ impl CurrentRoute {
                         .iter()
                         .map(|p| Parcel {
                             aid: p.driver_aid.as_deref().map(Into::into),
-                            status: p.status,
+                            // A delivery scanned onto the van is still outstanding.
+                            status: if p.status == "picked_up"
+                                && p.task.as_deref() != Some("PICK_UP")
+                            {
+                                "left"
+                            } else {
+                                p.status
+                            },
                             reason: p.reason.as_deref().map(Into::into),
                             location: (fact.locations > 1).then(|| {
                                 let next = labels.len() + 1;

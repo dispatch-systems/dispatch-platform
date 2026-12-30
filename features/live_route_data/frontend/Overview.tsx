@@ -37,6 +37,7 @@ function example(sample: ReturnType<typeof demo>, details: boolean): LiveOvervie
             id: s.id,
             number: s.number,
             position: s.position,
+            pickup: s.packages.length > 0 && s.packages.every((p) => p.task === 'PICK_UP'),
             address: s.address,
             state,
             reason: s.packages.find((p) => p.status === 'issue')?.reason ?? null,

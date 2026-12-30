@@ -1051,7 +1051,7 @@ fn popup_uses_each_delivery_point_and_only_the_failed_tasks_attempt_time() {
     issue.position = point(0.1004);
     issue.animal = true;
     issue.executed_at = Some(100);
-    let facts = super::super::popup::summary(stop);
+    let facts = super::super::popup::summary(stop, &super::point(stop));
     assert_eq!(facts.executed_at, Some(100));
     assert!(facts.animal);
     assert!((145.0..147.0).contains(&facts.feet.unwrap()));
@@ -1061,7 +1061,7 @@ fn popup_uses_each_delivery_point_and_only_the_failed_tasks_attempt_time() {
     stop.packages[1].executed_at = None;
     stop.packages[1].position = None;
     stop.packages[0].task = Some("PICK_UP".into());
-    let facts = super::super::popup::summary(stop);
+    let facts = super::super::popup::summary(stop, &super::point(stop));
     assert_eq!(facts.executed_at, None);
     assert_eq!(facts.feet, None);
 }

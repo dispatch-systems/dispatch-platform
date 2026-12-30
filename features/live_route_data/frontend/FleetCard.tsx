@@ -17,20 +17,15 @@ import {
   parseTote,
   states,
   stopLocations,
-  stopState,
   valid,
 } from './model.js';
 import './fleet-card.css';
 
-function example(
-  sample: ReturnType<typeof demo>,
-  route: string,
-  id: string,
-): LiveStopPopup | undefined {
-  const driver = sample.drivers.find((d) => d.id === route);
+function example(sample: ReturnType<typeof demo>, point: FleetPoint): LiveStopPopup | undefined {
+  const { id, state } = point;
+  const driver = sample.drivers.find((d) => d.id === point.driver.id);
   const stop = driver && sample.route(driver).stops.find((s) => s.id === id);
   if (!stop) return;
-  const state = stopState(stop);
   const { groups, animal } = stopLocations(stop);
   const locations = new Map(
     groups.flatMap((g) => g.packages.map((p) => [p, g.index + ' · ' + g.address] as const)),
@@ -38,12 +33,19 @@ function example(
   let feet: number | null = null;
   let executedAt: number | null = null;
   for (const p of stop.packages) {
-    if (p.status !== 'delivered' && p.status !== 'issue') continue;
+    const pickup = p.task === 'PICK_UP';
+    const matches =
+      state === 'issue'
+        ? p.status === 'issue'
+        : point.pickup
+          ? p.status === 'picked_up'
+          : !pickup && p.status === 'delivered';
+    if (matches && p.executedAt != null)
+      executedAt = Math.max(executedAt ?? p.executedAt, p.executedAt);
+    if (pickup || (p.status !== 'delivered' && p.status !== 'issue')) continue;
     const planned = p.plannedPosition ?? stop.position;
     if (valid(planned) && valid(p.position))
       feet = Math.max(feet ?? 0, distanceFeet(planned, p.position));
-    if (p.executedAt != null && (p.status === 'issue') === (state === 'issue'))
-      executedAt = Math.max(executedAt ?? p.executedAt, p.executedAt);
   }
   return {
     id,
@@ -61,6 +63,7 @@ function example(
     },
     packages: stop.packages.map((p) => ({
       ...p,
+      status: p.status === 'picked_up' && p.task !== 'PICK_UP' ? 'left' : p.status,
       location: groups.length > 1 ? locations.get(p)! : null,
     })),
   };
@@ -97,7 +100,7 @@ function Facts({
           Planned<b>{time(s.plannedAt)}</b>
         </div>
       )}
-      {s.feet != null && !left ? (
+      {s.feet != null ? (
         <div>
           {s.count > 1 ? 'Farthest' : 'Distance'}
           <b data-far={s.feet >= FAR_SCAN_FEET || undefined}>{formatDistance(s.feet)}</b>
@@ -193,10 +196,7 @@ export function FleetCard({
   open: () => void;
 }) {
   const { driver, id, number, state } = point;
-  const simulated = useMemo(
-    () => sample && example(sample, driver.id, id),
-    [sample, driver.id, id],
-  );
+  const simulated = useMemo(() => sample && example(sample, point), [sample, point]);
   const live = useStopPopup(data, driver.id, driver.assignmentAt, id, updates, ready);
   const answer = simulated ?? live;
   const popup = answer?.number === number && answer.state === state ? answer : undefined;

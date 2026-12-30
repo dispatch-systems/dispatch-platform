@@ -449,7 +449,12 @@ impl Index {
         if all.revision == next || issues.revision == next {
             self.revision = next;
         }
-        let facts: Arc<[_]> = detail.stops.iter().map(super::popup::summary).collect();
+        let facts: Arc<[_]> = detail
+            .stops
+            .iter()
+            .zip(&all.route.stops)
+            .map(|(stop, marker)| super::popup::summary(stop, marker))
+            .collect();
         self.insert(
             detail.id.clone(),
             Entry {
