@@ -57,10 +57,9 @@ export function PlannedStart({
   const { leave, asking } = useSaveChanges({
     dirty: open && value !== (current ?? 570),
     saveable: valid,
-    save: async () => {
-      if (!valid) return false;
-      onSet(value);
-      return true;
+    save: () => {
+      if (valid) onSet(value);
+      return Promise.resolve(valid);
     },
     above: true,
   });

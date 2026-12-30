@@ -91,14 +91,12 @@ export function project(
   const remaining = total === null ? null : limit - total;
   const capacity = total === null || prior === null ? null : Math.max(0, limit - prior);
   const blocked = remaining !== null && remaining <= 0;
-  const due =
-    remaining === null || blocked || done || start === null
-      ? null
-      : driver.clockIn === null
-        ? plannedDeadline(start, remaining, changes)
-        : driver.deadline !== null && validStart(driver.deadline, changes)
-          ? driver.deadline
-          : null;
+  let due = null;
+  if (remaining !== null && !blocked && !done && start !== null) {
+    if (driver.clockIn === null) due = plannedDeadline(start, remaining, changes);
+    else if (driver.deadline !== null && validStart(driver.deadline, changes))
+      due = driver.deadline;
+  }
   const shortfall = shortBy(driver.shiftEnd, due, changes);
   const uncertain = !done && !blocked && start !== null && due === null;
   const rank = total === null ? 3 : blocked ? 0 : shortfall > 0 || uncertain ? 1 : 2;
