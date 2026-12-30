@@ -297,6 +297,10 @@
   font-weight: 400;
   white-space: normal;
 }
+.wh-panel.wh-above {
+  top: auto;
+  bottom: calc(100% + 5px);
+}
 .wh-start-cell .wh-panel {
   right: 50%;
   transform: translateX(50%);

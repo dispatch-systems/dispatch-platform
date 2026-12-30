@@ -56,6 +56,7 @@ test('Work Hours edits a planned start and filters the same seven-day read', asy
   const initialReads = reads;
   await page.getByRole('button', { name: 'Jordan Lee planned clock-in' }).click();
   const editor = page.getByRole('dialog', { name: 'Jordan Lee planned clock-in' });
+  await expect(editor).toBeInViewport({ ratio: 1 });
   await editor.getByLabel('Clock-in time').fill('10:00');
   await expect(editor).toContainText('5:30 PM');
   await editor.getByRole('button', { name: 'Set time' }).click();

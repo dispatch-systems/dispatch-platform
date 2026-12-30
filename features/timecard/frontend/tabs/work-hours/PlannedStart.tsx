@@ -3,6 +3,27 @@ import { Minus, Pencil, Plus, X } from 'lucide-react';
 import { Popover } from '../../../../../core/shell/frontend/ui/index.js';
 import { clock, duration, inputTime, type Projection } from './hours.js';
 
+// A late row may have room only above it. Measure only the editor that's open,
+// including when the shortfall appears or disappears as the time changes.
+function placeEditor(form: HTMLFormElement | null) {
+  const panel = form?.closest<HTMLElement>('.wh-panel');
+  const anchor = panel?.closest('.wh-editor');
+  if (!panel || !anchor) return;
+  const position = () => {
+    const { top, bottom } = anchor.getBoundingClientRect();
+    const below = window.innerHeight - bottom;
+    panel.classList.toggle('wh-above', below < panel.offsetHeight + 12 && top > below);
+  };
+  position();
+  const resize = new ResizeObserver(position);
+  resize.observe(panel);
+  window.addEventListener('resize', position);
+  return () => {
+    resize.disconnect();
+    window.removeEventListener('resize', position);
+  };
+}
+
 export function PlannedStart({
   row,
   group,
@@ -50,6 +71,7 @@ export function PlannedStart({
       onRequestClose={() => setOpen(false)}
     >
       <form
+        ref={placeEditor}
         onSubmit={(event) => {
           event.preventDefault();
           if (value !== null) save(value);
