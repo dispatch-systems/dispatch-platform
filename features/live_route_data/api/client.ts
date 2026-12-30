@@ -297,13 +297,7 @@ function earlyRead(active: AbortSignal) {
   return {
     cancel,
     prepare: (driver: LiveDriver) => {
-      if (
-        active.aborted ||
-        document.hidden ||
-        !connected() ||
-        pending ||
-        performance.now() < next
-      )
+      if (active.aborted || document.hidden || !connected() || pending || performance.now() < next)
         return;
       const path = routePath(driver.id, driver.assignmentAt);
       const controller = new AbortController();

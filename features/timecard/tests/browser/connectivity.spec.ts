@@ -36,6 +36,8 @@ test('timecards load and recover from a real disconnect while the browser keeps 
     Object.defineProperty(navigator, 'onLine', { value: false });
     window.addEventListener('online', (event) => event.stopImmediatePropagation(), true);
   });
+  // A real sign-in session can prove connectivity even when a network blocks the health check.
+  await page.route('**/api/health', (route) => route.abort());
   name = 'Second Driver';
   await page.reload();
   await atPage(page, 'dsp:paycom');
@@ -44,6 +46,7 @@ test('timecards load and recover from a real disconnect while the browser keeps 
   await expect(offline).toHaveCount(0);
 
   // A real outage keeps the rows. Restoring the network alone must refresh them.
+  await page.unroute('**/api/health');
   await context.setOffline(true);
   await expect(offline).toBeVisible();
   await expect(driver(name)).toBeVisible();

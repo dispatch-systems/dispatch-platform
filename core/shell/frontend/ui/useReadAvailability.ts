@@ -1,4 +1,4 @@
-import { connectivity, offline } from '../runtime/connectivity.js';
+import { connectivity, offline } from '../lib/connectivity.js';
 import { useSyncExternalStore } from 'react';
 
 const listeners = new Set<() => void>();

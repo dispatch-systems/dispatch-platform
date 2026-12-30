@@ -1,12 +1,8 @@
 import { backoff } from '../lib/backoff.js';
+import { connected, offline, setConnectivity } from '../lib/connectivity.js';
 
-// One answer per tab for both page reads and live updates. The browser can keep reporting
-// offline even as Dispatch answers. Pause new reads while checking, but only show the
-// offline notice if the check fails.
-export const connectivity = new EventTarget();
-let state: 'online' | 'checking' | 'offline' = 'online';
-export const connected = () => state === 'online';
-export const offline = () => state === 'offline';
+// Readers subscribe here so even a page with only a watcher starts the shared check.
+export { connected, connectivity } from '../lib/connectivity.js';
 
 let generation = 0;
 let failures = 0;
@@ -23,9 +19,7 @@ function reset() {
 
 function resume() {
   reset();
-  state = 'online';
-  connectivity.dispatchEvent(new Event('change'));
-  connectivity.dispatchEvent(new Event('online'));
+  setConnectivity('online');
 }
 
 async function check() {
@@ -39,7 +33,8 @@ async function check() {
       cache: 'no-store',
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(5000)]),
     });
-    ready = response.ok && (await response.json()).status === 'ready';
+    const answer = (await response.json()) as { status?: unknown };
+    ready = response.ok && answer?.status === 'ready';
   } catch {
     // A captive portal can answer with its own page instead.
   }
@@ -49,17 +44,13 @@ async function check() {
     if (!connected()) resume();
     return;
   }
-  if (!offline()) {
-    state = 'offline';
-    connectivity.dispatchEvent(new Event('change'));
-  }
-  retry = setTimeout(check, backoff(failures++));
+  if (!offline()) setConnectivity('offline');
+  retry = setTimeout(() => void check(), backoff(failures++));
 }
 
 function disconnected() {
   reset();
-  state = 'checking';
-  connectivity.dispatchEvent(new Event('change'));
+  setConnectivity('checking');
   void check();
 }
 
