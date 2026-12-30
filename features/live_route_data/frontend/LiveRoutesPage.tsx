@@ -294,7 +294,6 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         </section>
         {driver && (
           <section key={driver.id} className="lr-detail" aria-label="Driver stops">
-            <Summary driver={driver} time={time} />
             {route ? (
               <StopList
                 stops={stops}
@@ -302,18 +301,22 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
                 loadingStopId={loadingStopId}
                 focusLoc={focusLoc}
                 onHoverLoc={setHoverLoc}
-                onToggleLoc={toggleLoc}
+                lockedLoc={lockedLoc}
+                onSelectLoc={setLockedLoc}
                 search={search}
                 tab={activeTab}
                 filter={filter}
                 select={chooseStop}
                 hover={hover}
                 time={time}
-              />
-            ) : detail.error ? (
-              <ErrorBox message={detail.error} />
+              >
+                <Summary driver={driver} time={time} />
+              </StopList>
             ) : (
-              <Loading />
+              <>
+                <Summary driver={driver} time={time} />
+                {detail.error ? <ErrorBox message={detail.error} /> : <Loading />}
+              </>
             )}
           </section>
         )}

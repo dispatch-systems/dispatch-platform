@@ -42,7 +42,12 @@ for (const road of streets) {
   )
     starting.push(road);
 }
-const counts = (n: number) => 1 + Number(n % 3 === 1) + Number(n % 7 === 0) + Number(n % 13 === 0);
+const counts = (n: number, driver: number) =>
+  driver === 0 && n === 104
+    ? 35
+    : n === 42
+      ? 10
+      : 1 + Number(n % 3 === 1) + Number(n % 7 === 0) + Number(n % 13 === 0);
 function offsetFeet(origin: LivePoint, northFeet: number, eastFeet: number): LivePoint {
   const lat = origin.latitude + northFeet / 364_000;
   const lng = origin.longitude + eastFeet / (364_000 * Math.cos((origin.latitude * Math.PI) / 180));
@@ -93,22 +98,29 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
     const scanDist = issue || number % 19 === 0 ? 145 + (number % 35) : 26 + ((number * 11) % 32);
     const baseNum = 216 + number * 11;
     const baseAddr = `${baseNum} ${street.name}`;
-    const pkgCount = bulk ? 10 : counts(number);
+    const campus = index === 0 && number === 104;
+    const pkgCount = counts(number, index);
     const packages: LiveParcel[] = Array.from({ length: pkgCount }, (_, k) => {
       const id = String(550000000000 + index * 100000 + number * 197 + k);
       const missing = number === 46 && k === 1 && index % 2 === 0;
       const failed = (issue && k === 0) || missing;
       const spread = number % 5 === 0 && k > 0 ? angle + 0.9 : angle;
       const dist = number % 5 === 0 && k > 0 ? scanDist + 28 : scanDist;
-      const locIdx = bulk
-        ? k < 5
+      const locIdx = campus
+        ? k === 0
           ? 0
-          : k < 8
+          : k < 10
             ? 1
-            : 2
-        : pkgCount > 2 && k === pkgCount - 1
-          ? 1
-          : 0;
+            : 2 + Math.floor((k - 10) / 3)
+        : bulk
+          ? k < 5
+            ? 0
+            : k < 8
+              ? 1
+              : 2
+          : pkgCount > 2 && k === pkgCount - 1
+            ? 1
+            : 0;
       const addr = bulk
         ? locIdx === 0
           ? `${baseAddr}, Mailroom`
@@ -146,11 +158,13 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
         id,
         tracking: 'TBA' + id,
         addressId: `${driver.id}-${number}-loc-${locIdx}`,
-        address: addr,
-        plannedPosition: locPlanned,
+        address: campus ? baseAddr : addr,
+        plannedPosition: campus
+          ? offsetFeet(stopPoint, (Math.floor(locIdx / 4) - 1) * 85, ((locIdx % 4) - 1.5) * 80)
+          : locPlanned,
         driverAid: String(100 + ((number * 3 + k) % 899)).padStart(3, '0'),
         tote: number === 103 ? 'NA_HA-DB-3318_GRN' : tote,
-        notes,
+        notes: campus ? ['Northside Learning Center · Warehouse and receiving'] : notes,
         accessCodes,
         animal: number % 17 === 0 || number === 40,
         detailsLoaded: true,
@@ -194,7 +208,7 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
       number,
       address: baseAddr,
       position: stopPoint,
-      plannedAt: when + Number(driver.delta ?? 0) * 3 * minute,
+      plannedAt: campus ? when : when + Number(driver.delta ?? 0) * 3 * minute,
       expectedAt: rank < 0 ? null : when,
       packages,
     };
@@ -209,7 +223,7 @@ export function demo(now: number) {
     const delta =
       completed === total ? null : i < 16 ? -10 - (i % 11) : i < 35 ? -1 - (i % 9) : 1 + (i % 14);
     const count = (n: number) =>
-      Array.from({ length: n }, (_, j) => counts(j + 1)).reduce((a, b) => a + b, 0);
+      Array.from({ length: n }, (_, j) => counts(j + 1, i)).reduce((a, b) => a + b, 0);
     return {
       id: 'demo-' + i,
       name: first[i % first.length] + ' ' + last[i % last.length],

@@ -11,59 +11,9 @@ type Props<T> = {
   empty?: ReactNode;
 };
 
-// A pin can open a stop several screens away. While the browser scrolls to it,
-// compensating for a newly measured spacer would cancel that smooth scroll.
-function useStopScroll(listRef: Props<unknown>['listRef'], selectedKey?: string) {
-  const scrolling = useRef(false);
-  useLayoutEffect(() => {
-    const list = listRef?.current;
-    const node = list?.querySelector<HTMLElement>('[data-active="true"]');
-    if (!list || !node || selectedKey === undefined) return;
-    const box = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
-    const destination = () => {
-      let top = node.offsetTop + (list === box ? 0 : list.offsetTop);
-      for (const panel of list.querySelectorAll<HTMLElement>('.lr-stop > .lr-disclosure[inert]')) {
-        if (panel.parentElement === node || panel.offsetTop >= node.offsetTop) break;
-        top -= panel.offsetHeight;
-      }
-      return Math.max(0, Math.min(top - 6, box.scrollHeight - box.clientHeight));
-    };
-    const top = destination();
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      box.scrollTo({ top, behavior: 'instant' });
-      return;
-    }
-    if (Math.abs(top - box.scrollTop) < 1) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const cancel = () => {
-      scrolling.current = false;
-      controller.abort();
-    };
-    scrolling.current = true;
-    for (const event of ['wheel', 'pointerdown', 'keydown', 'touchstart']) {
-      box.addEventListener(event, cancel, { signal, passive: true });
-    }
-    box.addEventListener(
-      'scrollend',
-      () => {
-        cancel();
-        // The last window may have replaced estimates above the selected row.
-        const actual = destination();
-        if (Math.abs(actual - box.scrollTop) >= 1)
-          box.scrollTo({ top: actual, behavior: 'smooth' });
-      },
-      { signal },
-    );
-    box.scrollTo({ top, behavior: 'smooth' });
-    return cancel;
-  }, [listRef, selectedKey]);
-  return scrolling;
-}
-
 // Keep real rows in normal flow. Gaps stand in for rows outside the viewport.
 // A focused row and its neighbors stay mounted for native Tab and Shift+Tab.
-// Expanded stops and the initial route anchor need real nodes for their scroll effects.
+// Selected stops and the initial route anchor need real nodes for their scroll effects.
 export function WindowRows<T>({
   rows,
   keyOf,
@@ -77,9 +27,7 @@ export function WindowRows<T>({
   const local = useRef<HTMLDivElement>(null);
   const ref = listRef ?? local;
   const [focused, focus] = useState<string>();
-  // Old disclosures must never contribute their expanded height to a spacer.
   const [sizes, setSizes] = useState(new Map<string, number>());
-  const [expanded, setExpanded] = useState<{ id: string; height: number }>();
   const [viewport, setViewport] = useState({ top: 0, height: 900 });
   const small = rows.length <= 32;
   useLayoutEffect(() => {
@@ -112,10 +60,20 @@ export function WindowRows<T>({
     };
   }, [ref, small]);
 
-  const scrolling = useStopScroll(
-    listRef,
-    selected && rows.includes(selected) ? keyOf(selected) : undefined,
-  );
+  // The itinerary stays behind the stop. Keep its position unless a map
+  // selection or previous/next navigation has taken us outside the viewport.
+  useLayoutEffect(() => {
+    const list = listRef?.current;
+    if (!list || !selected) return;
+    const node = list.querySelector<HTMLElement>('[data-active="true"]');
+    if (!node) return;
+    const box = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
+    const viewport = box.getBoundingClientRect();
+    const row = node.getBoundingClientRect();
+    if (row.top < viewport.top || row.bottom > viewport.bottom) {
+      box.scrollTo({ top: box.scrollTop + row.top - viewport.top - 6, behavior: 'instant' });
+    }
+  }, [listRef, selected]);
   const mounted = useRef(new Set<string>());
   const estimates = new Map<string, number>();
   const focusIndex = focused ? rows.findIndex((row) => keyOf(row) === focused) : -1;
@@ -124,10 +82,7 @@ export function WindowRows<T>({
   let gap = 0;
   for (const [index, row] of rows.entries()) {
     const key = keyOf(row);
-    const height =
-      selected === row && expanded?.id === key
-        ? expanded.height
-        : (sizes.get(key) ?? estimate(row));
+    const height = sizes.get(key) ?? estimate(row);
     const visible =
       offset + height >= viewport.top - 450 && offset <= viewport.top + viewport.height + 450;
     offset += height;
@@ -153,39 +108,27 @@ export function WindowRows<T>({
     const list = ref.current;
     if (!list || small) return;
     const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const node = entry.target as HTMLElement;
-        const id = node.dataset.row;
-        if (id && node.dataset.active === 'true') {
-          const height = entry.borderBoxSize[0]?.blockSize ?? node.offsetHeight;
-          setExpanded((prev) =>
-            prev?.id === id && prev.height === height ? prev : { id, height },
-          );
-        }
-      }
       setSizes((prev) => {
         let next = prev;
         for (const entry of entries) {
           const node = entry.target as HTMLElement;
           const id = node.dataset.row;
           const height = entry.borderBoxSize[0]?.blockSize ?? node.offsetHeight;
-          if (!id || !height || node.dataset.active === 'true' || height === prev.get(id)) continue;
-          if (node.querySelector('.lr-disclosure[inert]')?.getAnimations().length) continue;
+          if (!id || !height || height === prev.get(id)) continue;
           if (next === prev) next = new Map(prev);
           next.set(id, height);
         }
         return next;
       });
     });
-    // Stops disable native anchoring during disclosure transitions. Keep the
-    // first previously visible row still, including a jump to the last rows
+    // Keep the first previously visible row still, including a jump to the last rows
     // where even part of the visible window used to be a gap.
     const previous = mounted.current;
     const scroller = getComputedStyle(list).overflowY === 'visible' ? list.parentElement! : list;
     const viewport = scroller.getBoundingClientRect();
     let correction = 0;
     let delta = 0;
-    let seeking = !!listRef && previous.size > 0 && !scrolling.current;
+    let seeking = !!listRef && previous.size > 0;
     for (const node of list.children) {
       const id = (node as HTMLElement).dataset.row;
       if (id === undefined) continue;

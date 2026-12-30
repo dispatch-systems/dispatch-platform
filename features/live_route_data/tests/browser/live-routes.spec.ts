@@ -833,7 +833,7 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   expect(detailReads).toEqual([]);
   await map.getByRole('button', { name: 'Open route' }).click();
   const route = page.getByRole('region', { name: 'Driver stops' });
-  await expect(route.locator('.lr-stop-row[aria-expanded=true]')).toContainText('40');
+  await expect(route.getByRole('heading', { name: 'Stop 40', exact: true })).toBeInViewport();
   await map.getByRole('button', { name: 'Issues', exact: true }).click();
   await expect(pins).toHaveCount(3);
   await issues.getByRole('searchbox').clear();
@@ -862,6 +862,10 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(fleetList.locator('.lr-driver').first()).toContainText('CX101');
   const devonRow = fleetList.getByRole('button', { name: /Devon Whitaker/ });
   const tip = (name: RegExp) => map.locator('.lr-tip-anchor', { hasText: name });
+  const priya = fleetList.getByRole('button', { name: /CX102/ });
+  await expect(priya).toContainText('Last seen');
+  await priya.hover();
+  await expect(tip(/Priya Raman/)).toContainText('Last seen 12m ago');
   await devonRow.hover();
   const devonPin = tip(/Devon Whitaker/);
   await expect(devonPin).toBeVisible();
@@ -879,19 +883,60 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   // Opening a driver defaults to All scrolled straight to their current stop.
   await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
   await list.getByRole('button', { name: /^103 / }).click();
-  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+  const back = list.getByRole('button', { name: 'All stops' });
+  await expect(list.getByRole('heading', { name: 'Stop 103' })).toBeInViewport();
   await expect(tip(/^103 ·/)).toBeVisible();
   await expect(list.getByText('GRN 3318').first()).toBeVisible();
   await expect(list.getByText('Picked up')).toHaveCount(0);
   await expect(map.getByText(/^Actual · /)).toHaveCount(0);
-  await expect(list.getByRole('button', { name: /^(Previous|Next) stop$/ })).toHaveCount(0);
-  await list.getByRole('button', { name: /^104 / }).click();
+  await list.getByRole('button', { name: 'Next stop' }).click();
   await expect(tip(/^104 ·/)).toBeVisible();
+  await expect(list.getByRole('region', { name: /^Location / })).toHaveCount(11);
+  await expect(list.getByText(/Northside Learning Center/)).toHaveCount(1);
+  await expect(list.getByText(/^TBA/)).toHaveCount(35);
+  const last = list.getByRole('region', { name: 'Location 11' });
+  await list.getByRole('combobox', { name: 'Jump to location' }).selectOption({ index: 11 });
+  await expect(last).toBeInViewport();
+  await last.getByRole('button').click();
+  await expect(last.getByText('TBA550000020522')).toBeInViewport();
+  await expect(map.getByRole('button', { name: /Planned location 11:/ })).toHaveAttribute(
+    'data-hot',
+    'true',
+  );
+  const find = list.getByRole('searchbox', { name: 'Find package' });
+  const match = list.locator('[aria-current=true]');
+  await find.fill('412');
+  await expect(match).toContainText('TBA550000020488');
+  await expect(match).toBeInViewport();
+  await find.fill('Black 109');
+  await expect(match).toContainText('TBA550000020493');
+  await find.press('Enter');
+  await expect(match).toContainText('TBA550000020494');
+  await find.fill('TBA550000020522');
+  await expect(match).toBeInViewport();
+  await expect(list.getByText(/^TBA/)).toHaveCount(35);
+  await list.getByRole('button', { name: 'Previous stop' }).click();
+  await expect(tip(/^103 ·/)).toBeVisible();
+  await back.click();
+  await expect(allTab).toHaveAttribute('aria-pressed', 'true');
+  await expect(list.getByRole('button', { name: /^103 / })).toBeFocused();
+  await stopSearch.fill('#42');
+  await list.getByRole('button', { name: /^42 / }).click();
+  await expect(list.getByRole('region', { name: 'Location 1', exact: true })).toContainText(
+    'Code #4482',
+  );
+  await expect(list.getByRole('region', { name: 'Location 2', exact: true })).toContainText(
+    'Call at intercom',
+  );
+  await expect(list.getByRole('button', { name: 'Next stop' })).toBeDisabled();
+  await back.click();
+  await expect(stopSearch).toHaveValue('#42');
   await stopSearch.fill('#39');
   await list.getByRole('button', { name: /^39 / }).click();
   await expect(map.getByText('Planned', { exact: true })).toBeVisible();
   await expect(map.getByText(/^Actual · /).first()).toBeVisible();
   await map.getByRole('button', { name: 'Fit map' }).click();
+  await back.click();
   await stopSearch.fill('#40');
   let issuePoint = { x: NaN, y: NaN };
   await expect
@@ -906,16 +951,17 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await list.getByRole('button', { name: /^Left / }).click();
   // Click directly on the WebGL canvas stop dot to open Issues in the linked list.
   await page.mouse.click(issuePoint.x, issuePoint.y);
-  await expect(list.getByRole('button', { name: /Issues/ })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
-  await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
   await expect(map.getByText('Planned', { exact: true })).toHaveCount(0);
   await expect(map.getByText(/^Actual · /)).toHaveCount(0);
   await expect(list.getByText('Customer unavailable')).toBeVisible();
   await expect(list.getByText('Animal present')).toBeVisible();
   await expect(list.getByText(/^TBA/).first()).toBeVisible();
+  await back.click();
+  await expect(list.getByRole('button', { name: /Issues/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(list.getByRole('button', { name: /^40 .*CU/ })).toBeVisible();
   await page.getByRole('button', { name: 'Exit full screen' }).click();
   await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
 });
@@ -1082,7 +1128,8 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   await page.mouse.down();
   await page.mouse.up();
   release();
-  await expect(list.getByRole('button', { name: /^1 / })).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('heading', { name: 'Stop 1', exact: true })).toBeInViewport();
+  await list.getByRole('button', { name: 'All stops' }).click();
   await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
   expect(reads).toEqual(['?assignment=1']);
@@ -1094,13 +1141,13 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   const earlier = await stopCenter(list, map, 10);
   await stopCenter(list, map, 137);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
-  // The map must open and scroll to an earlier unmounted disclosure, even
-  // while intermediate windows replace their estimated gaps during the trip.
+  // Selecting a distant marker must leave its row in view on return even if it was unmounted.
   const tenth = list.getByRole('button', { name: /^10 / });
   await expect(tenth).toHaveCount(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.mouse.click(earlier.x, earlier.y);
-  await expect(tenth).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('heading', { name: 'Stop 10', exact: true })).toBeInViewport();
+  await list.getByRole('button', { name: 'All stops' }).click();
   await expect(tenth).toBeInViewport({ ratio: 0.95 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await map.getByRole('button', { name: 'Fit map' }).click();
@@ -1119,7 +1166,8 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   await reopen();
   await page.touchscreen.tap(pinX, pinY);
   release();
-  await expect(list.getByRole('button', { name: /^1 / })).toHaveAttribute('aria-expanded', 'true');
+  await expect(list.getByRole('heading', { name: 'Stop 1', exact: true })).toBeInViewport();
+  await list.getByRole('button', { name: 'All stops' }).click();
   await stopCenter(list, map, 137);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
 
@@ -1159,11 +1207,9 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   // Opening that exact stop should include both it and the delivery area.
   await issue.click();
   await map.getByRole('button', { name: 'Open route' }).click();
-  await expect(list.getByRole('button', { name: /^138 / })).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
+  await expect(list.getByRole('heading', { name: 'Stop 138' })).toBeInViewport();
   await expect(pin).toBeInViewport();
+  await list.getByRole('button', { name: 'All stops' }).click();
   await stopCenter(list, map, 1);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
 }
@@ -1206,7 +1252,7 @@ test('the route map keeps same-building stops aligned across resizes, zooms and 
   await stopSearch.clear();
   await page.setViewportSize({ width: 1100, height: 700 });
   await list.getByRole('button', { name: /^103 / }).click();
-  await expect(list.getByRole('button', { name: /^103 / })).toBeInViewport();
+  await expect(list.getByRole('heading', { name: 'Stop 103' })).toBeInViewport();
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.setViewportSize({ width: 390, height: 844 });
   const area = (await map.boundingBox())!;

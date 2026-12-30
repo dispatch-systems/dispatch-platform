@@ -194,13 +194,13 @@ export const RouteMap = memo(function RouteMap({
     [project, mode, stops, fleetDrivers, driver, overview, preliminary],
   );
 
-  const locInfo = useMemo(
-    () => (stop && stopState(stop) === 'completed' ? stopLocations(stop) : null),
-    [stop],
-  );
+  const locInfo = useMemo(() => (stop ? stopLocations(stop) : null), [stop]);
   const groups = useMemo(() => locInfo?.groups ?? [], [locInfo]);
   const multiLocation = locInfo?.multiLocation ?? false;
-  const scans = useMemo(() => locInfo?.allScans ?? [], [locInfo]);
+  const scans = useMemo(
+    () => (stop && stopState(stop) === 'completed' ? (locInfo?.allScans ?? []) : []),
+    [locInfo, stop],
+  );
   const deliveryGeoJson = useMemo(() => buildDeliveryGeoJson(scans, focusLoc), [scans, focusLoc]);
 
   const byIdRef = useRef(byId);
