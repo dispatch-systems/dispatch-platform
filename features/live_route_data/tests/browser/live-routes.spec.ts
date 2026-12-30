@@ -516,14 +516,14 @@ test('All stops reads just the selected pin, refreshes unchanged pins and keeps 
             locations: 1,
             plannedAt: 1,
             expectedAt: 2,
-            executedAt: null,
-            feet: null,
+            executedAt: 1,
+            feet: 155,
             animal: false,
           },
           packages: Array.from({ length: 35 }, (_, i) => ({
             tracking: 'TBA-' + (100 + i),
             driverAid: String(100 + i),
-            status: 'pending',
+            status: i === 0 ? 'delivered' : 'left',
             reason: null,
             location: null,
             notes: [],
@@ -563,6 +563,8 @@ test('All stops reads just the selected pin, refreshes unchanged pins and keeps 
   await target.click();
   const card = map.getByRole('region', { name: 'Stop 7' });
   await expect(card.getByText('Expected')).toBeVisible();
+  // Outstanding work keeps its ETA alongside a completed parcel's scan.
+  await expect(card.getByText('155 ft')).toHaveAttribute('data-far', 'true');
   await expect(card.getByText('TBA-134')).not.toBeInViewport();
   await card.getByText('TBA-134').scrollIntoViewIfNeeded();
   await expect(card.getByText('TBA-134')).toBeInViewport();

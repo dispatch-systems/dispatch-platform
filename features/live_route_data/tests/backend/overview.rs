@@ -947,20 +947,11 @@ fn viewers_share_encoded_rows_without_changing_route_json() {
     }
 }
 
-#[test]
-fn popup_separates_doors_and_requires_the_exact_read_even_when_the_map_is_unchanged() {
-    use super::super::{RouteTaskIndex, popup::CurrentRoute};
-    let (_, mut detail) = fleet(1);
-    let stop = &mut detail.stops[0];
-    for (i, parcel) in stop.packages.iter_mut().enumerate() {
-        parcel.address_id = Some(format!("door-{i}"));
-        parcel.address = Some("One Main".into());
-    }
-    let id = stop.id.clone();
-    let tasks = Arc::new(RouteTaskIndex {
+fn popup_tasks(stop: &LiveStop) -> Arc<super::super::RouteTaskIndex> {
+    Arc::new(super::super::RouteTaskIndex {
         rms_route_id: None,
         stops: HashMap::from([(
-            id.clone(),
+            stop.id.clone(),
             stop.packages
                 .iter()
                 .map(|p| shape::StopTaskRef {
@@ -971,7 +962,58 @@ fn popup_separates_doors_and_requires_the_exact_read_even_when_the_map_is_unchan
                 })
                 .collect(),
         )]),
-    });
+    })
+}
+
+#[test]
+fn popup_distinguishes_loadout_from_customer_pickup() {
+    let (_, mut detail) = fleet(1);
+    let stop = &mut detail.stops[0];
+    for (parcel, task) in stop.packages.iter_mut().zip(["DROP_OFF", "PICK_UP"]) {
+        parcel.status = "picked_up";
+        parcel.exception = None;
+        parcel.task = Some(task.into());
+    }
+    let tasks = popup_tasks(stop);
+    let facts = Index::default().remember(&detail, 1).unwrap();
+    let current = super::super::popup::CurrentRoute::new(tasks, &detail, Some(facts.clone()));
+    let rows = current
+        .packages(&facts, 0, &detail.stops[0].id, &ShiftCache::default())
+        .unwrap();
+    assert_eq!([rows[0].status, rows[1].status], ["left", "picked_up"]);
+}
+
+#[test]
+fn popup_times_a_mixed_stop_by_delivery_and_a_pickup_only_stop_by_pickup() {
+    let (_, mut detail) = fleet(1);
+    let [drop_off, pickup] = detail.stops[0].packages.as_mut_slice() else {
+        panic!("expected mixed stop")
+    };
+    drop_off.task = Some("DROP_OFF".into());
+    drop_off.executed_at = Some(100);
+    pickup.task = Some("PICK_UP".into());
+    pickup.status = "picked_up";
+    pickup.exception = None;
+    pickup.executed_at = Some(200);
+    let mut index = Index::default();
+    let mixed = index.remember(&detail, 1).unwrap();
+    assert_eq!(mixed[0].executed_at, Some(100));
+    detail.stops[0].packages.remove(0);
+    let pickup = index.remember(&detail, 1).unwrap();
+    assert_eq!(pickup[0].executed_at, Some(200));
+}
+
+#[test]
+fn popup_separates_doors_and_requires_the_exact_read_even_when_the_map_is_unchanged() {
+    use super::super::popup::CurrentRoute;
+    let (_, mut detail) = fleet(1);
+    let stop = &mut detail.stops[0];
+    for (i, parcel) in stop.packages.iter_mut().enumerate() {
+        parcel.address_id = Some(format!("door-{i}"));
+        parcel.address = Some("One Main".into());
+    }
+    let id = stop.id.clone();
+    let tasks = popup_tasks(stop);
     let mut index = Index::default();
     let facts = index.remember(&detail, 1).unwrap();
     let current = CurrentRoute::new(tasks, &detail, Some(facts.clone()));
