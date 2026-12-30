@@ -3,6 +3,8 @@ import type { EmployeeTimecardPeriod } from './index.js';
 // Timecard's addresses, which its prefetch builds before its page or client load: kept apart
 // from the client, so the manifest every page loads carries only these.
 
+export const workHoursPath = '/api/dsp/timecards/work-hours';
+export const workHoursUrl = (date: string) => `${workHoursPath}?date=${date}`;
 export const employeesPath = '/api/dsp/employees';
 export const mealBreaksPath = '/api/dsp/paycom/meal-breaks';
 export const mealPeriodPath = `${mealBreaksPath}/period`;

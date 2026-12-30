@@ -24,6 +24,7 @@ export const pages = [
 ] as const;
 export const subfeatures = [
   "timecard.daily",
+  "timecard.work_hours",
   "timecard.meal_breaks",
   "timecard.employees",
   "dvic.day",
@@ -58,6 +59,7 @@ export const features = [
   "shifts",
   "games",
   "timecard.daily",
+  "timecard.work_hours",
   "timecard.meal_breaks",
   "timecard.employees",
   "dvic.day",
@@ -306,6 +308,15 @@ export const featureCatalog = [
   {
     "id": "timecard.daily",
     "label": "Timecard",
+    "permissions": [],
+    "requires": [],
+    "kind": "sub",
+    "page": "timecard",
+    "tab": true
+  },
+  {
+    "id": "timecard.work_hours",
+    "label": "Work Hours",
     "permissions": [],
     "requires": [],
     "kind": "sub",

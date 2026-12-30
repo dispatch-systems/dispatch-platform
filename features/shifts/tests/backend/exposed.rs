@@ -37,6 +37,7 @@ fn scheduled_shifts_reads_a_day_as_its_newest_read_listed_it_only_while_shifts_i
         ]
     );
     assert!(day.shifts.iter().all(|shift| shift.published));
+    assert_eq!(day.shifts[0].end_minute, 1230);
     read.finished_at += 1;
     read.assignments
         .retain(|a| a.date != "2026-11-22" || a.transporter_id != "driver-4");

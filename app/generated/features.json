@@ -1623,6 +1623,7 @@
         "subjects": []
       },
       "cached": [
+        "timecard.work_hours",
         "timecard.daily",
         "timecard.employees",
         "listings",
@@ -1652,6 +1653,7 @@
         "GET /api/dsp/employees/{code}",
         "POST /api/dsp/employees/{code}/sync",
         "GET /api/dsp/timecards",
+        "GET /api/dsp/timecards/work-hours",
         "GET /api/dsp/timecards/page",
         "GET /api/dsp/timecards/punches/{code}",
         "GET /api/dsp/paycom/status",
@@ -1719,6 +1721,7 @@
     },
     "subfeatures": [
       "timecard.daily",
+      "timecard.work_hours",
       "timecard.meal_breaks",
       "timecard.employees"
     ]

@@ -11,13 +11,13 @@ import {
   type FrontendFeature,
 } from '../../../core/shell/frontend/runtime/slots.js';
 import {
+  workHoursPath,
   employeesPath,
   mealBreaksPath,
   mealPeriodGapsPath,
   mealPeriodPath,
   paycomStatusPath,
 } from '../api/urls.js';
-import { isTimecardDataReady, prefetchTimecard } from './prefetch.js';
 
 declare module '../../../core/shell/frontend/runtime/slots.js' {
   interface DspPages {
@@ -50,8 +50,15 @@ export const feature: FrontendFeature = {
       permission: ({ view }) => !view || can(view, 'timecard.view'),
       preload: load,
       render: ({ view }) => createElement(PaycomPage, { view }),
-      ready: (view) => Boolean(pageReady?.(view) && isTimecardDataReady(view)),
-      prefetch: ({ view, immediate }) => prefetchTimecard(view, immediate),
+      ready: (view) => Boolean(pageReady?.(view)),
+      // Start the small tab-specific read planner alongside the page, on first intent.
+      // It rechecks the admitted view before warming any data.
+      prefetch: ({ view, immediate }) => {
+        void import('./prefetch.js').then(
+          ({ prefetchTimecard }) => prefetchTimecard(view, immediate),
+          () => {}, // A failed speculative load can retry when the page opens.
+        );
+      },
     },
   ],
   // Today's late DAs, as Meal Breaks lists them, for each member's Home page.
@@ -87,6 +94,13 @@ export const feature: FrontendFeature = {
       if (begins(url, paycomStatusPath, '/api/dsp/jobs')) return true;
       return changes.some((change) => {
         if (change.provider === 'all') return true;
+        // The whole seven-day range, including individual Paycom corrections and
+        // the latest schedule, shares a single read. No per-driver requests.
+        // Schedules publish a week. Dated Cortex progress is for individual meal routes.
+        if (route === workHoursPath)
+          return (
+            change.provider === 'paycom' || (change.provider === 'cortex' && !change.dates.length)
+          );
         if (change.provider === 'cortex' && !route.startsWith(mealBreaksPath)) return false;
         // The period's gaps read who Paycom lists and none of its days, so an employee's days
         // arriving, many a second while Paycom is collected, leave them as they are.
@@ -111,7 +125,7 @@ export const feature: FrontendFeature = {
       // A Driver Match decision moves drivers between rows of the meal-break comparison, and
       // changes whose photo an employee shows.
       if (write.startsWith('/api/dsp/driver-match'))
-        return begins(url, mealBreaksPath) || begins(url, employeesPath);
+        return begins(url, mealBreaksPath, employeesPath, workHoursPath);
       return undefined;
     },
   },

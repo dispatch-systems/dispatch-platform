@@ -197,6 +197,16 @@
       "mandatory": false
     },
     {
+      "id": "timecard.work_hours",
+      "label": "Work Hours",
+      "page": "timecard",
+      "tab": true,
+      "permissions": [],
+      "requires": [],
+      "default": false,
+      "mandatory": false
+    },
+    {
       "id": "timecard.meal_breaks",
       "label": "Meal Breaks",
       "page": "timecard",
@@ -291,6 +301,7 @@
     "shifts",
     "games",
     "timecard.daily",
+    "timecard.work_hours",
     "timecard.meal_breaks",
     "timecard.employees",
     "dvic.day",

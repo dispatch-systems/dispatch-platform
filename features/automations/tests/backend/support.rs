@@ -261,6 +261,7 @@ pub fn shift(id: &str, name: &str, kind: Kind, start: i64, published: bool) -> S
         kind,
         shift_name: "Morning".into(),
         start_minute: start,
+        end_minute: start + 600,
         published,
     }
 }

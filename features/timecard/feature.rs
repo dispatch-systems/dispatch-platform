@@ -20,6 +20,7 @@ pub use api::{
         DailyTimecard, DailyTimecardPage, DailyTimecards, Employee, EmployeeTimecard,
         EmployeeTimecardResponse, EmployeesResponse, InPunchKind, OutPunchKind, Punch, Timecard,
     },
+    work_hours::{WorkAssignment, WorkDriver, WorkHours, WorkIssue},
 };
 /// What its integration tests and its offline fixture builder use beside: how a meal break
 /// is assessed, and the comparison row a Cortex meal becomes.
@@ -54,6 +55,7 @@ pub const FEATURE: Feature = Feature {
     switch: optional("timecard", "Timecard", &["timecards"]),
     subfeatures: &[
         tab("timecard.daily", "Timecard"),
+        tab("timecard.work_hours", "Work Hours"),
         // Meal breaks come from Cortex: only this tab needs it.
         tab("timecard.meal_breaks", "Meal Breaks").requires(&["meal_breaks"]),
         tab("timecard.employees", "Employee Search"),
@@ -188,6 +190,12 @@ pub const FEATURE: Feature = Feature {
     maintenance: &[punches::people_summary::MAINTENANCE],
     domains: &[punches::DOMAIN, meals::DOMAIN],
     cached: &[
+        // Includes the optional scheduled_shifts provider as well as Driver Match, Paycom
+        // and live cards. The rules for *when* collections run don't change their contents.
+        Cached {
+            read: backend::work_hours::CACHED,
+            evicted: dispatch_core::server::cache::Evicted::ByAllBut(&[DataDomain::SCHEDULES]),
+        },
         Cached {
             read: punches::daily::CACHED,
             evicted: By(&[punches::DOMAIN, DataDomain::LIVE, DataDomain::TENANT]),
@@ -249,6 +257,10 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         DailyTimecard,
         DailyTimecards,
         DailyTimecardPage,
+        WorkHours,
+        WorkDriver,
+        WorkAssignment,
+        WorkIssue,
         EmployeesResponse,
         AssessedClock,
         Lunch,

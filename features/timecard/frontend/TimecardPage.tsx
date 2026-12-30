@@ -1,3 +1,4 @@
+import { leaving, type Guards } from '../../../core/shell/frontend/runtime/leave.js';
 import { useUpdateState } from '../../../core/shell/frontend/runtime/navigation-state.js';
 import {
   Suspense,
@@ -21,7 +22,7 @@ import { HostedTab, OpenPage, usePageTabs } from '../../../core/shell/frontend/r
 import { settingsPage } from '../../../core/shell/frontend/runtime/slots.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { prefetchRouteData } from '../../../core/shell/frontend/runtime/route-prefetch.js';
-import { prefetchTimecardTab } from './prefetch.js';
+import { isTimecardDataReady, prefetchTimecardTab } from './prefetch.js';
 import { usePaycomDate } from './DateControls.js';
 import {
   navigate,
@@ -37,12 +38,15 @@ import { lateLink, shownTimecardTabs, preferredTimecardTab, selectedTimecardTab 
 
 const loadEmployees = loads(() => import('./tabs/employees/EmployeesPage.js'));
 const loadTimecards = loads(() => import('./tabs/daily/TimecardsPage.js'));
+const loadWorkHours = loads(() => import('./tabs/work-hours/WorkHoursPage.js'));
+const WorkHoursPage = component(loadWorkHours, (m) => m.WorkHoursPage);
 const loadMeals = loads(() => import('./tabs/meal-breaks/MealBreaksPage.js'));
 const EmployeesPage = component(loadEmployees, (m) => m.EmployeesPage);
 const TimecardsPage = component(loadTimecards, (m) => m.TimecardsPage);
 const MealBreaksPage = component(loadMeals, (m) => m.MealBreaksPage);
 
 function loadTab(tab: string) {
+  if (tab === 'work-hours') return loadWorkHours();
   return tab === 'employees'
     ? loadEmployees()
     : tab === 'meal-breaks'
@@ -64,7 +68,7 @@ export function preloadTimecardPage(view: DspView) {
 
 /** Whether the selected tab has been drawn: one never drawn may still wait for its code. */
 export function isTimecardPageReady(view: DspView) {
-  return committedTabs.has(selectedTimecardTab(view) ?? 'timecards');
+  return committedTabs.has(selectedTimecardTab(view) ?? 'timecards') && isTimecardDataReady(view);
 }
 
 export function PaycomPage({ view }: { view: DspView }) {
@@ -78,6 +82,7 @@ export function PaycomPage({ view }: { view: DspView }) {
     'timecard',
   );
   const [pending, startTransition] = useTransition();
+  const [startEdits] = useState<Guards>(() => new Set());
   const { date: chosenDate, today, selectDate } = usePaycomDate(view.dsp.id, view.dsp.timezone);
   // A link to a day's late DAs opens Meal Breaks on it at once, then as the page's own choice;
   // Meal Breaks takes its Late DAs from the same link and clears it.
@@ -174,11 +179,13 @@ export function PaycomPage({ view }: { view: DspView }) {
           prefetchTimecardTab(value, date, view);
         }}
         onChange={(value) =>
-          hosting.change(value, (own) => {
-            void loadTab(own).catch(() => undefined);
-            prefetchTimecardTab(own, date, view, true);
-            startTransition(() => setTab(own));
-          })
+          leaving(startEdits, () =>
+            hosting.change(value, (own) => {
+              void loadTab(own).catch(() => undefined);
+              prefetchTimecardTab(own, date, view, true);
+              startTransition(() => setTab(own));
+            }),
+          )
         }
         items={hosting.items}
         links={hosting.links}
@@ -191,6 +198,15 @@ export function PaycomPage({ view }: { view: DspView }) {
         <Suspense fallback={<Loading />}>
           {hosting.open ? (
             <HostedTab tab={hosting.open} />
+          ) : tab === 'work-hours' ? (
+            <CommittedTab tab={tab}>
+              <WorkHoursPage
+                key={view.dsp.id + today}
+                guards={startEdits}
+                today={today}
+                timezone={view.dsp.timezone}
+              />
+            </CommittedTab>
           ) : tab === 'meal-breaks' ? (
             <CommittedTab tab={tab}>
               <MealBreaksPage

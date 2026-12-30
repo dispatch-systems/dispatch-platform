@@ -47,7 +47,7 @@ page.
 - **Exposed:** `scheduled_shifts`, through its contract in `contract/` (`dispatch-shifts-contract`),
   for any feature or agent tool, while it's on for the DSP: everyone scheduled on a day, each by
   their transporter ID and name, on a shift, a backup or off, with the shift's name, its
-  earliest start and whether its schedule is published, the earliest start first, and when the
+  earliest start, latest possible end and whether its schedule is published, the earliest start first, and when the
   newest read holding that day finished. Amazon assigns an unavailable day as `PRIMARY` as well
   as `TIMEOFF`; it is off whatever its kind. It answers from that read's service area alone, and
   leaves out an assignment no longer listed, one Amazon no longer calls active, and one of a

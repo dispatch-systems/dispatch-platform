@@ -1,7 +1,8 @@
 //! Historical daily sources loaded once for a range, including guarded employee overlays.
+use crate::api::types::Timecard;
 use dispatch_core::{
     Result,
-    db::{Db, Store, s},
+    db::{Db, FromRow, Row, Store, s},
     ensure,
     foundation::validate,
 };
@@ -15,6 +16,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(crate) enum DailyRead {
     Cards,
     WithRoster,
+    /// Only the punches, their coverage and the published roster, without links or names per day.
+    WorkHours,
 }
 
 #[derive(Default)]
@@ -26,6 +29,41 @@ pub(crate) struct DailySource {
     /// When the newest collection of the day's selected rows was made, or else of its
     /// publication: a period lists every day in it, and only the days up to then are real.
     pub collected_at: Option<String>,
+    /// Work Hours reads typed cards directly. Only an overlay changes a card's coverage.
+    pub work: BTreeMap<String, (Timecard, Option<String>)>,
+}
+
+impl DailySource {
+    fn overlay(&mut self, row: Value, at: &str, work: bool) -> Result<()> {
+        let code = s(&row, "employeeCode").to_owned();
+        if work {
+            self.work
+                .insert(code, (serde_json::from_value(row)?, Some(at.into())));
+        } else {
+            self.rows.insert(code, row);
+        }
+        Ok(())
+    }
+}
+
+// A week's cards can run to thousands of punches. Decode once straight into Punch, and
+// skip the employee and source joins needed for the daily table.
+struct Published(String, Timecard);
+
+impl FromRow for Published {
+    fn from_row(row: &Row<'_>) -> Result<Self> {
+        Ok(Self(
+            row.get("publication_id")?,
+            Timecard {
+                employee_code: row.get("employee_code")?,
+                date: row.get("date")?,
+                status: row.get("status")?,
+                hours: row.get("hours")?,
+                punches: serde_json::from_str(&row.get::<String>("punches")?)?,
+                source_url: None,
+            },
+        ))
+    }
 }
 
 pub(crate) fn daily_sources(
@@ -72,12 +110,29 @@ pub(crate) fn daily_sources(
         .collect();
     let ids = serde_json::to_string(&ids)?;
     let with_roster = matches!(read, DailyRead::WithRoster);
-    if with_roster {
+    let work = matches!(read, DailyRead::WorkHours);
+    if with_roster || work {
         load_rosters(&db, &ids, &mut days)?;
     }
     // None selects every card. An empty selection still needs coverage from syncs and live runs.
-    if !matches!(codes, Some([])) {
-        let selected = codes.map(serde_json::to_string).transpose()?;
+    let selected = codes.map(serde_json::to_string).transpose()?;
+    if work {
+        for Published(publication, card) in db.query_as::<Published>(
+            "SELECT publication_id,employee_code,date,hours,status,punches FROM timecards \
+             WHERE publication_id IN (SELECT value FROM json_each(?1)) AND date BETWEEN ?2 AND ?3 \
+             AND (?4 IS NULL OR employee_code IN (SELECT value FROM json_each(?4)))",
+            params![ids, from, to, selected],
+        )? {
+            if let Some(source) = days.get_mut(&card.date)
+                && source
+                    .publication
+                    .as_ref()
+                    .is_some_and(|p| p["id"] == publication)
+            {
+                source.work.insert(card.employee_code.clone(), (card, None));
+            }
+        }
+    } else if !matches!(codes, Some([])) {
         for mut row in super::daily::cards(
             &db,
             "SELECT t.publication_id,t.employee_code employeeCode,e.name,e.department,e.station,\
@@ -134,11 +189,12 @@ pub(crate) fn daily_sources(
                 source.available = true;
                 if wanted(code) {
                     let mut card = card.clone();
-                    for key in ["name", "department", "station"] {
-                        card[key] = employee[key].clone();
+                    if !work {
+                        for key in ["name", "department", "station"] {
+                            card[key] = employee[key].clone();
+                        }
                     }
-                    source.rows.insert(code.into(), card);
-                    // Newest last, and never older than the publication it overlays.
+                    source.overlay(card, s(&sync, "collected_at"), work)?;
                     source.collected_at = Some(s(&sync, "collected_at").to_owned());
                 }
             }
@@ -150,7 +206,6 @@ pub(crate) fn daily_sources(
             continue;
         };
         source.available |= live.available;
-        let mut collecting = false;
         for (metadata, items) in live.runs {
             if with_roster {
                 for employee in metadata["roster"].as_array().into_iter().flatten() {
@@ -160,14 +215,18 @@ pub(crate) fn daily_sources(
                     );
                 }
             }
-            collecting |= !items.is_empty();
-            for row in items {
-                source.rows.insert(s(&row, "employeeCode").to_owned(), row);
+            // A resumed page can predate midnight even when read the next morning.
+            let at = if work {
+                s(&metadata, "collectedAt")
+            } else {
+                &now
+            };
+            if !items.is_empty() {
+                source.collected_at = (!at.is_empty()).then(|| at.to_owned());
             }
-        }
-        // A running collection's rows are as of now.
-        if collecting {
-            source.collected_at = Some(now.clone());
+            for row in items {
+                source.overlay(row, at, work)?;
+            }
         }
     }
     Ok(days)

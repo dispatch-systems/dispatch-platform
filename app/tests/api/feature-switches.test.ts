@@ -247,6 +247,15 @@ test('a tab switched off has no routes, and a page goes and comes back with its 
   assert.equal((await member.get(meals)).status, 200);
   assert.equal((await member.get('/api/dsp/timecards?date=2026-01-05')).status, 200);
 
+  const hours = '/api/dsp/timecards/work-hours';
+  // A missing day is a bad request only when this member can see the tab.
+  assert.equal((await member.get(hours)).status, 400);
+  result = await platform.post(url, { feature: 'timecard.work_hours', enabled: false });
+  assert.deepEqual(result.value.changed, [{ feature: 'timecard.work_hours', enabled: false }]);
+  await member.select(north.id);
+  assert.equal((await member.get(hours)).status, 404);
+  assert.equal((await member.get('/api/dsp/timecards?date=2026-01-05')).status, 200);
+
   // The page's last tab takes the page along, which keeps its tabs' switches.
   result = await platform.post(url, { feature: 'timecard.meal_breaks', enabled: false });
   assert.deepEqual(result.value.changed, [{ feature: 'timecard.meal_breaks', enabled: false }]);
@@ -264,6 +273,7 @@ test('a tab switched off has no routes, and a page goes and comes back with its 
     [
       ['timecard', false],
       ['timecard.daily', false],
+      ['timecard.work_hours', false],
       ['timecard.meal_breaks', false],
       ['timecard.employees', false],
     ],

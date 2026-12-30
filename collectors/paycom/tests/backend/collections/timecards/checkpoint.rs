@@ -29,6 +29,15 @@ async fn resume_is_bound_to_job_roster_period_revision_and_fixed_expiry() -> Res
     assert_eq!(resumed.token, initial.token);
     assert_eq!(resumed.since, initial.since);
     assert_eq!(resumed.pages["AA01"], records);
+    let tenant = dsp.clone();
+    let started = db::at(initial.since);
+    state
+        .read(move |db| {
+            let live = db.live_days(&tenant, PROVIDER, "2026-09-06", "2026-09-06", None)?;
+            assert_eq!(live["2026-09-06"].runs[0].0["collectedAt"], started);
+            Ok(())
+        })
+        .await?;
     assert!(
         checkpoint
             .save(&initial.token, &employee, &period, &records[..13])

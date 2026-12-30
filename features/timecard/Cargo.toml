@@ -28,6 +28,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["preserve_order"] }
 ts-rs = { workspace = true, optional = true }
 url = { workspace = true }
+dispatch-shifts-contract = { path = "../shifts/contract" }
 dispatch-timecard-contract = { path = "contract" }
 
 [dev-dependencies]

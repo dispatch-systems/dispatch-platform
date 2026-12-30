@@ -38,6 +38,7 @@ test('the platform switches a DSP’s features, their parts and connections, and
   // A feature's panel holds its parts.
   await item(pane, 'Timecard').click();
   await expect(timecard).toBeChecked();
+  await expect(tab('Work Hours')).toBeChecked();
   await expect(tab('Meal Breaks')).toBeChecked();
 
   // A connection takes what needs it along: of Timecard, only its Meal Breaks tab.
@@ -79,6 +80,7 @@ test('the platform switches a DSP’s features, their parts and connections, and
   await member.getByRole('link', { name: 'Timecard', exact: true }).click();
   await expect(member.getByRole('tablist', { name: 'Timecard' }).getByRole('tab')).toHaveText([
     'Timecard',
+    'Work Hours',
     'Employees',
   ]);
 
@@ -164,6 +166,8 @@ test('a feature switched back on brings its parts as they were, and a part the c
   await expect(tab('Meal Breaks')).toBeChecked();
   await expect(item(pane, 'Cortex')).not.toContainText('Off');
   // A tab switches alone; the last one on takes its page, and says so first.
+  await tab('Work Hours').click();
+  await expect(tab('Work Hours')).not.toBeChecked();
   await tab('Employee Search').click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(tab('Employee Search')).not.toBeChecked();
@@ -187,7 +191,7 @@ test('a feature switched back on brings its parts as they were, and a part the c
   await tab('Timecard').click();
   await expect(tab('Timecard')).toBeChecked();
   // The member's next request finds their view expired and reopens it with the page back,
-  // less the tab switched off.
+  // less the tabs switched off.
   await member.getByRole('link', { name: 'Uniform Inventory', exact: true }).click();
   await member.getByRole('link', { name: 'Timecard', exact: true }).click();
   await expect(member.getByRole('tablist', { name: 'Timecard' }).getByRole('tab')).toHaveText([
