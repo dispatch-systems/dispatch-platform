@@ -879,22 +879,16 @@ async function stopCenter(
   list: ReturnType<Page['getByRole']>,
   map: ReturnType<Page['getByRole']>,
   num: number,
+  { scroll = false } = {},
 ) {
   const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
-  // The first and last rows stay mounted even across a full-list jump.
-  // Finish the virtual scroll before moving the pointer onto the new window.
-  await row.scrollIntoViewIfNeeded();
-  await expect
-    .poll(() =>
-      list.locator('.lr-stops').evaluate((scroller) => {
-        const view = scroller.getBoundingClientRect();
-        return Array.from(scroller.querySelectorAll(':scope > [aria-hidden]')).every((gap) => {
-          const box = gap.getBoundingClientRect();
-          return box.bottom <= view.top || box.top >= view.bottom;
-        });
-      }),
-    )
-    .toBe(true);
+  if (scroll) {
+    // A long jump recycles rows under a stationary pointer. Leave the scrolling
+    // list first, then enter the target once it is in view to open its tooltip.
+    await list.getByRole('searchbox', { name: 'Search stops' }).hover();
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toBeInViewport();
+  }
   await row.hover();
   const box = (await map
     .locator('.lr-tip-anchor', { hasText: new RegExp(`^${num} ·`) })
@@ -1361,13 +1355,13 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   await expect(list.getByRole('button', { name: 'Left 138' })).toBeVisible();
   await expect(list.getByRole('button', { name: 'Done 0' })).toBeVisible();
   expect(reads).toEqual(['?assignment=1']);
-  const span = async () =>
-    (await stopCenter(list, map, 137)).x - (await stopCenter(list, map, 1)).x;
+  const center = (num: number) => stopCenter(list, map, num, { scroll: true });
+  const span = async () => (await center(137)).x - (await center(1)).x;
   const width = (await map.boundingBox())!.width;
   await expect.poll(span).toBeGreaterThan(width / 2);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
-  const earlier = await stopCenter(list, map, 10);
-  await stopCenter(list, map, 137);
+  const earlier = await center(10);
+  await center(137);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
   // Selecting a distant marker must leave its row in view on return even if it was unmounted.
   const tenth = list.getByRole('button', { name: /^10 / });
@@ -1380,7 +1374,7 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await map.getByRole('button', { name: 'Fit map' }).click();
   await expect.poll(span).toBeLessThan(width / 10);
-  await stopCenter(list, map, 138);
+  await center(138);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^138 ·/ })).toBeInViewport();
 
   const reopen = async () => {
@@ -1396,7 +1390,7 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   release();
   await expect(list.getByRole('heading', { name: 'Stop 1', exact: true })).toBeInViewport();
   await list.getByRole('button', { name: 'All stops' }).click();
-  await stopCenter(list, map, 137);
+  await center(137);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^137 ·/ })).toBeInViewport();
 
   // A dispatcher who changes zoom while details are pending owns the camera.
@@ -1438,7 +1432,7 @@ async function checkOpening({ page, dispatch }: { page: Page; dispatch: Dispatch
   await expect(list.getByRole('heading', { name: 'Stop 138' })).toBeInViewport();
   await expect(pin).toBeInViewport();
   await list.getByRole('button', { name: 'All stops' }).click();
-  await stopCenter(list, map, 1);
+  await center(1);
   await expect(map.locator('.lr-tip-anchor', { hasText: /^1 ·/ })).toBeInViewport();
 }
 
