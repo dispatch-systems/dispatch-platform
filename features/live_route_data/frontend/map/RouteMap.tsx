@@ -61,6 +61,7 @@ type Props = {
   stops: LiveStop[];
   stop?: LiveStop;
   focusLoc?: string;
+  lockedLoc?: string;
   onHoverLoc: (key?: string) => void;
   onToggleLoc: (key: string) => void;
   hover: HoverStore;
@@ -161,6 +162,7 @@ export const RouteMap = memo(function RouteMap({
   stops,
   stop,
   focusLoc,
+  lockedLoc,
   onHoverLoc,
   onToggleLoc,
   hover,
@@ -282,6 +284,9 @@ export const RouteMap = memo(function RouteMap({
         if (!width || !height) return;
       }
       const zoom = scene.getZoom();
+      // At route scale the location numbers would cover the stop and one another.
+      // The selected location stays at its real point at every zoom.
+      overlay.classList.toggle('lr-route-scale', zoom < 16);
       const mapLookup = byIdRef.current;
       const selectedStop = stopRef.current;
       const currentGroups = groupsRef.current;
@@ -589,8 +594,10 @@ export const RouteMap = memo(function RouteMap({
   // Update the 0-2 feature highlight ring when selected stop changes, panning only if off-screen.
   // Depend on coordinate values (not object identity) so 60s polls never pan back after user pan.
   const targetStop = stop ?? selectedPoint ?? preliminary?.find((s) => s.id === openingStopId);
-  const stopLat = targetStop?.position?.latitude;
-  const stopLng = targetStop?.position?.longitude;
+  const planned =
+    multiLocation && lockedLoc ? groups.find((g) => g.key === lockedLoc)?.planned : null;
+  const stopLat = (planned ?? targetStop?.position)?.latitude;
+  const stopLng = (planned ?? targetStop?.position)?.longitude;
   const navigation = driver
     ? JSON.stringify([driver.id, driver.assignmentAt, !!(stops.length || preliminary?.length)])
     : mode;

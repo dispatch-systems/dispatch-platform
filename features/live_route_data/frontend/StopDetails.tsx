@@ -133,20 +133,20 @@ function PackageRows({
 }
 
 function findPackages(groups: StopLocationGroup[], query: string) {
+  if (!query) return [];
   const matches = [];
-  if (query)
-    for (const group of groups) {
-      for (const p of group.packages) {
-        const dan = p.driverAid?.toLowerCase();
-        if (
-          [dan, p.tracking, p.tote, parseTote(p.tote)?.label].some((s) =>
-            s?.toLowerCase().includes(query),
-          )
-        ) {
-          matches.push({ id: p.id, key: group.key, exact: dan === query });
-        }
+  for (const group of groups) {
+    for (const p of group.packages) {
+      const dan = p.driverAid?.toLowerCase();
+      if (
+        [dan, p.tracking, p.tote, parseTote(p.tote)?.label].some((s) =>
+          s?.toLowerCase().includes(query),
+        )
+      ) {
+        matches.push({ id: p.id, key: group.key, exact: dan === query });
       }
     }
+  }
   return matches.sort((a, b) => Number(b.exact) - Number(a.exact));
 }
 
@@ -174,6 +174,7 @@ export function StopDetails({
   onSelectLoc,
 }: Props) {
   const { groups, multiLocation, animal } = useMemo(() => stopLocations(stop), [stop]);
+  const state = stopState(stop);
   const at = stopTime(stop);
   const shared = commonOutcome(stop.packages);
   const planned = time(stop.plannedAt);
@@ -207,7 +208,7 @@ export function StopDetails({
     body.current
       ?.querySelector('.lr-package[aria-current]')
       ?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  }, [match?.id, match?.key, onSelectLoc]);
+  }, [query, match?.id, match?.key, onSelectLoc]);
   const jump = (key: string) => {
     const location = groups.find((g) => g.key === key);
     if (location)
@@ -244,7 +245,7 @@ export function StopDetails({
       <div className="lr-stop-body" ref={body}>
         <header>
           <div className="lr-line">
-            <span className="lr-face" data-state={stopState(stop)}>
+            <span className="lr-face" data-state={state}>
               {stop.number}
             </span>
             <div>
@@ -364,7 +365,7 @@ export function StopDetails({
                 >
                   <span>{group.index}</span>
                   <b>{heading}</b>
-                  {stopState(stop) === 'completed' && group.maxFeet != null && (
+                  {state === 'completed' && group.maxFeet != null && (
                     <small data-far={group.far || undefined}>{formatDistance(group.maxFeet)}</small>
                   )}
                   <small>{pkgCount(group.packages.length)}</small>

@@ -353,6 +353,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         stops={stops}
         stop={stop}
         focusLoc={focusLoc}
+        lockedLoc={lockedLoc}
         onHoverLoc={setHoverLoc}
         onToggleLoc={toggleLoc}
         hover={hover}

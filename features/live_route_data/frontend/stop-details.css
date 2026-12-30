@@ -168,6 +168,7 @@
 }
 .lr-jump {
   display: flex;
+  margin: 0;
   position: relative;
   align-items: center;
   color: var(--primary);
@@ -187,6 +188,8 @@
 }
 .lr-jump svg {
   position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
   right: 8px;
   pointer-events: none;
 }

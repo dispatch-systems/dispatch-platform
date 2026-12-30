@@ -151,7 +151,12 @@ export const StopList = memo(function StopList({
     }
     const list = listRef.current;
     const key = `${tab}\0${query}`;
-    if (!list || !rows.length || selected || anchored.current === key) return;
+    if (!list || !rows.length || anchored.current === key) return;
+    // Opening from the map or Issues already positioned the selected row.
+    if (selected) {
+      anchored.current = key;
+      return;
+    }
     const target = list.querySelector<HTMLElement>('[data-anchor="true"]');
     if (!target) return;
     anchored.current = key;

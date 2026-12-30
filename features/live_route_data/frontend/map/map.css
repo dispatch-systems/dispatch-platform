@@ -121,6 +121,9 @@
 .lr-loc-anchor[data-dim='true'] {
   opacity: 0.24;
 }
+.lr-route-scale .lr-loc-sq:not([data-hot]) {
+  visibility: hidden;
+}
 .lr-loc-sq {
   width: 22px;
   height: 22px;
