@@ -1,3 +1,4 @@
+import { connected } from './connectivity.js';
 import type { DspView, SessionView } from '../../../accounts/api/index.js';
 import { api, view as admittedToken } from './api.js';
 import { dataCache } from './data-cache.js';
@@ -7,7 +8,7 @@ import { routeOf } from './slots.js';
 /** Reads for `owner`: at once and at high priority, or as queued warmups. */
 export function warm(reads: PrefetchRead[], owner: string, immediate: boolean) {
   if (immediate) {
-    if (document.hidden || !navigator.onLine) return;
+    if (document.hidden || !connected()) return;
     for (const request of reads) {
       const url = typeof request === 'string' ? request : request.url;
       const read = (signal: AbortSignal) =>

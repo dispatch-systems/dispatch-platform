@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../../../../core/shell/frontend/runtime/connectivity.js';
 import type { Map as Scene } from 'maplibre-gl';
 import { useEffect, useState, type RefObject } from 'react';
 import { currentOverlay } from '../../api/client.js';
@@ -24,7 +25,7 @@ export function useMapOverlay(base: string | null, map: RefObject<Scene | null>)
         part((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) * 512);
       if (!force && last === block) return;
       pending?.abort();
-      if (document.hidden || !navigator.onLine) return;
+      if (document.hidden || !connected()) return;
       const controller = new AbortController();
       pending = controller;
       last = block;
@@ -46,13 +47,13 @@ export function useMapOverlay(base: string | null, map: RefObject<Scene | null>)
     refresh();
     const interval = setInterval(refresh, 5 * 60_000);
     document.addEventListener('visibilitychange', refresh);
-    window.addEventListener('online', refresh);
+    connectivity.addEventListener('online', refresh);
     return () => {
       scene.off('moveend', moved);
       clearInterval(interval);
       pending?.abort();
       document.removeEventListener('visibilitychange', refresh);
-      window.removeEventListener('online', refresh);
+      connectivity.removeEventListener('online', refresh);
     };
   }, [base, map]);
   return current?.base === base ? current : null;

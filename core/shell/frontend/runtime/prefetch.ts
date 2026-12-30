@@ -1,3 +1,4 @@
+import { connected, connectivity } from './connectivity.js';
 import { api } from './api.js';
 import { cacheLimits, dataCache } from './data-cache.js';
 import type { PrefetchRead, PrefetchReader } from './prefetch-types.js';
@@ -17,7 +18,7 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 
 function drain() {
   timer = undefined;
-  if (document.hidden || !navigator.onLine) return;
+  if (document.hidden || !connected()) return;
   if (!canPrefetch()) return queue.clear();
   while (running < cacheLimits.preloadConcurrent && queue.size) {
     const [url, warmup] =
@@ -38,7 +39,7 @@ function drain() {
 }
 
 function schedule() {
-  if (!timer && queue.size && !document.hidden && navigator.onLine)
+  if (!timer && queue.size && !document.hidden && connected())
     timer = setTimeout(drain, cacheLimits.preloadDelayMs);
 }
 
@@ -49,7 +50,7 @@ export function canPrefetch() {
     }
   ).connection;
   return (
-    navigator.onLine &&
+    connected() &&
     !connection?.saveData &&
     !['slow-2g', '2g'].includes(connection?.effectiveType ?? '')
   );
@@ -106,5 +107,5 @@ export function cancelPrefetches(owner?: string) {
 // Outside a browser, where the route table's tests load the manifests, nothing is ever queued.
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', schedule);
-  window.addEventListener('online', schedule);
+  connectivity.addEventListener('online', schedule);
 }

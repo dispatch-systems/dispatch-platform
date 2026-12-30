@@ -1,3 +1,4 @@
+import { dispatchFetch } from './connectivity.js';
 import { asksVerification, recoverAccess, verification } from './access-recovery.js';
 import { performancePolicy } from '../lib/performance-policy.js';
 import { beginBrowserWrite } from './browser-update.js';
@@ -120,7 +121,7 @@ export function responseError(
  */
 export async function reach(url: string, init: RequestInit) {
   try {
-    return await fetch(url, init);
+    return await dispatchFetch(url, init);
   } catch (error) {
     if (error instanceof TypeError)
       throw new ApiError('no_connection', 'No connection. Please try again.', 503);

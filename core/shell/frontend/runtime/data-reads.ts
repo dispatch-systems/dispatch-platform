@@ -1,3 +1,4 @@
+import { connected, connectivity } from './connectivity.js';
 import { useEffect, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { backoff } from '../lib/backoff.js';
 import { performancePolicy } from '../lib/performance-policy.js';
@@ -62,7 +63,7 @@ export function useData<T>(
     let failures = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
     const read = async (force = false) => {
-      if (!url || reading || document.hidden || !navigator.onLine) return;
+      if (!url || reading || document.hidden || !connected()) return;
       reading = true;
       try {
         const request = load ?? ((signal: AbortSignal) => api<T>(url, undefined, signal));
@@ -115,13 +116,13 @@ export function useData<T>(
       if (!document.hidden) void read(true);
     };
     document.addEventListener('visibilitychange', visible);
-    window.addEventListener('online', visible);
+    connectivity.addEventListener('online', visible);
     void read(force);
     return () => {
       active = false;
       controller.abort();
       document.removeEventListener('visibilitychange', visible);
-      window.removeEventListener('online', visible);
+      connectivity.removeEventListener('online', visible);
       if (reader.current === read) reader.current = undefined;
       if (retry) clearTimeout(retry);
     };

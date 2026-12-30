@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../../../core/shell/frontend/runtime/connectivity.js';
 import {
   buckets,
   type Lookups,
@@ -173,7 +174,7 @@ export function useStopPopup(
     const clear = () => setResult(undefined);
     let pending = false;
     const load = async () => {
-      if (signal.aborted || pending || document.hidden || !navigator.onLine) return;
+      if (signal.aborted || pending || document.hidden || !connected()) return;
       pending = true;
       try {
         const popup = await api<LiveStopPopup | null>(request.path, undefined, signal);
@@ -259,23 +260,21 @@ export function useFleet() {
       // Invalidate the old detail loader before useData handles this event.
       // The immediate snapshot checks the assignment without waiting for a GPS change.
       active.abort();
-      if (document.hidden || !navigator.onLine) return;
+      if (document.hidden || !connected()) return;
       active = new AbortController();
       snapshot = true;
       fallback = false;
       void poll.listen();
     };
     document.addEventListener('visibilitychange', resume, true);
-    window.addEventListener('online', resume, true);
-    window.addEventListener('offline', resume, true);
+    connectivity.addEventListener('change', resume, true);
     resume();
     return () => {
       active.abort();
       poll.dispose();
       clearTimeout(expire);
       document.removeEventListener('visibilitychange', resume, true);
-      window.removeEventListener('online', resume, true);
-      window.removeEventListener('offline', resume, true);
+      connectivity.removeEventListener('change', resume, true);
     };
   }, []);
   return { data, error };
@@ -301,7 +300,7 @@ function earlyRead(active: AbortSignal) {
       if (
         active.aborted ||
         document.hidden ||
-        !navigator.onLine ||
+        !connected() ||
         pending ||
         performance.now() < next
       )
