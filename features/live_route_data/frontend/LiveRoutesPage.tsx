@@ -8,7 +8,8 @@ import {
   useFleet,
   useRoute,
 } from '../api/client.js';
-import { FleetCard, FleetIssues, OverviewControls, useFleetMap } from './Overview.js';
+import { FleetCard } from './FleetCard.js';
+import { FleetIssues, OverviewControls, useFleetMap } from './Overview.js';
 import type { LiveParcelDetails, LiveStop } from '../api/index.js';
 import { selectedPoint, type FleetPoint, type IssueFilter } from './fleet-points.js';
 import { demo } from './demo.js';
@@ -136,7 +137,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     () => matching.filter((d) => !group || pace(d) === group),
     [matching, group],
   );
-  const { index, groups, issues, counts, reasonCounts, error } = useFleetMap(
+  const { index, groups, issues, counts, reasonCounts, error, updates } = useFleetMap(
     data,
     sample,
     mode,
@@ -339,7 +340,13 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
         card={
           selected && (
             <FleetCard
+              key={selected.key}
               point={selected}
+              data={data}
+              sample={sample}
+              time={time}
+              updates={updates}
+              ready={!sample && index?.updatedAt === data.updatedAt}
               close={() => selectPoint()}
               open={() => {
                 chooseDriver(selected.driver.id);

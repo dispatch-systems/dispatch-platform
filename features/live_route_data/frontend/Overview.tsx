@@ -1,12 +1,12 @@
 import { WindowRows } from './WindowRows.js';
 import { useMemo, type ReactNode } from 'react';
-import { ArrowRight, MapPin, TriangleAlert, Users, X } from 'lucide-react';
+import { MapPin, TriangleAlert, Users } from 'lucide-react';
 import { SearchInput } from '../../../core/shell/frontend/ui/index.js';
 import { useOverview, type FleetMode, type FleetView } from '../api/client.js';
 import type { LiveOverview } from '../api/index.js';
 import type { demo } from './demo.js';
 import type { HoverStore } from './hover.js';
-import { formatReason, states, stopState } from './model.js';
+import { stopState } from './model.js';
 import {
   categories,
   filters,
@@ -92,7 +92,7 @@ export function useFleetMap(
     () => project(details ? routes : null, drivers, mode, query, filter, reasons),
     [project, routes, drivers, mode, query, details, filter, reasons],
   );
-  return { index, ...resultPoints, error: result.error };
+  return { index, ...resultPoints, error: result.error, updates: result.updates };
 }
 
 export function OverviewControls({
@@ -257,39 +257,5 @@ export function FleetIssues({
         )}
       </WindowRows>
     </>
-  );
-}
-
-export function FleetCard({
-  point,
-  close,
-  open,
-}: {
-  point: FleetPoint;
-  close: () => void;
-  open: () => void;
-}) {
-  return (
-    <div className="lr-fleet-card" key={point.key}>
-      <button type="button" aria-label="Close" onClick={close}>
-        <X size={16} />
-      </button>
-      <small>
-        {[point.driver.route, point.driver.name, 'Stop ' + point.number]
-          .filter(Boolean)
-          .join(' · ')}
-      </small>
-      <b>{point.address || 'Stop ' + point.number}</b>
-      <span data-state={point.state}>
-        {point.exceptions?.length
-          ? [...new Set(point.exceptions.map(issueLabel))].join(' · ')
-          : point.reason
-            ? formatReason(point.reason)
-            : states[point.state]}
-      </span>
-      <button type="button" onClick={open}>
-        Open route <ArrowRight size={15} />
-      </button>
-    </div>
   );
 }

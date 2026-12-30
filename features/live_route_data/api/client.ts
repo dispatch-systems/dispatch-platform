@@ -23,6 +23,7 @@ import type {
   LiveRoutes,
   LiveUpdates,
   LiveStopDetails,
+  LiveStopPopup,
   MapOverlay,
 } from './index.js';
 
@@ -78,6 +79,7 @@ function overviewBases(active: AbortSignal) {
   const bases = new Map<FleetMode, { snapshot: LiveOverview; at: number }>();
   return (mode: FleetMode, path: string) => {
     const token = {};
+    const updates = new EventTarget();
     let shown: { snapshot: LiveOverview; token: object } | undefined;
     const read = async (signal: AbortSignal, updatedAt: number | null) => {
       const request = AbortSignal.any([active, signal]);
@@ -100,13 +102,14 @@ function overviewBases(active: AbortSignal) {
         if (!snapshot) throw new Error('Route unavailable.');
         bases.set(mode, { snapshot, at: performance.now() });
         if (shown?.snapshot !== snapshot) shown = { snapshot, token };
+        updates.dispatchEvent(new Event('refresh'));
         return shown;
       } catch (e) {
         if (!request.aborted) bases.clear();
         throw e;
       }
     };
-    return { read, token };
+    return { read, token, updates };
   };
 }
 
@@ -131,12 +134,70 @@ export function useOverview(data: FleetView, mode: FleetMode, enabled: boolean) 
   const poll = mode === 'drivers' ? 30_000 : filling === scope ? 4_000 : 15_000;
   const result = useData(path, poll, undefined, scope, false, read);
   return {
+    updates: reader.updates,
     data:
       path && !active.aborted && !result.error && result.data?.token === reader.token
         ? result.data.snapshot
         : undefined,
     error: result.error,
   };
+}
+
+// Refresh with successful overview reads, including a matching map cursor.
+// ETA, tote and task membership can change without changing a single marker.
+export function useStopPopup(
+  data: FleetView,
+  route: string,
+  assignment: number,
+  stop: string,
+  updates: EventTarget,
+  ready: boolean,
+) {
+  const { active, mapScope, updatedAt } = data;
+  const request = useMemo(() => {
+    if (!ready || !mapScope || updatedAt == null) return;
+    const query = new URLSearchParams({
+      view: 'stop',
+      route,
+      assignment: String(assignment),
+      scope: mapScope,
+      stop,
+    });
+    return { path: '/api/dsp/live-route-stops?' + query.toString(), active, updatedAt };
+  }, [ready, route, assignment, stop, mapScope, updatedAt, active]);
+  const [result, setResult] = useState<{ request: typeof request; popup: LiveStopPopup }>();
+  useEffect(() => {
+    if (!request || request.active.aborted) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([request.active, controller.signal]);
+    const clear = () => setResult(undefined);
+    let pending = false;
+    const load = async () => {
+      if (signal.aborted || pending || document.hidden || !navigator.onLine) return;
+      pending = true;
+      try {
+        const popup = await api<LiveStopPopup | null>(request.path, undefined, signal);
+        if (signal.aborted) return;
+        if (popup?.id === stop && popup.updatedAt === request.updatedAt)
+          setResult({ request, popup });
+        else clear();
+      } catch {
+        if (!signal.aborted) clear();
+      } finally {
+        pending = false;
+      }
+    };
+    request.active.addEventListener('abort', clear, { once: true });
+    const refresh = () => void load();
+    updates.addEventListener('refresh', refresh);
+    refresh();
+    return () => {
+      controller.abort();
+      request.active.removeEventListener('abort', clear);
+      updates.removeEventListener('refresh', refresh);
+    };
+  }, [request, updates, stop]);
+  return request && !active.aborted && result?.request === request ? result.popup : undefined;
 }
 
 export function useFleet() {

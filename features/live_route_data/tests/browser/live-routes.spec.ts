@@ -18,6 +18,7 @@ import type {
   LiveOverview,
   LiveRouteDetail,
   LiveRoutePatch,
+  LiveStopPopup,
   LiveRoutes,
   LiveUpdates,
 } from '../../api/index.js';
@@ -353,8 +354,51 @@ test('Issues retains untouched rows across polls and clears the old assignment b
     await r.fulfill({ json: { cursor: fleet.cursor, fleet, positions: [] } satisfies LiveUpdates });
   });
   const cursors: (string | null)[] = [];
+  const delayed = gate();
+  const popups: string[] = [];
   await page.route('**/api/dsp/live-route-stops?*', async (r) => {
     const query = new URL(r.request().url()).searchParams;
+    if (query.get('view') === 'stop') {
+      const route = query.get('route')!;
+      const at = n;
+      popups.push(route);
+      expect(query.get('stop')).toBe('stop');
+      expect(query.get('scope')).toBe('continuous');
+      expect(query.get('assignment')).toBe('1');
+      if (route === casey.id) await delayed.promise;
+      return r.fulfill({
+        json: {
+          id: 'stop',
+          number: 1,
+          updatedAt: at,
+          state: 'issue',
+          summary: {
+            count: 1,
+            locations: 1,
+            plannedAt: null,
+            expectedAt: null,
+            executedAt: null,
+            feet: null,
+            animal: false,
+          },
+          packages:
+            at === 2
+              ? []
+              : [
+                  {
+                    tracking: 'Selected-' + route,
+                    driverAid: null,
+                    status: 'issue',
+                    reason: 'OBJECT_MISSING',
+                    location: null,
+                    notes: [],
+                    accessCodes: ['1234'],
+                    tote: null,
+                  },
+                ],
+        } satisfies LiveStopPopup,
+      });
+    }
     if (query.get('view') !== 'issues')
       return r.fulfill({
         json: {
@@ -400,14 +444,139 @@ test('Issues retains untouched rows across polls and clears the old assignment b
   await map.getByRole('button', { name: /^Issues/ }).click();
   await expect(page.getByText('TBA002')).toBeVisible();
   await expect.poll(() => cursors).toEqual([null, 'issues-1']);
+  const list = page.getByRole('region', { name: 'Fleet issues' });
+  await list.getByText('TBA002').click();
+  await expect.poll(() => popups).toEqual([casey.id]);
+  await expect(map.getByText('Casey Lee')).toBeVisible();
+  // The two drivers have identical stop IDs. A late answer cannot cross assignments.
+  await list.getByText('TBA001').click();
+  const card = map.getByRole('region', { name: 'Stop 1' });
+  await expect(card.getByText('Selected-Alex Gray')).toBeVisible();
+  delayed.resolve();
+  await expect(card.getByText('Code 1234')).toBeVisible();
+  await expect(card.getByText('Selected-Casey Lee')).toHaveCount(0);
   changes[0]!.resolve();
   await expect(page.getByText('TBA002')).toHaveCount(0);
   await expect(page.getByText('TBA001')).toBeVisible();
+  await expect.poll(() => popups).toEqual([casey.id, alex.id, alex.id]);
+  await expect(card.getByText('1 package').filter({ visible: true })).toBeVisible();
+  await expect(card.getByText('Code 1234')).toHaveCount(0);
   changes[1]!.resolve();
   await expect.poll(() => cursors).toEqual([null, 'issues-1', 'issues-1', null]);
   await expect(page.getByText('TBA001')).toHaveCount(0);
+  await expect(card).toHaveCount(0);
   pending.resolve();
   await expect(page.getByText('TBA003')).toBeVisible();
+});
+
+test('All stops reads just the selected pin, refreshes unchanged pins and keeps a large stop usable', async ({
+  page,
+  dispatch,
+}) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.clock.install();
+  const alex = driver('Alex Gray', -116.39);
+  const fleet: LiveRoutes = {
+    fixture: false,
+    houseNumbersVersion: null,
+    updatedAt: 1,
+    cursor: '',
+    mapScope: 'today',
+    drivers: [alex],
+    timezone: 'America/Denver',
+    intervalSeconds: 60,
+  };
+  const stop = {
+    id: 'A&B/1',
+    number: 7,
+    address: 'Example St',
+    position: alex.position,
+    state: 'left' as const,
+    reason: null,
+  };
+  const reads: string[] = [];
+  await page.route('https://tiles.openfreemap.org/**', (r) => r.abort());
+  await page.route('**/api/dsp/live-routes', (r) => r.fulfill({ json: fleet }));
+  await page.route('**/api/dsp/live-route-stops?*', async (r) => {
+    const query = new URL(r.request().url()).searchParams;
+    const view = query.get('view')!;
+    if (view !== 'drivers') reads.push(view);
+    if (view === 'stop') {
+      expect(query.get('stop')).toBe(stop.id);
+      const count = reads.filter((v) => v === 'stop').length;
+      if (count === 3) return r.fulfill({ json: null });
+      return r.fulfill({
+        json: {
+          id: stop.id,
+          number: 7,
+          state: stop.state,
+          updatedAt: 1,
+          summary: {
+            count: 35,
+            locations: 1,
+            plannedAt: 1,
+            expectedAt: 2,
+            executedAt: null,
+            feet: null,
+            animal: false,
+          },
+          packages: Array.from({ length: 35 }, (_, i) => ({
+            tracking: 'TBA-' + (100 + i),
+            driverAid: String(100 + i),
+            status: 'pending',
+            reason: null,
+            location: null,
+            notes: [],
+            accessCodes: count === 2 ? ['5678'] : [],
+            tote: null,
+          })),
+        } satisfies LiveStopPopup,
+      });
+    }
+    const full = view === 'all' && !query.has('since');
+    if (view === 'all' && !full) expect(query.get('since')).toBe('points:same');
+    return r.fulfill({
+      json: {
+        updatedAt: 1,
+        cursor: 'same',
+        loaded: 1,
+        left: 1,
+        completed: 0,
+        issues: 0,
+        packageIssues: 0,
+        refreshing: false,
+        routes: full ? [{ id: alex.id, assignmentAt: 1, stops: [stop] }] : null,
+      } satisfies LiveOverview,
+    });
+  });
+  const map = await openMap(page, dispatch);
+  await map.getByRole('button', { name: /^All stops/ }).click();
+  await expect(map.getByText('Left 1')).toBeVisible();
+  const target = map.locator('.lr-map-target');
+  await expect(async () => {
+    await target.hover();
+    await expect(map.locator('.lr-tip-anchor', { hasText: 'Example St' })).toBeVisible({
+      timeout: 300,
+    });
+  }).toPass({ timeout: 5000 });
+  expect(reads).toEqual(['all']);
+  await target.click();
+  const card = map.getByRole('region', { name: 'Stop 7' });
+  await expect(card.getByText('Expected')).toBeVisible();
+  await expect(card.getByText('TBA-134')).not.toBeInViewport();
+  await card.getByText('TBA-134').scrollIntoViewIfNeeded();
+  await expect(card.getByText('TBA-134')).toBeInViewport();
+  const open = card.getByRole('button', { name: 'Open route' });
+  await expect(open).toBeInViewport();
+  await page.clock.fastForward(16_000);
+  await expect(card.getByText('Code 5678')).toHaveCount(1);
+  await page.clock.fastForward(16_000);
+  await expect(card.getByText('Code 5678')).toHaveCount(0);
+  await expect(card.getByText('TBA-134')).toHaveCount(0);
+  await expect(open).toBeInViewport();
+  await card.getByRole('button', { name: 'Close' }).click();
+  await page.clock.fastForward(16_000);
+  await expect.poll(() => reads).toEqual(['all', 'stop', 'all', 'stop', 'all', 'stop', 'all']);
 });
 
 test('a GPS update keeps the open route, then a failed wait recovers from a reassigned roster', async ({
@@ -829,7 +998,17 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await expect(pins.nth(1)).toContainText('TBA550000009062');
   await expect(pins.nth(1)).toContainText('TBA550000009063');
   await pins.first().click();
-  await expect(map.getByText(/CX101.*Stop 40/)).toBeVisible();
+  const popup = map.getByRole('region', { name: 'Stop 40' });
+  await expect(popup.getByText(/CX101/)).toBeVisible();
+  await expect(popup.getByText('Animal present')).toBeVisible();
+  await expect(popup.getByText('TBA550000007880')).toBeVisible();
+  await expect(popup.getByText(/ft$/)).toHaveAttribute('data-far', 'true');
+  await pins.nth(1).click();
+  const multi = map.getByRole('region', { name: 'Stop 46' });
+  await expect(multi.getByText('Code *1940#')).toHaveCount(1);
+  await expect(multi.getByText('TBA550000009063')).toBeVisible();
+  await expect(popup).toHaveCount(0);
+  await pins.first().click();
   expect(detailReads).toEqual([]);
   await map.getByRole('button', { name: 'Open route' }).click();
   const route = page.getByRole('region', { name: 'Driver stops' });
@@ -837,6 +1016,39 @@ test('fleet views use the shared stop index and open only the chosen issue', asy
   await map.getByRole('button', { name: 'Issues', exact: true }).click();
   await expect(pins).toHaveCount(3);
   await issues.getByRole('searchbox').clear();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 390, height: 884 });
+  const issue = issues.getByRole('button', { name: /TBA550000009062/ });
+  await issue.click();
+  await expect(multi.getByText('TBA550000009062')).toBeHidden();
+  await expect(multi.getByText('Code *1940#')).toBeInViewport({ ratio: 1 });
+  await expect(multi.getByRole('button', { name: 'Open route' })).toBeInViewport();
+  const top = (await multi.boundingBox())!.y;
+  const controls = (await tabs.boundingBox())!;
+  // Closing restores the hover tooltip at the same geographic position.
+  await multi.getByRole('button', { name: 'Close' }).click();
+  await issue.hover();
+  const pin = map.locator('.lr-tip-anchor', { hasText: '722 E Woodbury' });
+  await expect(pin).toBeVisible();
+  const bubble = (await pin.boundingBox())!;
+  expect(bubble.y).toBeGreaterThan(controls.y + controls.height);
+  expect(bubble.y + bubble.height).toBeLessThan(top);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await issues.getByRole('button', { name: /TBA550000007880/ }).click();
+  await expect(popup.getByText('Animal present')).toBeInViewport({ ratio: 1 });
+  await expect(popup.getByText(/ft$/)).toBeInViewport({ ratio: 1 });
+  await expect(popup.getByRole('button', { name: 'Open route' })).toBeInViewport({ ratio: 1 });
+  expect(await popup.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+    (await map.locator('.lr-credit').boundingBox())!.y,
+  );
+  await popup.getByRole('button', { name: 'Close' }).click();
+  await page.setViewportSize({ width: 568, height: 320 });
+  await issue.click();
+  await expect(multi.getByText('Code *1940#')).toBeInViewport({ ratio: 1 });
+  await expect(multi.getByRole('button', { name: 'Open route' })).toBeInViewport({ ratio: 1 });
+  const landscape = (await multi.boundingBox())!;
+  expect(landscape.x + landscape.width).toBeLessThan((await tabs.boundingBox())!.x);
+  await multi.getByRole('button', { name: 'Close' }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await reasons.getByRole('button', { name: 'More reasons' }).click();
   await reasons.getByRole('button', { name: /No secure location/i }).click();

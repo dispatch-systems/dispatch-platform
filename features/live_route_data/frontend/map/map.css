@@ -306,7 +306,7 @@
   border-radius: 50%;
   background: var(--lr-color);
 }
-.lr-map:has(.lr-reasons) {
+.lr-map:has(.lr-reasons, .lr-card-space) {
   container-type: size;
 }
 .lr-map-top:has(.lr-reason-panel) {
@@ -405,43 +405,6 @@
 }
 .lr-fleet .lr-stop-row[aria-pressed='true'] {
   background: var(--selection);
-}
-.lr-fleet-card {
-  position: absolute;
-  bottom: 32px;
-  left: 14px;
-  display: grid;
-  width: min(330px, calc(100% - 76px));
-  gap: 5px;
-  padding: 14px;
-  border-radius: 12px;
-  background: var(--card);
-  box-shadow: var(--lr-shadow);
-  font-size: 14px;
-  animation: lr-in 0.24s var(--lr-ease);
-  overflow-wrap: anywhere;
-  z-index: 2;
-}
-.lr-fleet-card small {
-  padding-right: 24px;
-}
-.lr-fleet-card span {
-  color: var(--lr-ink);
-  font-size: 12px;
-  font-weight: 600;
-}
-.lr-fleet-card button:first-child {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 32px;
-  height: 32px;
-}
-.lr-fleet-card button:last-child {
-  background: var(--selection);
-  padding: 8px;
-  margin-top: 4px;
-  border-radius: 8px;
 }
 .lr-legend,
 .lr-tools,
@@ -546,11 +509,6 @@
   .lr-stop-legend > span,
   .lr-stop-legend small {
     font-size: 11px;
-    gap: 3px;
-  }
-  .lr-fleet-card {
-    bottom: 24px;
-    padding: 9px;
     gap: 3px;
   }
   .lr-legend:not(.lr-stop-legend) button span {
