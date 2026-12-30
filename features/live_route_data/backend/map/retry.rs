@@ -1,6 +1,6 @@
-//! The DSP turn serializes probes. A successful list refresh can restore a
-//! session, but is not evidence that the itinerary or task service recovered.
-use super::{Code, Failure, cache::Enrichment, unavailable};
+//! The DSP turn serializes probes. List refreshes don't prove that the
+//! itinerary or task service recovered. Account admission stays in Cortex.
+use super::{Code, Failure, cache::Enrichment, routes::TaskDetailQuery, unavailable};
 use std::{
     hash::{BuildHasher, RandomState},
     sync::{Arc, Mutex, Weak},
@@ -15,12 +15,20 @@ pub(super) struct Protection {
 }
 
 #[derive(Default)]
-pub(super) struct Gate(Mutex<Failures>);
+pub(super) struct Gate(Mutex<State>);
+
+#[derive(Default)]
+struct State {
+    scheduled: Failures,
+    stops: Failures,
+    batches: Batches,
+}
 
 struct Retry {
     load: Weak<Enrichment>,
     attempts: u32,
     until: Instant,
+    skip: usize,
 }
 
 #[derive(Default)]
@@ -29,10 +37,7 @@ struct Failures {
     // Only distinct loads failing close together suggest a service outage.
     recent: Vec<(Weak<Enrichment>, Instant)>,
     pause: Option<Instant>,
-    // Only scheduled task lookups back off beyond the shared 15-second pause.
     probes: u32,
-    background: Option<Instant>,
-    batches: Batches,
 }
 
 #[derive(Default)]
@@ -41,148 +46,321 @@ struct Batches {
     tasks: u64,
     loads: Vec<Weak<Enrichment>>,
     recovered: u64,
+    stops: Meter,
+    background: Meter,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Batch {
-    Stop(usize),
-    Background(usize),
+#[derive(Default)]
+struct Meter {
+    items: u64,
+    elapsed_ms: u64,
+    blocked: u64,
+    // 1–12, 13–25 and 26–50 tasks, by outcome.
+    answered: [u64; 3],
+    failed: [u64; 3],
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Lane {
+    Stop,
+    Background,
+}
+
+impl State {
+    fn failures(&mut self, lane: Option<Lane>) -> &mut Failures {
+        if lane == Some(Lane::Stop) {
+            &mut self.stops
+        } else {
+            &mut self.scheduled
+        }
+    }
+}
+
+impl Batches {
+    fn meter(&mut self, lane: Lane) -> &mut Meter {
+        match lane {
+            Lane::Stop => &mut self.stops,
+            Lane::Background => &mut self.background,
+        }
+    }
+}
+
+const LIMIT: usize = 50;
+
+/// Each pass visits a task at most once. Only a disjoint slice of the
+/// original request can proceed after a transient error. Two such errors
+/// end the pass, even for a route with hundreds of parcels.
+pub(super) struct Pass<'a> {
+    gate: &'a Gate,
+    load: &'a Arc<Enrichment>,
+    lane: Lane,
+    remaining: &'a [TaskDetailQuery],
+    limit: usize,
+    failures: usize,
+}
+
+impl<'a> Pass<'a> {
+    pub(super) fn next(&mut self) -> Option<&'a [TaskDetailQuery]> {
+        let first = self.remaining.first()?;
+        // Cortex may omit taskType. Never mix pickups and deliveries.
+        let size = self
+            .remaining
+            .iter()
+            .take(self.limit)
+            .take_while(|q| q.task_type == first.task_type)
+            .count();
+        let (chunk, rest) = self.remaining.split_at(size);
+        self.remaining = rest;
+        Some(chunk)
+    }
+
+    pub(super) async fn read<T>(
+        &mut self,
+        size: usize,
+        request: impl Future<Output = Result<T, Failure>>,
+    ) -> Result<Option<T>, Failure> {
+        let result = self
+            .gate
+            .request(self.load, Some(self.lane), size, self.failures > 0, request)
+            .await;
+        match result {
+            Err(Failure::Unavailable(err)) if err.is(Code::ProviderUnavailable) => {
+                self.limit = (self.limit / 2).max(12);
+                self.failures += 1;
+                if self.failures >= 2 {
+                    self.remaining = &[];
+                }
+                Ok(None)
+            }
+            Err(Failure::Unavailable(err)) if err.is(super::UNAVAILABLE) => {
+                self.remaining = &[];
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
+    }
 }
 
 impl Gate {
     pub(super) fn counts(&self) -> dispatch_core::manifest::Counts {
         let b = std::mem::take(&mut self.0.lock().expect("Cortex retry").batches);
-        vec![
+        let mut counts = vec![
             ("task_batches_failed", b.failed),
             ("task_failed_batch_items", b.tasks),
             ("task_failed_loads", b.loads.len() as u64),
             ("task_loads_recovered", b.recovered),
-        ]
+        ];
+        let (s, b) = (b.stops, b.background);
+        counts.extend(
+            [
+                ("task_stop_items", s.items),
+                ("task_stop_ms", s.elapsed_ms),
+                ("task_stop_blocked", s.blocked),
+                ("task_stop_ok_1_12", s.answered[0]),
+                ("task_stop_ok_13_25", s.answered[1]),
+                ("task_stop_ok_26_50", s.answered[2]),
+                ("task_stop_failed_1_12", s.failed[0]),
+                ("task_stop_failed_13_25", s.failed[1]),
+                ("task_stop_failed_26_50", s.failed[2]),
+                ("task_bg_items", b.items),
+                ("task_bg_ms", b.elapsed_ms),
+                ("task_bg_blocked", b.blocked),
+                ("task_bg_ok_1_12", b.answered[0]),
+                ("task_bg_ok_13_25", b.answered[1]),
+                ("task_bg_ok_26_50", b.answered[2]),
+                ("task_bg_failed_1_12", b.failed[0]),
+                ("task_bg_failed_13_25", b.failed[1]),
+                ("task_bg_failed_26_50", b.failed[2]),
+            ]
+            .into_iter()
+            .filter(|&(_, value)| value > 0),
+        );
+        counts
+    }
+
+    pub(super) fn pass<'a>(
+        &'a self,
+        load: &'a Arc<Enrichment>,
+        lane: Lane,
+        queries: &'a mut [TaskDetailQuery],
+    ) -> Pass<'a> {
+        let mut limit = LIMIT;
+        let mut state = self.0.lock().expect("Cortex retry");
+        if !queries.is_empty()
+            && let Some(retry) = state.failures(Some(lane)).retry(&Arc::downgrade(load))
+        {
+            limit >>= (retry.attempts + 1).min(2);
+            // Don't strand the tail behind a persistently bad prefix. Only
+            // rotate the current, deduplicated list of unanswered tasks.
+            queries.rotate_left(retry.skip % queries.len());
+        }
+        Pass {
+            gate: self,
+            load,
+            lane,
+            remaining: queries,
+            limit,
+            failures: 0,
+        }
     }
 
     // During an outage probe a different eligible load first. Prefer untried
-    // loads, then the oldest failure. Break ties independently of list order
-    // so a cluster of bad routes can't hold up the rest of the fleet.
+    // loads, then the oldest failure. Break ties independently of list order.
     pub(super) fn next_batch<'a>(
         &self,
         mut eligible: impl Iterator<Item = &'a super::shape::Driver>,
     ) -> Option<&'a super::shape::Driver> {
         let state = self.0.lock().expect("Cortex retry");
-        let Some(pause) = state.pause else {
+        let Some(pause) = state.scheduled.pause else {
             return eligible.next();
         };
-        let now = Instant::now();
-        if now < pause || state.background.is_some_and(|at| now < at) {
+        if Instant::now() < pause {
             return None;
         }
         let ties = RandomState::new();
         eligible.min_by_key(|driver| {
-            let load = Arc::downgrade(&driver.enrichment);
-            let last = state.retries.iter().find(|r| r.load.ptr_eq(&load));
+            let last = state.scheduled.retry(&Arc::downgrade(&driver.enrichment));
             (last.map(|r| r.until), ties.hash_one(driver.id()))
         })
     }
 
-    // Check after acquiring the turn. Queued viewers share the first error,
-    // just as they share a successful read, without sharing caller authority.
     pub(super) async fn run<T>(
         &self,
         assignment: &Arc<Enrichment>,
         request: impl Future<Output = Result<T, Failure>>,
     ) -> Result<T, Failure> {
-        self.request(assignment, None, request).await
+        self.request(assignment, None, 0, false, request).await
     }
 
-    pub(super) async fn batch<T>(
+    // Check after acquiring the turn. Queued viewers share the first error,
+    // just as they share a successful read, without sharing caller authority.
+    pub(super) async fn request<T>(
         &self,
         assignment: &Arc<Enrichment>,
-        batch: Batch,
-        request: impl Future<Output = Result<T, Failure>>,
-    ) -> Result<T, Failure> {
-        self.request(assignment, Some(batch), request).await
-    }
-
-    async fn request<T>(
-        &self,
-        assignment: &Arc<Enrichment>,
-        batch: Option<Batch>,
+        lane: Option<Lane>,
+        size: usize,
+        continuation: bool,
         request: impl Future<Output = Result<T, Failure>>,
     ) -> Result<T, Failure> {
         let load = Arc::downgrade(assignment);
+        let start = Instant::now();
         {
             let mut state = self.0.lock().expect("Cortex retry");
-            if state.pause.is_some_and(|until| Instant::now() < until) {
-                return Err(Failure::Stopped(unavailable()));
-            }
-            state.retries.retain(|retry| retry.load.strong_count() > 0);
-            if state
+            let failures = state.failures(lane);
+            failures
                 .retries
-                .iter()
-                .any(|retry| retry.load.ptr_eq(&load) && retry.until > Instant::now())
-            {
-                return Err(Failure::Unavailable(unavailable()));
+                .retain(|retry| retry.load.strong_count() > 0);
+            let paused = failures.pause.is_some_and(|until| start < until);
+            if paused || (!continuation && failures.retry(&load).is_some_and(|r| start < r.until)) {
+                if let Some(lane) = lane {
+                    state.batches.meter(lane).blocked += 1;
+                }
+                return Err(if paused && lane != Some(Lane::Stop) {
+                    Failure::Stopped(unavailable())
+                } else {
+                    Failure::Unavailable(unavailable())
+                });
             }
         }
         let result = request.await;
         let mut state = self.0.lock().expect("Cortex retry");
-        match &result {
-            Ok(_) => {
-                if batch.is_some() && state.retries.iter().any(|r| r.load.ptr_eq(&load)) {
-                    state.batches.recovered += 1;
+        let provider_error =
+            matches!(&result, Err(Failure::Unavailable(e)) if e.is(Code::ProviderUnavailable));
+        if let Some(lane) = lane
+            && (result.is_ok() || provider_error)
+        {
+            let meter = state.batches.meter(lane);
+            meter.items += size as u64;
+            meter.elapsed_ms += start.elapsed().as_millis() as u64;
+            let bucket = usize::from(size > 12) + usize::from(size > 25);
+            if provider_error {
+                meter.failed[bucket] += 1;
+                let b = &mut state.batches;
+                b.failed += 1;
+                b.tasks += size as u64;
+                if !b.loads.iter().any(|l| l.ptr_eq(&load)) {
+                    b.loads.push(load.clone());
                 }
-                state.retries.retain(|retry| !retry.load.ptr_eq(&load));
-                state.resume();
+            } else {
+                meter.answered[bucket] += 1;
             }
-            Err(Failure::Unavailable(err)) if err.is(Code::ProviderUnavailable) => {
-                if let Some(Batch::Stop(size) | Batch::Background(size)) = batch {
-                    let b = &mut state.batches;
-                    b.failed += 1;
-                    b.tasks += size as u64;
-                    if !b.loads.iter().any(|l| l.ptr_eq(&load)) {
-                        b.loads.push(load.clone());
-                    }
-                }
-                let now = Instant::now();
-                let attempts = state
-                    .retries
-                    .iter()
-                    .position(|r| r.load.ptr_eq(&load))
-                    .map_or(0, |i| (state.retries.swap_remove(i).attempts + 1).min(4));
-                state.retries.push(Retry {
-                    load: load.clone(),
-                    attempts,
-                    until: now + Duration::from_secs((1 << attempts).min(15)),
-                });
-                state.recent.retain(|(prior, at)| {
-                    !prior.ptr_eq(&load) && now.duration_since(*at) < Duration::from_secs(30)
-                });
-                state.recent.push((load, now));
-                if state.pause.is_some() || state.recent.len() >= 3 {
-                    state.pause = Some(now + Duration::from_secs(15));
-                    if matches!(batch, Some(Batch::Background(_))) {
-                        state.probes = (state.probes + 1).min(5);
-                        let seconds = 30 << state.probes.saturating_sub(3);
-                        state.background = Some(now + Duration::from_secs(seconds));
-                    }
-                    return Err(Failure::Stopped(unavailable()));
-                }
+        }
+        if provider_error {
+            if state
+                .failures(lane)
+                .fail(load, size, lane == Some(Lane::Background))
+                && lane != Some(Lane::Stop)
+            {
+                return Err(Failure::Stopped(unavailable()));
             }
-            // A bad itinerary is a response from a working service.
-            Err(Failure::Invalid | Failure::Unavailable(_)) => {
-                state.resume();
+        } else if result.is_ok() {
+            // A disjoint answer is useful, but doesn't prove the failed slice
+            // recovered. Keep its delay and smaller size for the next turn.
+            let mut recovered = state.failures(lane).answered(&load, continuation);
+            if lane == Some(Lane::Stop) {
+                recovered |= state.scheduled.answered(&load, continuation);
             }
-            // Cancellation, sign-in, challenge and throttling have their own handling.
-            _ => {}
+            if lane.is_some() && recovered {
+                state.batches.recovered += 1;
+            }
+        } else if matches!(result, Err(Failure::Invalid | Failure::Unavailable(_))) {
+            state.failures(lane).resume();
         }
         result
     }
 }
 
 impl Failures {
+    fn retry(&self, load: &Weak<Enrichment>) -> Option<&Retry> {
+        self.retries.iter().find(|r| r.load.ptr_eq(load))
+    }
+
+    fn fail(&mut self, load: Weak<Enrichment>, size: usize, background: bool) -> bool {
+        let now = Instant::now();
+        let (attempts, skip) = self
+            .retries
+            .iter()
+            .position(|r| r.load.ptr_eq(&load))
+            .map_or((0, 0), |i| {
+                let previous = self.retries.swap_remove(i);
+                ((previous.attempts + 1).min(4), previous.skip)
+            });
+        self.retries.push(Retry {
+            load: load.clone(),
+            attempts,
+            skip: skip.saturating_add(size),
+            until: now + Duration::from_secs((1 << attempts).min(15)),
+        });
+        self.recent.retain(|(prior, at)| {
+            !prior.ptr_eq(&load) && now.duration_since(*at) < Duration::from_secs(30)
+        });
+        self.recent.push((load, now));
+        if self.pause.is_none() && self.recent.len() < 3 {
+            return false;
+        }
+        let seconds = if background {
+            self.probes = (self.probes + 1).min(5);
+            30 << self.probes.saturating_sub(3)
+        } else {
+            15
+        };
+        self.pause = Some(now + Duration::from_secs(seconds));
+        true
+    }
+
+    fn answered(&mut self, load: &Weak<Enrichment>, continuation: bool) -> bool {
+        self.resume();
+        if continuation {
+            return false;
+        }
+        let before = self.retries.len();
+        self.retries.retain(|r| !r.load.ptr_eq(load));
+        before != self.retries.len()
+    }
+
     fn resume(&mut self) {
         self.recent.clear();
         self.pause = None;
-        self.background = None;
         self.probes = 0;
     }
 }

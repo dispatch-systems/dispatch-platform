@@ -35,6 +35,7 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     assert!(!cache.confirmed(&tasks));
     let partial = cache.stop_details("stop", &tasks);
     assert_eq!(partial.parcels.len(), 1);
+    assert_eq!(partial.retry_after_ms, Some(30_000));
     assert_eq!(partial.parcels[0].id, "DROP_OFF");
     tokio::time::advance(std::time::Duration::from_secs(31)).await;
     // A new poll has no stop index, but this load still knows its unfinished batch.
@@ -62,6 +63,7 @@ async fn omitted_tasks_cool_down_then_retry_without_leaking_notes_between_pickup
     assert!(cache.health().iter().all(|(_, value)| *value == 0));
     let complete = cache.stop_details("stop", &tasks);
     assert_eq!(complete.parcels.len(), 2);
+    assert_eq!(complete.retry_after_ms, None);
     assert!(complete.parcels[1].access_codes.is_empty());
     assert_eq!(complete.parcels[1].tote.as_deref(), Some("Red 1"));
 }

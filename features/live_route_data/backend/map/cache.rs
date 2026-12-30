@@ -235,13 +235,14 @@ impl ShiftCache {
         let now = tokio::time::Instant::now();
         let mut out: Vec<_> = tasks
             .iter()
-            .filter_map(|task| task.query.clone())
+            .filter_map(|task| task.query.as_ref())
             .filter(|q| {
                 !guard
                     .parcels
-                    .get(q)
+                    .get(*q)
                     .is_some_and(|e| e.fetched || e.retry_at.is_some_and(|at| at > now))
             })
+            .cloned()
             .collect();
         out.sort_unstable_by(|a, b| (&a.task_type, &a.tr_id).cmp(&(&b.task_type, &b.tr_id)));
         out.dedup();
@@ -343,6 +344,7 @@ impl ShiftCache {
     ) -> LiveStopDetails {
         let guard = self.state.read().expect("shift cache");
         let extra = overflow.map(|cache| cache.state.read().expect("extra stop details"));
+        let mut retry_after_ms = None;
         let parcels = tasks
             .iter()
             .filter_map(|task| {
@@ -352,6 +354,10 @@ impl ShiftCache {
                     .get(query)
                     .or_else(|| extra.as_ref()?.parcels.get(query));
                 if !entry.is_some_and(|e| e.fetched) {
+                    if let Some(at) = entry.and_then(|e| e.retry_at) {
+                        let wait = at.saturating_duration_since(Instant::now()).as_millis() as u32;
+                        retry_after_ms = Some(wait.max(retry_after_ms.unwrap_or(0)));
+                    }
                     return None;
                 }
                 let tote = entry
@@ -379,6 +385,7 @@ impl ShiftCache {
         LiveStopDetails {
             stop_id: stop_id.to_owned(),
             parcels,
+            retry_after_ms,
         }
     }
 

@@ -1,6 +1,6 @@
 //! One scheduled and on-demand reader per DSP. Interactive requests always go first.
 use super::{
-    BG_STEP_DEADLINE, Day, READER, Roster, SWITCH, batches, cache, current, overview, shape,
+    BG_STEP_DEADLINE, Day, READER, Roster, SWITCH, cache, current, overview, retry, shape,
     unavailable, updates,
 };
 use dispatch_core::{
@@ -308,12 +308,17 @@ async fn snapshot_batches(
     check: &routes::Authority,
 ) -> SnapshotOutcome {
     let mut complete = true;
-    let queries = roster.shift.missing_queries(&undelivered);
+    let mut queries = roster.shift.missing_queries(&undelivered);
     let tracking_by_tr: HashMap<&str, &str> = undelivered
         .iter()
         .filter_map(|t| Some((t.query.as_ref()?.tr_id.as_str(), t.tracking.as_deref()?)))
         .collect();
-    for chunk in batches(&queries) {
+    let mut pass = roster.shift.protection.tasks.pass(
+        &driver.enrichment,
+        retry::Lane::Background,
+        &mut queries,
+    );
+    while let Some(chunk) = pass.next() {
         if day.interactive_waiters.load(Ordering::Acquire) > 0 || check().await.is_err() {
             return SnapshotOutcome::Stop;
         }
@@ -329,9 +334,8 @@ async fn snapshot_batches(
             let res = match bg_step(
                 day,
                 until,
-                roster.shift.protection.tasks.batch(
-                    &driver.enrichment,
-                    super::retry::Batch::Background(chunk.len()),
+                pass.read(
+                    chunk.len(),
                     native.read_task_details(&roster.scope, check, &rms_route_id, chunk, until),
                 ),
             )
@@ -342,7 +346,11 @@ async fn snapshot_batches(
                 BgStep::TimedOut => return SnapshotOutcome::Defer,
             };
             match res {
-                Ok(details) => details,
+                Ok(Some(details)) => details,
+                Ok(None) => {
+                    complete = false;
+                    continue;
+                }
                 Err(Failure::Stopped(err)) if err.is(Code::CaptchaRequired) => {
                     selected.native = None;
                     roster.clear_cache();

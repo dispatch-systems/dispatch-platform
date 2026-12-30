@@ -1072,6 +1072,15 @@ async fn the_map_caches_multiple_opened_routes_within_a_poll_and_clears_them_on_
 
 #[tokio::test]
 async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
+    stop_details_with_partial_reply(false).await;
+}
+
+#[tokio::test]
+async fn a_failed_delivery_lookup_still_returns_the_pickup_details_at_the_same_stop() {
+    stop_details_with_partial_reply(true).await;
+}
+
+async fn stop_details_with_partial_reply(fail_delivery: bool) {
     use dispatch_core::{
         accounts::{SessionLifetime, SignIn},
         foundation::{clock, config::Site},
@@ -1107,6 +1116,10 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
         json!("HIGH");
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["taskState"] = json!("YOU_ARE_NEXT");
     first_json["itineraryDetails"]["stops"][0]["tasks"][0]["executionStatus"] = json!("PENDING");
+    if fail_delivery {
+        // The delivery is requested separately and sorts before the pickup.
+        first_json["itineraryDetails"]["stops"][0]["tasks"][1]["taskType"] = json!("DROP_OFF");
+    }
     let before_delivery = first_json.to_string();
 
     // After delivery, Cortex clears bagName/containerName and marks task DELIVERED.
@@ -1135,17 +1148,20 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     let json_response =
         |body: &str| response(200, None, body).replace("text/html", "application/json");
     let lists = json_response(&list.to_string());
-    // Exact sequence: key, 2 list reads, itinerary (undelivered), 1 trDetails POST, then
-    // itinerary (delivered after next poll). Repeat stop_details hits shift cache with 0 calls.
-    let (session, server) = stand_in(vec![
+    let mut replies = vec![
         response(200, None, key),
         lists.clone(),
         lists,
         json_response(&before_delivery),
-        json_response(&tr_details_body),
-        json_response(&after_delivery),
-    ])
-    .await;
+    ];
+    if fail_delivery {
+        replies.push(response(500, None, ""));
+    }
+    replies.push(json_response(&tr_details_body));
+    if !fail_delivery {
+        replies.push(json_response(&after_delivery));
+    }
+    let (session, server) = stand_in(replies).await;
     store.config.fixture_url = Some(session.origin.clone());
     let state = State::new(store.config.clone()).unwrap();
     let raw = state
@@ -1209,7 +1225,7 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     assert!(stop.packages[0].animal);
     assert!(!stop.packages[0].details_loaded);
 
-    // First expand calls POST /operations/execution/api/tasks/trDetails once.
+    // First expand calls trDetails once per task type.
     let fetched = map::stop_details(
         &state,
         access,
@@ -1220,7 +1236,8 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     )
     .await
     .unwrap();
-    assert_eq!(fetched.parcels.len(), 1, "Cortex omitted the second task");
+    assert_eq!(fetched.parcels.len(), 1, "Only the pickup was answered");
+    assert!(fetched.retry_after_ms.is_some());
     assert_eq!(fetched.parcels[0].tote.as_deref(), Some("Yellow 427"));
     assert_eq!(
         fetched.parcels[0].notes,
@@ -1228,13 +1245,18 @@ async fn stop_details_caches_tr_details_and_preserves_tote_after_delivery() {
     );
     assert_eq!(fetched.parcels[0].access_codes, vec!["#4482"]);
 
-    // Second expand within the omission cooldown makes zero calls.
+    // The cached route also has the successful part.
     let opened = map::detail(&state, access, member.clone(), route_id.clone(), None, None)
         .await
         .unwrap();
     assert_ne!(opened.cursor, unhydrated);
     assert!(opened.stops[0].packages[0].details_loaded);
     assert!(!opened.stops[0].packages[1].details_loaded);
+    if fail_delivery {
+        server.await.unwrap();
+        return;
+    }
+    // Second expand within the omission cooldown makes zero calls.
     let cached = map::stop_details(
         &state,
         access,

@@ -356,7 +356,7 @@ async fn continuous_maps_share_only_visible_changes_and_reset_when_a_load_expire
 
 #[tokio::test(start_paused = true)]
 async fn failed_task_probes_leave_a_turn_for_the_rest_of_the_fleet() {
-    use crate::backend::map::retry::Batch;
+    use crate::backend::map::retry::Lane;
     use dispatch_core::Error;
     use routes::Failure;
 
@@ -375,7 +375,7 @@ async fn failed_task_probes_leave_a_turn_for_the_rest_of_the_fleet() {
         while let Some(Work::Totes(driver)) = index.work(&drivers, None, Some(&shift)) {
             let load = &driver.enrichment;
             let answer = gate
-                .batch(load, Batch::Background(10), async {
+                .request(load, Some(Lane::Background), 10, false, async {
                     if matches!(driver.id(), "route-0" | "route-1" | "route-2") {
                         return Err(Failure::Unavailable(Error::new(
                             "provider_unavailable",
@@ -405,7 +405,7 @@ async fn failed_task_probes_leave_a_turn_for_the_rest_of_the_fleet() {
 
 #[tokio::test(start_paused = true)]
 async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks() {
-    use crate::backend::map::{RouteTaskIndex, retry::Batch};
+    use crate::backend::map::{RouteTaskIndex, retry::Lane};
     use dispatch_core::Error;
     let (lists, mut detail) = fleet(3);
     let mut drivers = shape::drivers(&lists).0;
@@ -414,12 +414,18 @@ async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks(
     let gate = &shift.protection.tasks;
     for driver in &drivers {
         let _ = gate
-            .batch(&driver.enrichment, Batch::Background(2), async {
-                Err::<(), _>(routes::Failure::Unavailable(Error::new(
-                    "provider_unavailable",
-                    502,
-                )))
-            })
+            .request(
+                &driver.enrichment,
+                Some(Lane::Background),
+                2,
+                false,
+                async {
+                    Err::<(), _>(routes::Failure::Unavailable(Error::new(
+                        "provider_unavailable",
+                        502,
+                    )))
+                },
+            )
             .await;
     }
     let task = |id: &str, delivered| shape::StopTaskRef {
@@ -469,7 +475,7 @@ async fn a_fresh_open_during_backoff_keeps_only_still_assigned_unanswered_tasks(
 
 #[tokio::test(start_paused = true)]
 async fn a_task_outage_limits_background_work_but_a_stop_can_restore_it() {
-    use crate::backend::map::retry::Batch;
+    use crate::backend::map::retry::Lane;
     use dispatch_core::Error;
     use routes::Failure;
 
@@ -483,13 +489,19 @@ async fn a_task_outage_limits_background_work_but_a_stop_can_restore_it() {
             gate.next_batch(drivers.iter().filter(|d| d.enrichment.due(d.readiness)))
         {
             let result = gate
-                .batch(&driver.enrichment, Batch::Background(100), async {
-                    calls += 1;
-                    Err::<(), _>(Failure::Unavailable(Error::new(
-                        "provider_unavailable",
-                        502,
-                    )))
-                })
+                .request(
+                    &driver.enrichment,
+                    Some(Lane::Background),
+                    50,
+                    false,
+                    async {
+                        calls += 1;
+                        Err::<(), _>(Failure::Unavailable(Error::new(
+                            "provider_unavailable",
+                            502,
+                        )))
+                    },
+                )
                 .await;
             if matches!(result, Err(Failure::Stopped(_))) {
                 break;
@@ -502,9 +514,11 @@ async fn a_task_outage_limits_background_work_but_a_stop_can_restore_it() {
     assert!(gate.next_batch(drivers.iter()).is_none());
     let first: HashMap<_, _> = gate.counts().into_iter().collect();
     assert_eq!(first["task_batches_failed"], 35);
-    gate.batch(&drivers[0].enrichment, Batch::Stop(1), async { Ok(()) })
-        .await
-        .unwrap();
+    gate.request(&drivers[0].enrichment, Some(Lane::Stop), 1, false, async {
+        Ok(())
+    })
+    .await
+    .unwrap();
     assert!(gate.next_batch(drivers.iter()).is_some());
     let recovered: HashMap<_, _> = gate.counts().into_iter().collect();
     assert_eq!(recovered["task_loads_recovered"], 1);

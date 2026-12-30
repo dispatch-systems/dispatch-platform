@@ -58,3 +58,153 @@ async fn an_outage_stops_a_scan_until_one_probe_recovers_only_that_service() {
         gate.run(load, async { Ok(()) }).await.unwrap();
     }
 }
+
+fn queries(count: usize) -> Vec<TaskDetailQuery> {
+    (0..count)
+        .map(|index| TaskDetailQuery {
+            tr_id: format!("{index:03}"),
+            task_type: "DROP_OFF".into(),
+        })
+        .collect()
+}
+
+fn outage() -> Failure {
+    Failure::Unavailable(Error::new(Code::ProviderUnavailable, 502))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_background_outage_does_not_block_a_stop_or_override_its_own_retry_timer() {
+    let gate = Gate::default();
+    let loads = [Arc::default(), Arc::default(), Arc::default()];
+    for load in &loads {
+        let mut tasks = queries(50);
+        let mut pass = gate.pass(load, Lane::Background, &mut tasks);
+        let chunk = pass.next().unwrap();
+        let _ = pass
+            .read(chunk.len(), async { Err::<(), _>(outage()) })
+            .await;
+    }
+    let mut stop = queries(1);
+    let mut open = gate.pass(&loads[0], Lane::Stop, &mut stop);
+    let request = open.next().unwrap();
+    assert_eq!(
+        open.read(request.len(), async { Ok(42) }).await.unwrap(),
+        Some(42)
+    );
+
+    // Other viewers of the same stop still coalesce a real interactive failure.
+    let attempts = Cell::new(0);
+    for _ in 0..10 {
+        let mut open = gate.pass(&loads[0], Lane::Stop, &mut stop);
+        let request = open.next().unwrap();
+        assert!(
+            open.read(request.len(), async {
+                attempts.set(attempts.get() + 1);
+                Err::<(), _>(outage())
+            })
+            .await
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(attempts.get(), 1);
+    let counts: std::collections::HashMap<_, _> = gate.counts().into_iter().collect();
+    assert_eq!(counts["task_bg_failed_26_50"], 3);
+    assert_eq!(counts["task_stop_ok_1_12"], 1);
+    assert_eq!(counts["task_stop_failed_1_12"], 1);
+    assert_eq!(counts["task_stop_blocked"], 9);
+    assert_eq!(counts["task_stop_items"], 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_bad_batch_leaves_other_parcels_usable_and_only_the_failed_slice_to_retry() {
+    use super::super::{ShiftCache, shape::StopTaskRef};
+    use dispatch_cortex::routes::TaskDetail;
+    use std::collections::HashMap;
+    let cache = ShiftCache::default();
+    let gate = &cache.protection.tasks;
+    let load = Arc::default();
+    let mut tasks = queries(119);
+    tasks.push(TaskDetailQuery {
+        tr_id: "000".into(),
+        task_type: "PICK_UP".into(),
+    });
+    let tasks: Vec<_> = tasks
+        .into_iter()
+        .map(|query| StopTaskRef {
+            parcel_id: format!("{}-{}", query.task_type, query.tr_id),
+            query: Some(query),
+            tracking: None,
+            delivered: false,
+        })
+        .collect();
+    let mut sent = vec![];
+    for turn in 0..2 {
+        let mut todo = cache.missing_queries(&tasks);
+        let mut pass = gate.pass(&load, Lane::Background, &mut todo);
+        while let Some(chunk) = pass.next() {
+            assert!(chunk.iter().all(|q| q.task_type == chunk[0].task_type));
+            let answer = pass
+                .read(chunk.len(), async {
+                    sent.push(chunk.len());
+                    if sent.len() == 1 {
+                        return Err(outage());
+                    }
+                    Ok(chunk
+                        .iter()
+                        .map(|q| TaskDetail {
+                            tr_id: q.tr_id.clone(),
+                            ..Default::default()
+                        })
+                        .collect::<Vec<_>>())
+                })
+                .await
+                .unwrap();
+            if let Some(details) = answer {
+                assert!(cache.record_details(chunk, &details, &HashMap::new()));
+            }
+        }
+        if turn == 0 {
+            let partial = cache.stop_details("stop", &tasks);
+            assert_eq!(partial.parcels.len(), 70);
+            assert_eq!(cache.missing_queries(&tasks), queries(50));
+            tokio::time::advance(Duration::from_secs(1)).await;
+        }
+    }
+    assert_eq!(sent, [50, 25, 25, 19, 1, 25, 25]);
+    assert!(cache.confirmed(&tasks));
+    let counts: HashMap<_, _> = gate.counts().into_iter().collect();
+    assert_eq!(counts["task_bg_items"], 170);
+    assert_eq!(counts["task_bg_ok_13_25"], 5);
+    assert_eq!(counts["task_loads_recovered"], 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_failures_bound_work_rotate_past_bad_tasks_and_respect_throttling() {
+    let gate = Gate::default();
+    let load = Arc::default();
+    let mut tasks = queries(300);
+    let mut pass = gate.pass(&load, Lane::Background, &mut tasks);
+    let mut sent = vec![];
+    while let Some(chunk) = pass.next() {
+        let _ = pass
+            .read(chunk.len(), async {
+                sent.push(chunk.len());
+                Err::<(), _>(outage())
+            })
+            .await
+            .unwrap();
+    }
+    assert_eq!(sent, [50, 25]);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let mut pass = gate.pass(&load, Lane::Background, &mut tasks);
+    let next = pass.next().unwrap();
+    assert_eq!(next[0].tr_id, "075");
+    assert_eq!(next.len(), 12);
+    let result = pass
+        .read(next.len(), async {
+            Err::<(), _>(Failure::Throttled(Error::new("throttled", 429)))
+        })
+        .await;
+    assert!(matches!(result, Err(Failure::Throttled(_))));
+}
