@@ -249,3 +249,44 @@ async fn a_stalled_lookup_leaves_time_for_the_final_access_check_and_stops_new_r
     assert!(result.is_none());
     assert!(queued.next().is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn admission_expiry_keeps_earlier_answers_but_access_failures_still_stop_the_read() {
+    let gate = Gate::default();
+    let load = Arc::default();
+    for code in [
+        Code::ProviderUnavailable,
+        Code::PermissionDenied,
+        Code::CaptchaRequired,
+        Code::RateLimited,
+    ] {
+        let mut tasks = queries(120);
+        let mut pass = gate.pass(&load, Lane::Stop, &mut tasks);
+        let until = Instant::now() + super::super::DEADLINE;
+        let first = pass.next().unwrap();
+        let ready = pass
+            .read_stop(first.len(), until, |_| async { Ok(first.len()) })
+            .await
+            .unwrap();
+        assert_eq!(ready, Some(50));
+        let second = pass.next().unwrap();
+        let result = pass
+            .read_stop(second.len(), until, |deadline| async move {
+                // Both the admission result and the timeout are ready on the same poll.
+                tokio::time::sleep_until(deadline).await;
+                if code == Code::RateLimited {
+                    return Err::<(), _>(Failure::Throttled(Error::new(code, 429)));
+                }
+                Err(Failure::Stopped(Error::new(code, 503)))
+            })
+            .await;
+        match code {
+            Code::ProviderUnavailable => {
+                assert!(matches!(result, Ok(None)));
+                assert!(pass.next().is_none());
+            }
+            Code::RateLimited => assert!(matches!(result, Err(Failure::Throttled(_)))),
+            _ => assert!(matches!(result, Err(Failure::Stopped(error)) if error.is(code))),
+        }
+    }
+}

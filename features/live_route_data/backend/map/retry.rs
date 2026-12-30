@@ -132,10 +132,15 @@ impl<'a> Pass<'a> {
         F: Future<Output = Result<T, Failure>>,
     {
         let deadline = until - Duration::from_secs(1);
-        if Instant::now() < deadline
-            && let Ok(result) = timeout_at(deadline, self.read(size, request(deadline))).await
-        {
-            return result;
+        if Instant::now() < deadline {
+            match timeout_at(deadline, self.read(size, request(deadline))).await {
+                // Native admission checks its deadline after checking authority.
+                // Its expiry can win the race with our timer on the same poll.
+                Ok(Err(Failure::Stopped(error)))
+                    if error.is(Code::ProviderUnavailable) && Instant::now() >= deadline => {}
+                Ok(result) => return result,
+                Err(_) => {}
+            }
         }
         self.remaining = &[];
         Ok(None)
