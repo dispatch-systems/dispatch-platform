@@ -881,6 +881,20 @@ async function stopCenter(
   num: number,
 ) {
   const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
+  // The first and last rows stay mounted even across a full-list jump.
+  // Finish the virtual scroll before moving the pointer onto the new window.
+  await row.scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      list.locator('.lr-stops').evaluate((scroller) => {
+        const view = scroller.getBoundingClientRect();
+        return Array.from(scroller.querySelectorAll(':scope > [aria-hidden]')).every((gap) => {
+          const box = gap.getBoundingClientRect();
+          return box.bottom <= view.top || box.top >= view.bottom;
+        });
+      }),
+    )
+    .toBe(true);
   await row.hover();
   const box = (await map
     .locator('.lr-tip-anchor', { hasText: new RegExp(`^${num} ·`) })
