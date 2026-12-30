@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search, X } from 'lucide-
 import { useUpdateState } from '../../../../../core/shell/frontend/runtime/navigation-state.js';
 import { DataState, Empty, SortHeader } from '../../../../../core/shell/frontend/ui/index.js';
 import { time, timeOfDay } from '../../../../../core/shell/frontend/lib/format.js';
+import { dateFormatter } from '../../../../../core/shell/frontend/lib/date-format.js';
 import { localDate } from '../../../../../core/shell/frontend/lib/day.js';
 import type { WorkHours } from '../../../api/index.js';
 import { useWorkHours } from '../../../api/client.js';
@@ -58,10 +59,24 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
   const search = useDeferredValue(query?.trim().toLowerCase() ?? '');
   const minute = useSyncExternalStore(subscribe, currentMinute);
   const all = everyone || !data.scheduleAvailable;
-  const rows = useMemo(
-    () => data.drivers.map((d) => project(d, plan, minute)),
-    [data, plan, minute],
+  // Keep settled and planned rows referentially stable when the active clocks tick.
+  const base = useMemo(
+    () => data.drivers.map((d) => (d.runningSince === null ? project(d, plan, 0) : d)),
+    [data, plan],
   );
+  const rows = useMemo(
+    () => base.map((row) => ('driver' in row ? row : project(row, plan, minute))),
+    [base, plan, minute],
+  );
+  const [hour, min] = dateFormatter('en-GB', {
+    timeZone: timezone,
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+    .format(minute * 60000)
+    .split(':');
+  const localMinute = Number(hour) * 60 + Number(min);
   const scheduled = rows.filter((r) => r.scheduled).length;
   const visible = useMemo(
     () =>
@@ -207,6 +222,9 @@ function DailyList({ data, timezone }: { data: WorkHours; timezone: string }) {
                 row={row}
                 date={data.date}
                 group={plan.group}
+                checkStart={
+                  row.driver.clockIn === null && row.due !== null && row.due <= localMinute
+                }
                 expanded={open === row.driver.id}
                 toggle={toggle}
                 setStart={setStart}

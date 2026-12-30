@@ -5,9 +5,9 @@ use super::punches::{
     assessment::{WorkState, paycom_day, segments},
     daily_sources,
 };
-use crate::api::{
-    types::Timecard,
-    work_hours::{WorkAssignment, WorkDriver, WorkHours, WorkIssue},
+use crate::{
+    api::work_hours::{WorkAssignment, WorkDriver, WorkHours, WorkIssue},
+    backend::settings::{Listing, ROSTER, driver_departments},
 };
 use dispatch_core::{
     Result,
@@ -117,23 +117,32 @@ pub(crate) fn read(
     }
     // A build without a directory, or a new employee not matched yet, can still show
     // the Paycom roster. Never list a merged driver's earlier employee IDs separately.
-    let roster = super::punches::employees::roster(db, dsp)?.page("", 0, None, false, Some(true));
-    let departments = super::settings::driver_departments(db, dsp)?;
-    for employee in roster.employees {
-        if everyone
-            .holding(dispatch_paycom::SOURCE, &employee.code)
-            .is_none()
+    let listing: Listing = dispatch_core::settings::read(db, dsp, &ROSTER)?;
+    let departments = driver_departments(db, dsp)?;
+    let payroll = db.collector(dsp, dispatch_paycom::PROVIDER)?;
+    for (code, name, department, station) in payroll.query_as::<(String, String, String, String)>(
+        "SELECT code,name,department,station FROM employees WHERE active=1 \
+         AND publication_id=(SELECT id FROM publications WHERE active=1)",
+        [],
+    )? {
+        if everyone.holding(dispatch_paycom::SOURCE, &code).is_none()
+            && listing.lists(&department, &station)
             && departments
                 .as_ref()
-                .is_none_or(|list| list.contains(&employee.department))
+                .is_none_or(|list| list.contains(&department))
         {
-            let id = format!("employee:{}", employee.code);
+            let id = format!("employee:{code}");
             drivers.insert(
                 id.clone(),
-                Driver::new(id, employee.name, vec![employee.code]),
+                Driver::new(
+                    id,
+                    dispatch_core::foundation::names::display(&name),
+                    vec![code],
+                ),
             );
         }
     }
+    drop(payroll);
     let mut schedule_available = false;
     if schedules
         && let Some(reader) = shifts::for_dsp(db, dsp)?
@@ -144,7 +153,7 @@ pub(crate) fn read(
     }
 
     let from = (today - 6.days()).to_string();
-    let sources = daily_sources(db, dsp, &from, &date, None, DailyRead::WithRoster)?;
+    let sources = daily_sources(db, dsp, &from, &date, None, DailyRead::WorkHours)?;
     let collected_at = sources
         .get(&date)
         .and_then(|source| source.collected_at.clone());
@@ -194,11 +203,15 @@ fn work_on(
     let mut covered = false;
     let mut invalid = false;
     for code in &driver.codes {
-        let overlay = source.row_reads.get(code).and_then(|at| read_day(at, zone));
-        let reached = overlay.as_deref().or(published);
-        if !source.roster.contains_key(code) && !source.rows.contains_key(code) {
+        let entry = source.work.remove(code);
+        if entry.is_none() && !source.roster.contains_key(code) {
             continue;
         }
+        let overlay = entry
+            .as_ref()
+            .and_then(|(_, at)| at.as_deref())
+            .and_then(|at| read_day(at, zone));
+        let reached = overlay.as_deref().or(published);
         if !today && reached.is_none_or(|at| at <= date) {
             // A previous pay period can end with a still-partial day. A refresh for
             // another employee is not evidence that this employee's day is complete.
@@ -207,10 +220,9 @@ fn work_on(
             continue;
         }
         covered = true;
-        let Some(value) = source.rows.remove(code) else {
+        let Some((card, _)) = entry else {
             continue;
         };
-        let card = serde_json::from_value::<Timecard>(value)?;
         let day = paycom_day(&card.status, &card.punches);
         if today && let Some(start) = &day.in_day {
             if row.clock_in.is_some() {

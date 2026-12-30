@@ -46,7 +46,7 @@ function Status({ row }: { row: Projection }) {
   return null;
 }
 
-function Deadline({ row }: { row: Projection }) {
+function Deadline({ row, checkStart }: { row: Projection; checkStart: boolean }) {
   const { driver, done, blocked, active, due, remaining } = row;
   if (driver.issue) return <span className="wh-risk">Review</span>;
   if (done)
@@ -63,6 +63,7 @@ function Deadline({ row }: { row: Projection }) {
   return (
     <>
       <strong className={row.shortfall ? 'wh-risk' : undefined}>{clock(due)}</strong>
+      {checkStart && <small className="wh-risk">Check start</small>}
       {active && <small>{duration(remaining)} left</small>}
       {!active && driver.clockIn !== null && <small>On break</small>}
     </>
@@ -121,6 +122,7 @@ export const DriverRow = memo(function DriverRow({
   row,
   date,
   group,
+  checkStart,
   expanded,
   toggle,
   setStart,
@@ -128,6 +130,7 @@ export const DriverRow = memo(function DriverRow({
   row: Projection;
   date: string;
   group: number | null;
+  checkStart: boolean;
   expanded: boolean;
   toggle: (id: string) => void;
   setStart: (id: string, value: number | null) => void;
@@ -183,7 +186,7 @@ export const DriverRow = memo(function DriverRow({
           {shortfall > 0 && <small className="wh-risk">{duration(shortfall)} short</small>}
         </td>
         <td className="wh-due">
-          <Deadline row={row} />
+          <Deadline row={row} checkStart={checkStart} />
         </td>
       </tr>
       {expanded && <Breakdown row={row} date={date} />}

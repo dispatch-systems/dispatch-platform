@@ -87,6 +87,8 @@
   min-height: 34px;
 }
 .wh-sort {
+  flex-direction: row;
+  white-space: nowrap;
   position: relative;
   gap: 7px;
   font-size: 13px;
@@ -376,8 +378,13 @@
   .wh-track {
     width: 72px;
   }
+  .wh-title {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
   .wh-title .wh-read {
-    display: none;
+    flex-basis: 100%;
+    font-size: 11px;
   }
   .wh-due strong {
     font-size: 15px;
@@ -456,6 +463,9 @@
     gap: 4px;
   }
   .wh-title {
+    display: block;
+  }
+  .wh-title .wh-read {
     display: block;
   }
   .wh-date {
@@ -613,11 +623,11 @@
     gap: 3px;
   }
   .wh-plan,
-  .wh-name .wh-plain,
-  .wh-table th,
-  .wh-driver small,
-  .wh-driver td.wh-total {
-    font-size: 10px;
+  .wh-table th {
+    font-size: 10.5px;
+  }
+  .wh-name .wh-plain {
+    font-size: 11.5px;
   }
   .wh-editor button.wh-start {
     font-size: 10.5px;
@@ -626,7 +636,7 @@
   .wh-capacity strong,
   .wh-due strong,
   .wh-table td {
-    font-size: 11px;
+    font-size: 12px;
   }
   .wh-start-cell .wh-panel {
     transform: translateX(55%);

@@ -21,7 +21,7 @@ import { HostedTab, OpenPage, usePageTabs } from '../../../core/shell/frontend/r
 import { settingsPage } from '../../../core/shell/frontend/runtime/slots.js';
 import { can } from '../../../core/shell/frontend/runtime/permissions.js';
 import { prefetchRouteData } from '../../../core/shell/frontend/runtime/route-prefetch.js';
-import { prefetchTimecardTab } from './prefetch.js';
+import { isTimecardDataReady, prefetchTimecardTab } from './prefetch.js';
 import { usePaycomDate } from './DateControls.js';
 import {
   navigate,
@@ -67,7 +67,7 @@ export function preloadTimecardPage(view: DspView) {
 
 /** Whether the selected tab has been drawn: one never drawn may still wait for its code. */
 export function isTimecardPageReady(view: DspView) {
-  return committedTabs.has(selectedTimecardTab(view) ?? 'timecards');
+  return committedTabs.has(selectedTimecardTab(view) ?? 'timecards') && isTimecardDataReady(view);
 }
 
 export function PaycomPage({ view }: { view: DspView }) {

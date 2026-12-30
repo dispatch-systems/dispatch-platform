@@ -58,6 +58,29 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
     assert_eq!(open.deadline, Some(18 * 60 + 47));
     assert!(open.running_since.is_some());
 
+    // The first live IN DAY must take over before the whole collection publishes.
+    {
+        use dispatch_paycom::PaycomStore;
+        testing::ready_connection(&db, &dsp, dispatch_paycom::PROVIDER)?;
+        db.enqueue_timecards(&dsp, None, "hours-live")?;
+        let job = db.claim_job("worker", |_, _| true)?.unwrap();
+        let employee = &current["employees"][0];
+        db.start_live(
+            &job.id,
+            "worker",
+            &json!({
+                "from":current["from"],"to":current["to"],"roster":[employee]
+            }),
+        )?;
+        db.stage_paycom(&job.id, "worker", employee, &[json!({
+            "employeeCode":"E001","date":"2026-09-20","hours":0,
+            "status":"Missing punch","punches":[{"in":"09:02","inKind":"IN DAY","out":null,"outKind":null,"hours":null}]
+        })])?;
+        let staged = driver(fetch()?);
+        assert_eq!(staged.clock_in, Some(542));
+        assert_eq!(staged.deadline, Some(18 * 60 + 2));
+    }
+
     let last = previous["timecards"]
         .as_array_mut()
         .unwrap()
