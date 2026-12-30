@@ -710,6 +710,11 @@ async function stopCenter(
   num: number,
 ) {
   const row = list.getByRole('button', { name: new RegExp(`^${num} `) });
+  // A long jump recycles rows under a stationary pointer. Leave the scrolling
+  // list first, then enter the target once it is in view to open its tooltip.
+  await list.getByRole('searchbox', { name: 'Search stops' }).hover();
+  await row.scrollIntoViewIfNeeded();
+  await expect(row).toBeInViewport();
   await row.hover();
   const box = (await map
     .locator('.lr-tip-anchor', { hasText: new RegExp(`^${num} ·`) })
