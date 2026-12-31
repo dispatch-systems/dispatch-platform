@@ -58,6 +58,33 @@ fn route_pace_tracks_the_route_plan_even_when_the_itinerary_says_behind() {
 }
 
 #[test]
+fn a_completed_route_discards_its_last_active_risk_and_plan() {
+    for status in ["COMPLETE", "COMPLETED"] {
+        let mut lists = route_lists();
+        let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+        route["routeStatus"] = json!(status);
+        route["progressStatus"] = json!("ON_TIME");
+        let (roster, _) = drivers(&lists);
+        let pace = &roster[0].shown.primary;
+        assert_eq!(pace.pace.as_deref(), Some("COMPLETE"));
+        assert_eq!((pace.delta, pace.planned), (None, None));
+    }
+}
+
+#[test]
+fn a_confirmed_route_without_risk_is_distinct_from_an_unconfirmed_assignment() {
+    let mut lists = route_lists();
+    let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+    route["progressStatus"] = Value::Null;
+    route["routeDeliveryProgress"] = Value::Null;
+    let (roster, _) = drivers(&lists);
+    let pace = &roster[0].shown.primary;
+    assert_eq!(pace.pace.as_deref(), Some("UNKNOWN"));
+    assert_eq!(pace.route.as_deref(), Some("R1"));
+    assert_eq!((pace.delta, pace.planned), (None, None));
+}
+
+#[test]
 fn helpers_share_the_route_gap_but_keep_their_own_counts_and_primary_route() {
     let mut lists = route_lists();
     lists.summaries["itinerarySummaries"]

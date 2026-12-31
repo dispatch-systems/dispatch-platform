@@ -184,6 +184,20 @@ test('a shared route counts once and filtering shows the matching pace on every 
   assert.deepEqual(paceGroups(drivers, '', 'risk').visible, [helper]);
 });
 
+test('No pace counts a confirmed shared route once and unverified drivers separately', () => {
+  const shared = { route: 'CX8', pace: 'UNKNOWN', delta: null, planned: null };
+  const first = { ...driver, ...shared };
+  const helper = { ...driver, id: 'two', route: 'CX9', assists: [shared] };
+  const unmatched = { ...first, id: 'three', pace: null };
+  const { visible, counts } = paceGroups([first, helper, unmatched], '', 'unknown');
+  assert.equal(counts.get('unknown'), 2);
+  assert.deepEqual(
+    visible.map((d) => d.id),
+    ['one', 'two', 'three'],
+  );
+  assert.ok(visible.every((d) => d.route === 'CX8' && paceLabel(d) === 'No pace'));
+});
+
 test('only usable coordinates can place a driver', () => {
   assert.equal(valid(null), false);
   assert.equal(valid({ latitude: 0, longitude: 0 }), false);

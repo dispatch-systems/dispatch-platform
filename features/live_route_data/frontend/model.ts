@@ -342,7 +342,8 @@ export function paceGroups(drivers: LiveDriver[], query: string, selected?: Pace
       if (query && !matchesDriver(row, query)) continue;
       const group = pace(plan);
       if (!match && (!selected || group === selected)) match = row;
-      if (group !== 'unknown' && plan.route) {
+      // A confirmed route can have unknown risk. Only unverified assignments have null pace.
+      if (plan.pace != null && plan.route) {
         if (counted.has(plan.route)) continue;
         counted.add(plan.route);
       }

@@ -44,10 +44,16 @@ impl<'a> Plans<'a> {
             let Some(route) = self.assigned(reference, row) else {
                 continue;
             };
+            // A finished route can still carry its last active risk status.
+            // Reserve null for unconfirmed assignments, even without a risk.
+            let status = match route["routeStatus"].as_str() {
+                Some("COMPLETE" | "COMPLETED") => "COMPLETE".to_owned(),
+                _ => text(&route["progressStatus"]).unwrap_or_else(|| "UNKNOWN".to_owned()),
+            };
             let progress = &route["routeDeliveryProgress"];
             let completed = count(&progress["completedStops"]);
-            let planned = count(&progress["plannedCompletedStops"])
-                .filter(|_| route["progressStatus"] != "COMPLETE");
+            let planned =
+                count(&progress["plannedCompletedStops"]).filter(|_| status != "COMPLETE");
             let stops = &row["stopProgress"];
             let same_stops = completed.is_some()
                 && completed == count(&stops["completed"])
@@ -55,7 +61,7 @@ impl<'a> Plans<'a> {
                     .is_some_and(|n| Some(n) == count(&stops["total"]));
             let pace = LiveRoutePace {
                 route: text(&route["routeCode"]),
-                pace: text(&route["progressStatus"]),
+                pace: Some(status),
                 delta: completed.zip(planned).map(|(done, plan)| done - plan),
                 planned: planned.filter(|_| same_stops),
             };
