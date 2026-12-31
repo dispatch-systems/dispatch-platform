@@ -226,7 +226,7 @@ fn same_signals(old: &Driver, new: &Driver) -> bool {
         && a.delivered == b.delivered
         && a.remaining == b.remaining
         && a.issues == b.issues
-        && a.pace == b.pace
+        && a.primary.pace == b.primary.pace
         && a.finish_at == b.finish_at
 }
 

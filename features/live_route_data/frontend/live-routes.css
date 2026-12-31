@@ -243,31 +243,40 @@
   font-weight: 600;
 }
 .lr-board [data-pace='ahead'],
-.lr-board [data-state='left'] {
-  --lr-color: #088357;
-  --lr-bar: #088357;
+.lr-board [data-pace='onTime'] {
+  --lr-color: #2c9f93;
+  --lr-bar: var(--lr-color);
+  --lr-text: #032522;
   --lr-gap: rgba(16, 185, 129, 0.35);
   --lr-ink: var(--success);
 }
-.lr-board [data-pace='behind'] {
-  --lr-color: #ffcf33;
-  --lr-bar: #ca8a04;
+.lr-board [data-pace='risk'] {
+  --lr-color: #fcc201;
+  --lr-bar: var(--lr-color);
   --lr-gap: rgba(234, 179, 8, 0.38);
   --lr-ink: var(--warning);
   --lr-text: #513601;
 }
-.lr-board [data-pace='late'],
-.lr-board [data-state='issue'] {
-  --lr-color: #d42f42;
-  --lr-bar: #d42f42;
+.lr-board [data-pace='behind'] {
+  --lr-color: #ee5a46;
+  --lr-bar: var(--lr-color);
+  --lr-text: #290803;
   --lr-gap: rgba(212, 47, 66, 0.42);
   --lr-ink: var(--destructive);
 }
 .lr-board [data-pace='done'] {
-  --lr-color: #2062e5;
-  --lr-bar: #2062e5;
+  --lr-color: #0085b3;
+  --lr-bar: var(--lr-color);
   --lr-gap: transparent;
   --lr-ink: var(--primary);
+}
+.lr-board [data-state='left'] {
+  --lr-color: #088357;
+  --lr-ink: var(--success);
+}
+.lr-board [data-state='issue'] {
+  --lr-color: #d42f42;
+  --lr-ink: var(--destructive);
 }
 .lr-board [data-pace='unknown'],
 .lr-board [data-state='completed'],

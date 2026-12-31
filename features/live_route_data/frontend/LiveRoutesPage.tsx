@@ -18,7 +18,7 @@ import { HoverStore } from './hover.js';
 import { ReasonFilters } from './ReasonFilters.js';
 import { StopList } from './StopList.js';
 import { RouteMap } from './map/RouteMap.js';
-import { clockIn, matchesDriver, pace, stopState, type Pace, type StopTab } from './model.js';
+import { clockIn, paceGroups, stopState, type Pace, type StopTab } from './model.js';
 
 function Board({ data, addressData }: { data: FleetView; addressData: boolean }) {
   const [sample] = useState(() => (data.fixture ? demo(Date.now()) : null));
@@ -29,7 +29,12 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [issueFilter, setIssueFilter] = useState<IssueFilter>('all');
   const [reasons, setReasons] = useState<string[]>([]);
   const [pointKey, setPointKey] = useState<string>();
-  const [selection, setDriver] = useState<{ id?: string; assignmentAt?: number; opening: number }>({
+  const [selection, setDriver] = useState<{
+    id?: string;
+    assignmentAt?: number;
+    route?: string | null;
+    opening: number;
+  }>({
     opening: 0,
   });
   const [stopId, setStop] = useState<string>();
@@ -44,9 +49,21 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   const [hoverLoc, setHoverLoc] = useState<string>();
   const [lockedLoc, setLockedLoc] = useState<string>();
   const focusLoc = hoverLoc ?? lockedLoc;
-  const driver = drivers.find(
-    (d) => d.id === selection.id && d.assignmentAt === selection.assignmentAt,
+  const normalizedQuery = query.trim().toLowerCase();
+  const { visible, counts: paceCounts } = useMemo(
+    () => paceGroups(drivers, normalizedQuery, group),
+    [drivers, normalizedQuery, group],
   );
+  const driver = useMemo(() => {
+    const current = drivers.find(
+      (d) => d.id === selection.id && d.assignmentAt === selection.assignmentAt,
+    );
+    // An open helper stays on the selected route as its risk changes, as
+    // long as the new roster still confirms that assignment.
+    if (!current) return;
+    const assist = current.assists.find((p) => p.route === selection.route);
+    return assist ? { ...current, ...assist } : current;
+  }, [drivers, selection]);
   const detail = useRoute(
     sample ? undefined : driver?.id,
     driver?.assignmentAt,
@@ -110,15 +127,6 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
     return () => controller.abort();
   }, [needsStopFetch, driverId, assignment, stopId, routeScope, data.active]);
   const time = useMemo(() => clockIn(data.timezone), [data.timezone]);
-  const normalizedQuery = query.trim().toLowerCase();
-  const matching = useMemo(
-    () => drivers.filter((d) => matchesDriver(d, normalizedQuery)),
-    [drivers, normalizedQuery],
-  );
-  const visible = useMemo(
-    () => matching.filter((d) => !group || pace(d) === group),
-    [matching, group],
-  );
   const { index, groups, issues, counts, reasonCounts, error, updates } = useFleetMap(
     data,
     sample,
@@ -177,14 +185,16 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
       setPointKey(undefined);
       setLockedLoc(undefined);
       setHoverLoc(undefined);
+      const target = visible.find((d) => d.id === id) ?? drivers.find((d) => d.id === id);
       setDriver((previous) => ({
         id,
-        assignmentAt: drivers.find((d) => d.id === id)?.assignmentAt,
+        route: target?.route,
+        assignmentAt: target?.assignmentAt,
         opening: previous.opening + 1,
       }));
       filter(undefined, '');
     },
-    [drivers, filter],
+    [drivers, visible, filter],
   );
   const chooseStop = useCallback(
     (s?: LiveStop) => {
@@ -208,7 +218,7 @@ function Board({ data, addressData }: { data: FleetView; addressData: boolean })
   );
   const legend = (
     <>
-      {mode === 'drivers' && <Legend drivers={matching} selected={group} toggle={setGroup} />}
+      {mode === 'drivers' && <Legend counts={paceCounts} selected={group} toggle={setGroup} />}
       <OverviewControls
         mode={mode}
         count={drivers.length}

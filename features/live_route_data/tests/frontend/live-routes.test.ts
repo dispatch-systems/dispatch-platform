@@ -12,6 +12,7 @@ import {
   issueCode,
   nextStop,
   pace,
+  paceGroups,
   paceLabel,
   parseTote,
   sortDrivers,
@@ -108,6 +109,8 @@ const driver: LiveDriver = {
   phone: null,
   position: null,
   pace: 'AT_RISK',
+  planned: 11,
+  assists: [],
   delta: -1,
   completed: 10,
   total: 15,
@@ -120,15 +123,51 @@ const driver: LiveDriver = {
   finishAt: null,
 };
 
-test('completed routes override pace and the actual gap wins over a general risk label', () => {
-  assert.equal(pace({ ...driver, completed: 15 }), 'done');
+test('route risk sets the color independently of the signed gap and individual completion', () => {
+  const helper = { ...driver, completed: 15, delta: -5 };
+  assert.equal(pace(helper), 'risk');
+  assert.equal(paceLabel(helper), '5 behind');
+  assert.equal(paceLabel({ ...driver, pace: 'COMPLETE', delta: 8 }), 'Complete');
   assert.equal(pace({ ...driver, pace: 'COMPLETE' }), 'done');
-  assert.equal(pace({ ...driver, delta: -10 }), 'late');
-  assert.equal(pace({ ...driver, delta: -9 }), 'behind');
-  assert.equal(pace({ ...driver, delta: 0 }), 'ahead');
-  assert.equal(paceLabel({ ...driver, delta: 0 }), 'On time');
-  assert.equal(pace({ ...driver, delta: 1 }), 'ahead');
+  assert.equal(pace({ ...driver, pace: 'BEHIND', delta: -8 }), 'behind');
+  assert.equal(pace({ ...driver, delta: -10 }), 'risk');
+  assert.equal(pace({ ...driver, pace: 'ON_TIME', delta: 0 }), 'onTime');
+  assert.equal(paceLabel({ ...driver, pace: 'ON_TIME', delta: 0 }), 'On time');
+  assert.equal(pace({ ...driver, pace: 'AHEAD', delta: 1 }), 'ahead');
+  assert.equal(paceLabel({ ...driver, pace: 'AHEAD', delta: 7 }), '7 ahead');
+  assert.equal(paceLabel({ ...driver, delta: null }), 'At risk');
+  assert.equal(pace({ ...driver, pace: 'NOT_FOUND', delta: 0 }), 'unknown');
   assert.equal(pace({ ...driver, delta: null, pace: null }), 'unknown');
+});
+
+test('a shared route counts once and filtering shows the matching pace on every helper', () => {
+  const behind = { route: 'CX8', pace: 'BEHIND', delta: -8, planned: null };
+  const first = { ...driver, ...behind };
+  const helper = { ...driver, id: 'two', route: 'CX9', assists: [behind] };
+  const drivers = [first, helper];
+  const fleet = paceGroups(drivers, '');
+  assert.deepEqual(fleet.visible, drivers);
+  assert.deepEqual(
+    [...fleet.counts],
+    [
+      ['behind', 1],
+      ['risk', 1],
+    ],
+  );
+  for (const { visible } of [paceGroups(drivers, '', 'behind'), paceGroups(drivers, 'cx8')]) {
+    assert.deepEqual(
+      visible.map((d) => [d.id, d.route, paceLabel(d), d.planned]),
+      [
+        ['one', 'CX8', '8 behind', null],
+        ['two', 'CX8', '8 behind', null],
+      ],
+    );
+  }
+  assert.deepEqual(paceGroups(drivers, 'cx9', 'behind').visible, []);
+  assert.deepEqual(paceGroups(drivers, '', 'risk').visible, [helper]);
+});
+
+test('only usable coordinates can place a driver', () => {
   assert.equal(valid(null), false);
   assert.equal(valid({ latitude: 0, longitude: 0 }), false);
   assert.equal(valid({ latitude: 91, longitude: 4 }), false);
@@ -245,6 +284,7 @@ test('sortDrivers orders by pace, natural route code, name, finish time, stops l
     id: 'a',
     name: 'Zoe Ray',
     route: 'CX10',
+    pace: 'AHEAD',
     delta: 5,
     completed: 12,
     total: 20,
@@ -256,6 +296,7 @@ test('sortDrivers orders by pace, natural route code, name, finish time, stops l
     id: 'b',
     name: 'Amy Lin',
     route: 'CX2',
+    pace: 'BEHIND',
     delta: -12,
     completed: 5,
     total: 25,
@@ -275,6 +316,15 @@ test('sortDrivers orders by pace, natural route code, name, finish time, stops l
     issues: 1,
   };
   const ids = (list: LiveDriver[]) => list.map((d) => d.id);
+  const atRisk = { ...driver, id: 'risk', delta: -15 };
+  const onTime = { ...driver, id: 'onTime', pace: 'ON_TIME', delta: 0 };
+  assert.deepEqual(ids(sortDrivers([a, c, onTime, atRisk, b], 'pace', 'asc')), [
+    'b',
+    'risk',
+    'onTime',
+    'a',
+    'c',
+  ]);
   assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'asc')), ['b', 'a', 'c']);
   assert.deepEqual(ids(sortDrivers([a, b, c], 'pace', 'desc')), ['a', 'b', 'c']);
   assert.deepEqual(ids(sortDrivers([a, b, c], 'route', 'asc')), ['b', 'a', 'c']);

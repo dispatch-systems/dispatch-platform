@@ -52,7 +52,7 @@ function Progress({ driver: d }: { driver: LiveDriver }) {
   return (
     <span className="lr-progress">
       <span style={{ width: percent(d.completed) }} />
-      {d.delta != null && <i style={{ left: percent(d.completed - d.delta) }} />}
+      {d.planned != null && <i style={{ left: percent(d.planned) }} />}
     </span>
   );
 }
@@ -148,9 +148,7 @@ const DriverRow = memo(function DriverRow({
   );
   const actual = Math.max(0, Math.min(100, (d.completed * 100) / Math.max(1, d.total)));
   const planned =
-    d.delta != null
-      ? Math.max(0, Math.min(100, ((d.completed - d.delta) * 100) / Math.max(1, d.total)))
-      : null;
+    d.planned != null ? Math.max(0, Math.min(100, (d.planned * 100) / Math.max(1, d.total))) : null;
   const behind = planned != null && planned > actual;
   const pctLabel = d.total > 0 ? `${Math.round(actual)}% · ${paceLabel(d)}` : paceLabel(d);
 
@@ -326,22 +324,23 @@ export const Fleet = memo(function Fleet({
   );
 });
 
-const filters: Pace[] = ['ahead', 'behind', 'late', 'done', 'unknown'];
+const filters: Pace[] = ['ahead', 'onTime', 'risk', 'behind', 'done', 'unknown'];
 
 export function Legend({
-  drivers,
+  counts,
   selected,
   toggle,
 }: {
-  drivers: LiveDriver[];
+  counts: Map<Pace, number>;
   selected?: Pace;
   toggle: (group?: Pace) => void;
 }) {
   return (
-    <div className="lr-legend" role="group" aria-label="Driver pace">
+    <div className="lr-legend" role="group" aria-label="Route pace">
       {filters.map((group) => {
-        const count = drivers.filter((d) => pace(d) === group).length;
-        if (!count && group === 'unknown' && selected !== group) return null;
+        const count = counts.get(group) ?? 0;
+        if (!count && (group === 'unknown' || group === 'onTime') && selected !== group)
+          return null;
         return (
           <button
             key={group}

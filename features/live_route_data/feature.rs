@@ -54,6 +54,7 @@ pub fn typescript(cfg: &ts_rs::Config) -> dispatch_core::Typescript {
         LiveUpdates,
         LivePosition,
         LiveDriver,
+        LiveRoutePace,
         LivePoint,
         LiveRouteDetail,
         LiveRoutePatch,
