@@ -133,12 +133,13 @@ export function StopDetails({
   const jump = (key: string) => {
     const group = groups.find((g) => g.key === key);
     if (!group) return;
+    // A pin takes over from the package, even when both locations are visible.
+    setSelected(null);
     const section = body.current?.querySelector('[data-location="' + group.index + '"]');
     if (section) section.scrollIntoView({ block: 'start', behavior: 'instant' });
     else {
       setTab('all');
       setSearch('');
-      setSelected(undefined);
     }
   };
   useLayoutEffect(() => {

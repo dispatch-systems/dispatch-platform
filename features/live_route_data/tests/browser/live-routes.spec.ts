@@ -1117,14 +1117,24 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(list.getByText(/Northside Learning Center/)).toHaveCount(1);
   await expect(list.getByText(/^TBA/)).toHaveCount(35);
   const last = list.getByRole('region', { name: 'Location 11' });
+  const firstPackage = list.getByText('TBA550000020488');
+  const firstPin = map.getByRole('button', { name: /Planned location 1:/ });
+  const lastPin = map.getByRole('button', { name: /Planned location 11:/ });
+  // Zoom in to show all location pins. Use the keyboard where the pins overlap.
+  for (let i = 0; i < 5; i++) await map.getByRole('button', { name: 'Zoom in' }).click();
+  await firstPackage.click();
+  await expect(firstPin).toHaveAttribute('data-hot', 'true');
+  await lastPin.press('Enter');
+  await expect(last).toBeInViewport();
+  await firstPin.press('Enter');
+  await expect(firstPackage).toBeInViewport();
+  await expect(list.locator('[aria-current=true]')).toHaveCount(0);
+  await map.getByRole('button', { name: 'Fit map' }).click();
   await list.getByRole('combobox', { name: 'Jump to location' }).selectOption({ index: 11 });
   await expect(last).toBeInViewport();
   await last.getByRole('button', { name: /Location 11/ }).click();
   await expect(last.getByText('TBA550000020522')).toBeInViewport();
-  await expect(map.getByRole('button', { name: /Planned location 11:/ })).toHaveAttribute(
-    'data-hot',
-    'true',
-  );
+  await expect(lastPin).toHaveAttribute('data-hot', 'true');
   const find = list.getByRole('searchbox', { name: 'Find package' });
   const match = list.locator('[aria-current=true]');
   await find.fill('412');
@@ -1141,12 +1151,9 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   // Jumping outside the search restores the list and selects the original map number.
   await list.getByRole('combobox', { name: 'Jump to location' }).selectOption({ index: 1 });
   await expect(find).toHaveValue('');
-  await expect(map.getByRole('button', { name: /Planned location 1:/ })).toHaveAttribute(
-    'data-hot',
-    'true',
-  );
+  await expect(firstPin).toHaveAttribute('data-hot', 'true');
   await expect(list.getByText(/^TBA/)).toHaveCount(35);
-  await expect(list.getByText('TBA550000020488')).toBeInViewport();
+  await expect(firstPackage).toBeInViewport();
   await find.fill('TBA550000020522');
   await list.getByRole('button', { name: 'Previous stop' }).click();
   await expect(find).toHaveValue('');
@@ -1191,13 +1198,16 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(list.getByText('Customer unavailable')).toBeVisible();
   await expect(list.getByText('Animal present')).toBeVisible();
   await expect(list.getByText(/^TBA/)).toHaveCount(2);
+  await expect(list.getByText(/^TBA/).first()).toBeVisible();
   const statuses = list.getByRole('group', { name: 'Package status' });
   await statuses.getByRole('button', { name: 'Issues 1' }).click();
   await expect(list.getByText(/^TBA/)).toHaveCount(1);
+  await expect(list.getByText(/^TBA/)).toBeVisible();
   await expect(list.getByText('Customer unavailable')).toBeVisible();
   await statuses.getByRole('button', { name: 'Delivered 1' }).click();
   await expect(list.getByText('Customer unavailable')).toHaveCount(0);
   await expect(list.getByText(/^TBA/)).toHaveCount(1);
+  await expect(list.getByText(/^TBA/)).toBeVisible();
   await back.click();
   await expect(list.getByRole('button', { name: /Issues/ })).toHaveAttribute(
     'aria-pressed',
