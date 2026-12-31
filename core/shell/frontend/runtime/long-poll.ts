@@ -1,3 +1,4 @@
+import { connected } from './connectivity.js';
 import { ApiError } from './api.js';
 import { backoff } from '../lib/backoff.js';
 
@@ -12,7 +13,7 @@ export function longPoll(
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
   const listen = async () => {
-    if (disposed || document.hidden || !navigator.onLine || controller) return;
+    if (disposed || document.hidden || !connected() || controller) return;
     const request = new AbortController();
     controller = request;
     let delay = 0;

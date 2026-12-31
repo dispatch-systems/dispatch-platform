@@ -1,3 +1,4 @@
+import { dispatchFetch } from './connectivity.js';
 import { performancePolicy } from '../lib/performance-policy.js';
 import { useEffect } from 'react';
 import { onActivity } from './activity.js';
@@ -40,7 +41,7 @@ const pageBuild = () =>
 /** The build the server has ready, when it isn't `build`. */
 async function newerBuild(build: string, signal: AbortSignal) {
   try {
-    const response = await fetch('/api/browser-update', {
+    const response = await dispatchFetch('/api/browser-update', {
       cache: 'no-store',
       signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
     });

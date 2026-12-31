@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../../shell/frontend/runtime/connectivity.js';
 import { useEffect } from 'react';
 import { view } from '../../shell/frontend/runtime/api.js';
 import { longPoll } from '../../shell/frontend/runtime/long-poll.js';
@@ -78,7 +79,7 @@ function follow() {
   );
   const visibility = () => {
     poll.clearRetry();
-    if (document.hidden || !navigator.onLine) {
+    if (document.hidden || !connected()) {
       poll.pause();
       if (pending) clearTimeout(pending);
       pending = undefined;
@@ -89,15 +90,13 @@ function follow() {
     }
   };
   document.addEventListener('visibilitychange', visibility);
-  window.addEventListener('online', visibility);
-  window.addEventListener('offline', visibility);
+  connectivity.addEventListener('change', visibility);
   void poll.listen();
   return () => {
     disposed = true;
     poll.dispose();
     if (pending) clearTimeout(pending);
     document.removeEventListener('visibilitychange', visibility);
-    window.removeEventListener('online', visibility);
-    window.removeEventListener('offline', visibility);
+    connectivity.removeEventListener('change', visibility);
   };
 }

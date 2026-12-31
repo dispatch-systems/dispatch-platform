@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../runtime/connectivity.js';
 import { Component, useEffect, useState, type ComponentType, type ReactNode } from 'react';
 import { watchers, type Watcher, type Watching } from '../runtime/slots.js';
 
@@ -24,11 +25,11 @@ function Running({ watcher, access }: { watcher: Watcher; access: Watching }) {
         (error: unknown) => console.error(`The watcher ${watcher.id} failed to load`, error),
       );
     };
-    if (navigator.onLine) load();
-    else window.addEventListener('online', load, { once: true });
+    if (connected()) load();
+    else connectivity.addEventListener('online', load, { once: true });
     return () => {
       live = false;
-      window.removeEventListener('online', load);
+      connectivity.removeEventListener('online', load);
     };
   }, [watcher, Loaded]);
   return Loaded ? <Loaded {...access} /> : null;

@@ -1,3 +1,4 @@
+import { dispatchFetch } from './connectivity.js';
 import { useEffect } from 'react';
 import { csrf } from './api.js';
 import { recoverAccess } from './access-recovery.js';
@@ -26,7 +27,7 @@ export function usePresence(token: string | undefined) {
       if (!active && state !== 'gone') return Promise.resolve();
       sent = state;
       // Presence is best effort: a missed beat only delays the next status.
-      return fetch('/api/dsp/presence', {
+      return dispatchFetch('/api/dsp/presence', {
         method: 'POST',
         credentials: 'same-origin',
         keepalive: true,

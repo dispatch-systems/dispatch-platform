@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../../../../core/shell/frontend/runtime/connectivity.js';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { Communications, Conversation, Group } from '../../api/index.js';
 import { longPoll } from '../../../../core/shell/frontend/runtime/long-poll.js';
@@ -64,15 +65,15 @@ export function useInbox(
     const resume = () => {
       poll.pause();
       fresh = true;
-      if (!document.hidden && navigator.onLine) void poll.listen();
+      if (!document.hidden && connected()) void poll.listen();
     };
     document.addEventListener('visibilitychange', resume);
-    window.addEventListener('online', resume);
+    connectivity.addEventListener('online', resume);
     resume();
     return () => {
       poll.dispose();
       document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('online', resume);
+      connectivity.removeEventListener('online', resume);
     };
   }, [texting, reads, generation, team]);
 

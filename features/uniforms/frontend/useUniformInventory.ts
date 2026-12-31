@@ -1,3 +1,4 @@
+import { connected, connectivity } from '../../../core/shell/frontend/runtime/connectivity.js';
 import { useCallback, useEffect, useState } from 'react';
 import type { UniformAdjustment, UniformInventory } from '../api/index.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
@@ -52,18 +53,16 @@ export function useUniformInventory(token: string) {
     const resume = () => {
       poll.pause();
       after = undefined;
-      setStatus(document.hidden ? 'paused' : navigator.onLine ? 'connecting' : 'reconnecting');
-      if (!document.hidden && navigator.onLine) void poll.listen();
+      setStatus(document.hidden ? 'paused' : connected() ? 'connecting' : 'reconnecting');
+      if (!document.hidden && connected()) void poll.listen();
     };
     document.addEventListener('visibilitychange', resume);
-    window.addEventListener('online', resume);
-    window.addEventListener('offline', resume);
+    connectivity.addEventListener('change', resume);
     resume();
     return () => {
       poll.dispose();
       document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('online', resume);
-      window.removeEventListener('offline', resume);
+      connectivity.removeEventListener('change', resume);
     };
   }, [token, generation]);
   return { data, status, error, refresh, accept, acknowledge };
