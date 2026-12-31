@@ -44,20 +44,36 @@ pub struct LiveRoutes {
     ts(export_to = "features/live_route_data/api/generated/")
 )]
 #[serde(rename_all = "camelCase")]
+pub struct LiveRoutePace {
+    pub route: Option<String>,
+    pub pace: Option<String>,
+    pub delta: Option<i32>,
+    /// Only place the plan on the driver's bar when the stop counts agree.
+    pub planned: Option<i32>,
+}
+
+#[derive(Clone, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(
+    feature = "ts",
+    ts(export_to = "features/live_route_data/api/generated/")
+)]
+#[serde(rename_all = "camelCase")]
 pub struct LiveDriver {
     pub id: String,
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub assignment_at: i64,
     pub name: String,
-    pub route: Option<String>,
+    #[serde(flatten)]
+    #[cfg_attr(feature = "ts", ts(flatten))]
+    pub primary: LiveRoutePace,
+    pub assists: Vec<LiveRoutePace>,
     pub van: Option<String>,
     pub phone: Option<String>,
     pub position: Option<LivePoint>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub last_known: Option<LivePoint>,
-    pub pace: Option<String>,
-    pub delta: Option<i32>,
     pub completed: i32,
     pub total: i32,
     pub packages: i32,

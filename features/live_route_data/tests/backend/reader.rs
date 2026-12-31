@@ -683,7 +683,12 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     let mut list = capture.lists.summaries;
     list["rmsRouteSummaries"] = capture.lists.route_summaries["rmsRouteSummaries"].clone();
     list["transporters"][0]["lastLocation"] = json!({"latitude":42.0,"longitude":-122.25});
-    list["itinerarySummaries"][0]["plannedCompletedStops"] = json!(3);
+    list["itinerarySummaries"][0]["routes"] = json!([{"routeId":"1000","routeCode":"CX101"}]);
+    list["itinerarySummaries"][0]["plannedCompletedStops"] = json!(1);
+    list["rmsRouteSummaries"][0]["routeStatus"] = json!("DEPARTED");
+    list["rmsRouteSummaries"][0]["progressStatus"] = json!("AT_RISK");
+    list["rmsRouteSummaries"][0]["routeDeliveryProgress"] =
+        json!({"completedStops":2,"plannedCompletedStops":3,"totalStops":5});
     list["itinerarySummaries"][0]["totalPackages"] = json!(12);
     list["itinerarySummaries"][0]["packageSummary"] = json!({
         "REMAINING":4,"DELIVERED":3,"UNDELIVERABLE":1,"PICKUP_FAILED":2,"REATTEMPTABLE":1,
@@ -802,7 +807,8 @@ async fn the_map_shares_one_opened_route_from_the_kept_lists_and_stops_at_a_chal
     assert_eq!(routes.drivers.len(), 2);
     let first = &routes.drivers[0];
     assert_eq!(first.position.as_ref().unwrap().longitude, -122.25);
-    assert_eq!(first.delta, Some(-1));
+    assert_eq!(first.primary.delta, Some(-1));
+    assert_eq!(first.primary.pace.as_deref(), Some("AT_RISK"));
     assert_eq!((first.remaining, first.issues), (4, 6));
     assert!(routes.drivers[1].position.is_none());
     let open = |id: &str| map::detail(&state, access, member.clone(), id.to_owned(), None, None);

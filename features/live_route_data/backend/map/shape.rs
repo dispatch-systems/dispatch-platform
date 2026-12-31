@@ -1,7 +1,10 @@
 //! Project only what the current map needs. Neither an execution scan nor a stop's
 //! address tells us where the driver is now.
+mod pace;
+use pace::Plans;
+
 use crate::api::types::{
-    LiveDriver, LiveIssueKind, LiveParcel, LivePoint, LiveRouteDetail, LiveStop,
+    LiveDriver, LiveIssueKind, LiveParcel, LivePoint, LiveRouteDetail, LiveRoutePace, LiveStop,
 };
 use dispatch_core::{Result, db::Store};
 use dispatch_cortex::{
@@ -58,8 +61,15 @@ pub(super) fn matches_scope(row: &Value, scope: &Scope) -> bool {
 
 /// A repeated key cannot identify a driver's location or itinerary unambiguously.
 pub(super) fn unique<'a>(list: &'a Value, key: &str) -> HashMap<&'a str, Option<&'a Value>> {
+    unique_rows(list.as_array().into_iter().flatten(), key)
+}
+
+fn unique_rows<'a>(
+    rows: impl Iterator<Item = &'a Value>,
+    key: &str,
+) -> HashMap<&'a str, Option<&'a Value>> {
     let mut found = HashMap::new();
-    for row in list.as_array().into_iter().flatten() {
+    for row in rows {
         if let Some(id) = row[key].as_str() {
             found
                 .entry(id)
@@ -244,6 +254,7 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
     let summaries = unique(&list["itinerarySummaries"], "itineraryId");
     let people = unique(&list["transporters"], "transporterId");
     let assigned = unique(&lists.route_summaries["transporters"], "transporterId");
+    let plans = Plans::new(lists);
     let mut fixes = Vec::new();
     let drivers = listed(list, scope)
         .into_iter()
@@ -273,7 +284,7 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
                 .collect::<Vec<_>>()
                 .join(" ");
             let completed = count(&row["stopProgress"]["completed"]);
-            let planned = count(&row["plannedCompletedStops"]);
+            let (primary, assists) = plans.for_driver(row);
             let packages = &row["packageSummary"];
             let total = count(&row["totalPackages"]).unwrap_or(0);
             let delivered = count(&packages["DELIVERED"]).unwrap_or(0);
@@ -313,19 +324,14 @@ pub(super) fn drivers(lists: &Lists) -> (Vec<Driver>, Vec<ListFixes>) {
                     id,
                     assignment_at: lists.finished_at,
                     name,
-                    route: text(&row["routeCode"]),
+                    primary,
+                    assists,
                     van: None,
                     phone: driver["workPhoneNumber"]
                         .as_str()
                         .and_then(work_phone_digits),
                     position: None,
                     last_known: None,
-                    pace: if row["executionStatus"] == "COMPLETE" {
-                        Some("COMPLETE".into())
-                    } else {
-                        text(&row["progressStatus"])
-                    },
-                    delta: completed.zip(planned).map(|(done, planned)| done - planned),
                     completed: completed.unwrap_or(0),
                     total: count(&row["stopProgress"]["total"]).unwrap_or(0),
                     packages: total,

@@ -214,7 +214,19 @@ the dashboard read cache or browser.
   The newest usable timestamped location from either list can supply an initial point.
   An untimed fallback expires five minutes after its first observation, even when the lists
   repeat it. A stop or scan never moves a driver.
-  The pace difference is stops completed minus planned when both counts are available.
+  Pace follows Cortex Routes. The signed gap is `routeDeliveryProgress.completedStops`
+  minus `plannedCompletedStops` on the RMS route summary. Its `progressStatus` sets
+  the color and risk filter independently of the gap. An on-time route is separate
+  from Ahead. A completed route overrides its last active risk status. A helper
+  finishing their own work cannot mark the whole route complete.
+  The two lists must agree on the route ID and code and the current driver and
+  itinerary. A missing or ambiguous match leaves the driver on the map without
+  a guessed pace. Drivers retain their own stop counts and only show a plan tick
+  when those counts agree with the route. The legend counts a shared route once,
+  even without a reported risk status (`UNKNOWN`). Unconfirmed assignments have
+  a null pace and count separately.
+  A search or pace filter can show a helper's other assigned route in place of their
+  primary one. Opening it still reads that driver's itinerary.
   Vans supplies names by VIN through `amazon_fleet` where available. Only fixture mode without
   a provider URL returns `fixture: true`, for the page's local demo.
 - On a fresh visit without positions, the map opens on a U.S. overview. The first

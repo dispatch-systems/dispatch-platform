@@ -2,6 +2,177 @@ use super::*;
 use dispatch_cortex::routes::Compressed;
 use serde_json::json;
 
+fn route_lists() -> Lists {
+    Lists {
+        scope: Scope {
+            date: "2026-09-25".into(),
+            station: "TST1".into(),
+            provider: "co".into(),
+            service_area_id: "area".into(),
+            timezone: "America/Los_Angeles".into(),
+        },
+        started_at: 1,
+        finished_at: 2,
+        summaries: json!({"itinerarySummaries":[{
+            "companyId":"co","itineraryId":"one","transporterId":"a","routeCode":"R1",
+            "routes":[{"routeId":"r1","routeCode":"R1"}],
+            "stopProgress":{"completed":69,"total":118},
+            "plannedCompletedStops":96,"progressStatus":"BEHIND"
+        }]}),
+        route_summaries: json!({"rmsRouteSummaries":[{
+            "companyId":"co","serviceAreaId":"area","localDate":[2026,9,25],
+            "routeId":"r1","rmsRouteId":"other","routeCode":"R1",
+            "transporters":[{"transporterId":"a","itineraryId":"one"}],
+            "progressStatus":"AHEAD",
+            "routeDeliveryProgress":{"completedStops":69,"plannedCompletedStops":62,"totalStops":118}
+        }]}),
+    }
+}
+
+#[test]
+fn route_pace_tracks_the_route_plan_even_when_the_itinerary_says_behind() {
+    let mut lists = route_lists();
+    for (done, total, plan, status, gap) in [
+        (69, 118, 62, "AHEAD", 7),
+        (99, 140, 88, "AHEAD", 11),
+        (40, 73, 48, "BEHIND", -8),
+        (74, 117, 79, "AT_RISK", -5),
+        (117, 140, 87, "AHEAD", 30),
+        (118, 140, 87, "AHEAD", 31),
+        (47, 109, 69, "BEHIND", -22),
+        (47, 109, 70, "BEHIND", -23),
+        (75, 118, 75, "ON_TIME", 0),
+    ] {
+        lists.summaries["itinerarySummaries"][0]["stopProgress"] =
+            json!({"completed":done,"total":total});
+        let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+        route["progressStatus"] = json!(status);
+        route["routeDeliveryProgress"] =
+            json!({"completedStops":done,"plannedCompletedStops":plan,"totalStops":total});
+        let (roster, _) = drivers(&lists);
+        let pace = &roster[0].shown.primary;
+        assert_eq!(pace.delta, Some(gap));
+        assert_eq!(pace.pace.as_deref(), Some(status));
+        assert_eq!(pace.planned, Some(plan));
+    }
+}
+
+#[test]
+fn a_completed_route_discards_its_last_active_risk_and_plan() {
+    for status in ["COMPLETE", "COMPLETED"] {
+        let mut lists = route_lists();
+        let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+        route["routeStatus"] = json!(status);
+        route["progressStatus"] = json!("ON_TIME");
+        let (roster, _) = drivers(&lists);
+        let pace = &roster[0].shown.primary;
+        assert_eq!(pace.pace.as_deref(), Some("COMPLETE"));
+        assert_eq!((pace.delta, pace.planned), (None, None));
+    }
+}
+
+#[test]
+fn a_confirmed_route_without_risk_is_distinct_from_an_unconfirmed_assignment() {
+    let mut lists = route_lists();
+    let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+    route["progressStatus"] = Value::Null;
+    route["routeDeliveryProgress"] = Value::Null;
+    let (roster, _) = drivers(&lists);
+    let pace = &roster[0].shown.primary;
+    assert_eq!(pace.pace.as_deref(), Some("UNKNOWN"));
+    assert_eq!(pace.route.as_deref(), Some("R1"));
+    assert_eq!((pace.delta, pace.planned), (None, None));
+}
+
+#[test]
+fn helpers_share_the_route_gap_but_keep_their_own_counts_and_primary_route() {
+    let mut lists = route_lists();
+    lists.summaries["itinerarySummaries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "companyId":"co","itineraryId":"two","transporterId":"b","routeCode":"R2",
+            "routes":[{"routeId":"r1","routeCode":"R1"},{"routeId":"r2","routeCode":"R2"}],
+            "stopProgress":{"completed":8,"total":8}
+        }));
+    let routes = lists.route_summaries["rmsRouteSummaries"]
+        .as_array_mut()
+        .unwrap();
+    routes[0]["transporters"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"transporterId":"b","itineraryId":"two"}));
+    routes.push(json!({
+        "companyId":"co","serviceAreaId":"area","routeId":"r2","routeCode":"R2",
+        "transporters":[{"transporterId":"b","itineraryId":"two"}],
+        "progressStatus":"COMPLETE",
+        "routeDeliveryProgress":{"completedStops":8,"plannedCompletedStops":6,"totalStops":8}
+    }));
+    let (roster, _) = drivers(&lists);
+    let helper = &roster[1].shown;
+    assert_eq!((helper.completed, helper.total), (8, 8));
+    assert_eq!(helper.primary.route.as_deref(), Some("R2"));
+    assert_eq!(helper.primary.pace.as_deref(), Some("COMPLETE"));
+    assert_eq!((helper.primary.delta, helper.primary.planned), (None, None));
+    assert_eq!(helper.assists.len(), 1);
+    let shared = &helper.assists[0];
+    assert_eq!(shared.route.as_deref(), Some("R1"));
+    assert_eq!(shared.delta, roster[0].shown.primary.delta);
+    assert_eq!(shared.delta, Some(7));
+    assert_eq!(shared.planned, None);
+}
+
+#[test]
+fn uncertain_or_changed_route_assignments_keep_the_driver_without_borrowing_a_plan() {
+    for (key, value, duplicate) in [
+        ("companyId", json!("other"), false),
+        ("serviceAreaId", json!("elsewhere"), false),
+        ("localDate", json!([2026, 9, 24]), false),
+        ("routeId", json!("new"), false),
+        ("routeCode", json!("R2"), false),
+        (
+            "transporters",
+            json!([{"transporterId":"b","itineraryId":"one"}]),
+            false,
+        ),
+        (
+            "transporters",
+            json!([{"transporterId":"a","itineraryId":"two"}]),
+            false,
+        ),
+        ("routeId", json!("new"), true),
+        ("routeCode", json!("R2"), true),
+    ] {
+        let mut lists = route_lists();
+        let routes = lists.route_summaries["rmsRouteSummaries"]
+            .as_array_mut()
+            .unwrap();
+        if duplicate {
+            routes.push(routes[0].clone());
+        }
+        routes[0][key] = value;
+        let (roster, _) = drivers(&lists);
+        let driver = &roster[0].shown;
+        assert_eq!(driver.primary.route.as_deref(), Some("R1"));
+        assert!(
+            driver.primary.pace.is_none() && driver.primary.delta.is_none(),
+            "{key}"
+        );
+        assert!(driver.assists.is_empty());
+    }
+}
+
+#[test]
+fn incomplete_route_counts_keep_the_risk_without_filling_in_an_itinerary_gap() {
+    let mut lists = route_lists();
+    let route = &mut lists.route_summaries["rmsRouteSummaries"][0];
+    route["routeDeliveryProgress"]["plannedCompletedStops"] = json!(null);
+    let (roster, _) = drivers(&lists);
+    let pace = &roster[0].shown.primary;
+    assert_eq!(pace.pace.as_deref(), Some("AHEAD"));
+    assert_eq!((pace.delta, pace.planned), (None, None));
+}
+
 #[test]
 fn a_marked_package_remains_visible_with_its_delivery_and_not_the_station_return() {
     let capture = ItineraryCapture {

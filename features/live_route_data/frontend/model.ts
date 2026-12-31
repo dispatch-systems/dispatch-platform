@@ -1,10 +1,11 @@
-import type { LiveDriver, LiveParcel, LivePoint, LiveStop } from '../api/index.js';
+import type { LiveDriver, LiveParcel, LivePoint, LiveRoutePace, LiveStop } from '../api/index.js';
 
 export const paces = {
-  late: 'Really behind',
-  behind: 'Slightly behind',
+  behind: 'Behind',
+  risk: 'At risk',
+  onTime: 'On time',
   ahead: 'Ahead',
-  done: 'Finished',
+  done: 'Complete',
   unknown: 'No pace',
 };
 export type Pace = keyof typeof paces;
@@ -31,21 +32,20 @@ export type StopState = keyof typeof states;
 export const stopTabs = { all: 'All', ...states };
 export type StopTab = keyof typeof stopTabs;
 
-/** A count from the current plan takes precedence over a broad risk flag. */
-export function pace(d: LiveDriver): Pace {
-  if ((d.total > 0 && d.completed >= d.total) || d.pace === 'COMPLETE') return 'done';
-  if (d.delta != null) return d.delta <= -10 ? 'late' : d.delta < 0 ? 'behind' : 'ahead';
-  if (d.pace === 'AT_RISK') return 'late';
+/** Cortex assesses risk independently of the stop gap and each helper's remaining work. */
+export function pace(d: LiveRoutePace): Pace {
+  if (d.pace === 'COMPLETE') return 'done';
+  if (d.pace === 'AT_RISK') return 'risk';
   if (d.pace === 'BEHIND') return 'behind';
-  if (d.pace === 'ON_TIME' || d.pace === 'AHEAD') return 'ahead';
+  if (d.pace === 'ON_TIME') return 'onTime';
+  if (d.pace === 'AHEAD') return 'ahead';
   return 'unknown';
 }
 
-export function paceLabel(d: LiveDriver) {
+export function paceLabel(d: LiveRoutePace) {
   const group = pace(d);
-  if (group === 'done' || group === 'unknown') return paces[group];
-  if (d.delta === 0 || (d.delta == null && d.pace === 'ON_TIME')) return 'On time';
-  if (d.delta == null) return paces[group];
+  if (group === 'done' || group === 'unknown' || group === 'onTime' || !d.delta)
+    return paces[group];
   return Math.abs(d.delta) + (d.delta < 0 ? ' behind' : ' ahead');
 }
 export function initials(name: string) {
@@ -321,12 +321,39 @@ export function matchesDriver(d: LiveDriver, query: string) {
 }
 const naturalCompare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const paceOrder: Record<Pace, number> = {
-  late: 0,
-  behind: 1,
-  ahead: 2,
-  done: 3,
-  unknown: 4,
+  behind: 0,
+  risk: 1,
+  onTime: 2,
+  ahead: 3,
+  done: 4,
+  unknown: 5,
 };
+
+// Count a shared route once, but keep a single marker per driver. A rescue
+// can match a route search or risk filter even when the primary route doesn't.
+export function paceGroups(drivers: LiveDriver[], query: string, selected?: Pace) {
+  const visible: LiveDriver[] = [];
+  const counts = new Map<Pace, number>();
+  const counted = new Set<string>();
+  for (const driver of drivers) {
+    let match: LiveDriver | undefined;
+    for (const plan of [driver, ...driver.assists]) {
+      const row = plan === driver ? driver : { ...driver, ...plan };
+      if (query && !matchesDriver(row, query)) continue;
+      const group = pace(plan);
+      if (!match && (!selected || group === selected)) match = row;
+      // A confirmed route can have unknown risk. Only unverified assignments have null pace.
+      if (plan.pace != null && plan.route) {
+        if (counted.has(plan.route)) continue;
+        counted.add(plan.route);
+      }
+      counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+    if (match) visible.push(match);
+  }
+  return { visible, counts };
+}
+
 export function sortDrivers(drivers: LiveDriver[], by: DriverSort, dir: SortDir): LiveDriver[] {
   const sign = dir === 'asc' ? 1 : -1;
   return [...drivers].sort((a, b) => {

@@ -214,14 +214,21 @@ function stopsFor(driver: LiveDriver, road: Street, now: number): LiveStop[] {
     };
   });
 }
+function demoPace(index: number, complete: boolean) {
+  if (complete) return { pace: 'COMPLETE', delta: null };
+  if (index < 6) return { pace: 'BEHIND', delta: -8 - index };
+  if (index < 11) return { pace: 'AT_RISK', delta: -1 - (index % 5) };
+  if (index === 11) return { pace: 'ON_TIME', delta: 0 };
+  return { pace: 'AHEAD', delta: 1 + (index % 14) };
+}
+
 export function demo(now: number) {
   const drivers = Array.from({ length: 74 }, (_, i): LiveDriver => {
     const lastSeen = i % 17 === 1 || i === 10;
     const point = along(starting[i % starting.length]!, 0.5);
     const total = i === 0 ? 168 : 138 + ((i * 7) % 42),
       completed = i >= 69 ? total : 102 + ((i * 3) % 27);
-    const delta =
-      completed === total ? null : i < 16 ? -10 - (i % 11) : i < 35 ? -1 - (i % 9) : 1 + (i % 14);
+    const { pace, delta } = demoPace(i, completed === total);
     const count = (n: number) =>
       Array.from({ length: n }, (_, j) => counts(j + 1, i)).reduce((a, b) => a + b, 0);
     return {
@@ -232,7 +239,9 @@ export function demo(now: number) {
       phone: String(4853 + i),
       position: lastSeen ? null : point,
       lastKnown: lastSeen ? point : undefined,
-      pace: completed === total ? 'COMPLETE' : null,
+      pace,
+      planned: delta === null ? null : completed - delta,
+      assists: [],
       delta,
       completed,
       total,

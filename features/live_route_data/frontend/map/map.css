@@ -439,6 +439,10 @@
 .lr-legend b {
   font-weight: 650;
 }
+.lr-legend [data-pace='onTime'] .lr-swatch {
+  background: transparent;
+  border: 2px solid var(--lr-color);
+}
 .lr-tools {
   bottom: 30px;
   right: 15px;

@@ -26,10 +26,11 @@ export type MarkerRecord = {
 };
 
 const PACE_COLORS: Record<Pace, { color: string; textColor: string }> = {
-  ahead: { color: '#088357', textColor: '#ffffff' },
-  behind: { color: '#ffcf33', textColor: '#513601' },
-  late: { color: '#d42f42', textColor: '#ffffff' },
-  done: { color: '#2062e5', textColor: '#ffffff' },
+  ahead: { color: '#2c9f93', textColor: '#032522' },
+  onTime: { color: '#2c9f93', textColor: '#032522' },
+  risk: { color: '#fcc201', textColor: '#513601' },
+  behind: { color: '#ee5a46', textColor: '#290803' },
+  done: { color: '#0085b3', textColor: '#ffffff' },
   unknown: { color: '#687280', textColor: '#ffffff' },
 };
 

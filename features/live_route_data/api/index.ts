@@ -8,6 +8,7 @@ export type { LiveMapRoute } from './generated/LiveMapRoute.js';
 export type { LiveUpdates } from './generated/LiveUpdates.js';
 export type { LivePosition } from './generated/LivePosition.js';
 export type { LiveDriver } from './generated/LiveDriver.js';
+export type { LiveRoutePace } from './generated/LiveRoutePace.js';
 export type { LiveRouteDetail } from './generated/LiveRouteDetail.js';
 export type { LiveStop } from './generated/LiveStop.js';
 export type { LiveParcel } from './generated/LiveParcel.js';
