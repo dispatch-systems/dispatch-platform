@@ -202,10 +202,23 @@ test('loadout scans on delivery tasks are still Left and never point back to the
   assert.equal(nextStop([mixed, stop]), stop);
   assert.deepEqual(deliveryScans(stop), []);
   assert.deepEqual(visibleStops([stop], 'all', 'grn 3318'), [stop]);
-  assert.deepEqual(parseTote(bag), { color: '#10b981', label: 'GRN 3318' });
-  assert.deepEqual(parseTote('NA_HA-DB-0071_BLU'), { color: '#3b82f6', label: 'BLU 0071' });
-  assert.deepEqual(parseTote('AR-B-2197-197-YLO'), { color: '#eab308', label: 'YLO 197' });
-  assert.deepEqual(parseTote('AP-O-4019-019-YLO'), { color: '#eab308', label: 'YLO 019' });
+  assert.deepEqual(visibleStops([stop], 'all', 'green 3318'), [stop]);
+  assert.deepEqual(parseTote(bag), { color: '#10b981', label: 'GRN 3318', name: 'Green 3318' });
+  assert.deepEqual(parseTote('NA_HA-DB-0071_BLU'), {
+    color: '#3b82f6',
+    label: 'BLU 0071',
+    name: 'Blue 0071',
+  });
+  assert.deepEqual(parseTote('AR-B-2197-197-YLO'), {
+    color: '#eab308',
+    label: 'YLO 197',
+    name: 'Yellow 197',
+  });
+  assert.deepEqual(parseTote('AP-O-4019-019-YLO'), {
+    color: '#eab308',
+    label: 'YLO 019',
+    name: 'Yellow 019',
+  });
 });
 
 test('deliveryScans clusters nearby scan points and flags far or issue scans', () => {
@@ -322,8 +335,17 @@ test('issueCode and stopIssueTags map Cortex exception reasons to acronyms and d
     formatOutcome({ ...baseParcel, status: 'delivered', reason: 'DELIVERED_TO_MAIL_ROOM' }),
     'Mailroom',
   );
-  assert.deepEqual(parseTote('Yellow 427'), { color: '#eab308', label: 'YEL 427' });
-  assert.deepEqual(parseTote('Green 118'), { color: '#10b981', label: 'GRE 118' });
+  assert.deepEqual(parseTote('Yellow 427'), {
+    color: '#eab308',
+    label: 'YEL 427',
+    name: 'Yellow 427',
+  });
+  assert.deepEqual(parseTote('Green 118'), {
+    color: '#10b981',
+    label: 'GRE 118',
+    name: 'Green 118',
+  });
+  assert.equal(parseTote('NA_HA-DW-0863_NVY')?.name, 'Navy 0863');
   assert.equal(parseTote('N/A'), null);
   const parcel: LiveParcel = {
     ...baseParcel,

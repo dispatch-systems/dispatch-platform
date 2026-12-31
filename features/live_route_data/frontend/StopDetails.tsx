@@ -1,10 +1,12 @@
-import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
+  Check,
+  Clock3,
+  X,
   MapPin,
   StickyNote,
 } from 'lucide-react';
@@ -13,12 +15,14 @@ import type { LiveParcel, LiveStop } from '../api/index.js';
 import {
   formatDistance,
   formatOutcome,
-  issueCode,
+  matchesPackage,
+  parcelState,
   parseTote,
   stopLocations,
   stopState,
   type Clock,
   type StopLocationGroup,
+  type StopTab,
 } from './model.js';
 import './stop-details.css';
 
@@ -30,50 +34,6 @@ export function stopTime(s: LiveStop) {
     : s.packages.find(
         (p) => p.executedAt != null && (p.status !== 'picked_up' || p.task === 'PICK_UP'),
       )?.executedAt;
-}
-
-function commonOutcome(packages: LiveParcel[]) {
-  const first = packages[0];
-  return first &&
-    packages.every(
-      (p) =>
-        p.status === first.status &&
-        p.reason === first.reason &&
-        p.task === first.task &&
-        p.executedAt === first.executedAt &&
-        p.startAt === first.startAt &&
-        p.endAt === first.endAt,
-    )
-    ? first
-    : undefined;
-}
-
-function Outcome({
-  parcel: p,
-  time,
-  summary,
-}: {
-  parcel: LiveParcel;
-  time: Clock;
-  summary?: boolean;
-}) {
-  if (p.status === 'picked_up' && p.task !== 'PICK_UP') return null;
-  return (
-    <div className="lr-outcome" data-state={p.status}>
-      {p.status === 'issue' && p.reason && (
-        <span className="lr-issue-tag">{issueCode(p.reason)}</span>
-      )}
-      <b>{formatOutcome(p)}</b>
-      {p.executedAt != null && (!summary || p.status === 'left') && (
-        <span>· {time(p.executedAt)}</span>
-      )}
-      {p.status === 'left' && p.startAt != null && p.endAt != null && (
-        <span>
-          · {time(p.startAt)} – {time(p.endAt)}
-        </span>
-      )}
-    </div>
-  );
 }
 
 export function Notes({ notes, accessCodes }: Pick<StopLocationGroup, 'notes' | 'accessCodes'>) {
@@ -91,63 +51,6 @@ export function Notes({ notes, accessCodes }: Pick<StopLocationGroup, 'notes' | 
       </div>
     </div>
   );
-}
-
-function PackageRows({
-  packages,
-  time,
-  shared,
-  match,
-}: {
-  packages: LiveParcel[];
-  time: Clock;
-  shared: boolean;
-  match?: string;
-}) {
-  const hasDan = packages.some((p) => p.driverAid);
-  return packages.map((p, i) => {
-    const tote = parseTote(p.tote);
-    return (
-      <Fragment key={p.id}>
-        {(i === 0 || p.tote !== packages[i - 1]?.tote) && (tote || hasDan) && (
-          <div className="lr-bag">
-            {tote && (
-              <>
-                Tote <i style={{ background: tote.color }} />
-                <b>{tote.label}</b>
-              </>
-            )}
-            {hasDan && <span>DAN</span>}
-          </div>
-        )}
-        <div className="lr-package" aria-current={p.id === match || undefined}>
-          <div>
-            <span>{p.tracking ?? 'Package'}</span>
-            {p.driverAid && <b>{p.driverAid}</b>}
-          </div>
-          {!shared && <Outcome parcel={p} time={time} />}
-        </div>
-      </Fragment>
-    );
-  });
-}
-
-function findPackages(groups: StopLocationGroup[], query: string) {
-  if (!query) return [];
-  const matches = [];
-  for (const group of groups) {
-    for (const p of group.packages) {
-      const dan = p.driverAid?.toLowerCase();
-      if (
-        [dan, p.tracking, p.tote, parseTote(p.tote)?.label].some((s) =>
-          s?.toLowerCase().includes(query),
-        )
-      ) {
-        matches.push({ id: p.id, key: group.key, exact: dan === query });
-      }
-    }
-  }
-  return matches.sort((a, b) => Number(b.exact) - Number(a.exact));
 }
 
 type Props = {
@@ -174,218 +77,324 @@ export function StopDetails({
   onSelectLoc,
 }: Props) {
   const { groups, multiLocation, animal } = useMemo(() => stopLocations(stop), [stop]);
-  const state = stopState(stop);
-  const at = stopTime(stop);
-  const shared = commonOutcome(stop.packages);
-  const planned = time(stop.plannedAt);
-  const expected = stop.expectedAt == null ? null : time(stop.expectedAt);
+  const index = rows.indexOf(stop);
+  const completed = stopState(stop) === 'completed';
   const address = stop.address || groups[0]?.address || 'Stop ' + stop.number;
-  const label = (g: StopLocationGroup) =>
-    g.address === address ? 'Location ' + g.index : g.address;
+  const label = (g: StopLocationGroup) => {
+    if (g.address === address) return multiLocation ? 'Location ' + g.index : 'Delivery location';
+    return g.address.startsWith(address + ', ') ? g.address.slice(address.length + 2) : g.address;
+  };
   const notes =
     groups[0]?.notes.filter((note) => groups.every((g) => g.notes.includes(note))) ?? [];
-  const accessCodes =
+  const codes =
     groups[0]?.accessCodes.filter((code) => groups.every((g) => g.accessCodes.includes(code))) ??
     [];
-  const index = rows.indexOf(stop);
   const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<StopTab>('all');
+  const [selected, setSelected] = useState<string | null>();
   const query = search.trim().toLowerCase();
-  const matches = useMemo(() => findPackages(groups, query), [groups, query]);
-  const [cursor, setCursor] = useState(0);
-  const current = matches.length ? cursor % matches.length : 0;
-  const match = matches[current];
-  const move = (step: number) => {
-    if (matches.length) setCursor((current + step + matches.length) % matches.length);
-  };
+  const { counts, visible, matches } = useMemo(
+    () => packagesFor(groups, tab, query),
+    [groups, tab, query],
+  );
+  const current =
+    selected === null
+      ? undefined
+      : (matches.find((m) => m.id === selected) ?? (query ? matches[0] : undefined));
+  const activeRow = useRef<HTMLButtonElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     back.current?.focus({ preventScroll: true });
   }, []);
-  useLayoutEffect(() => {
-    if (!match) return;
-    onSelectLoc(match.key);
-    body.current
-      ?.querySelector('.lr-package[aria-current]')
-      ?.scrollIntoView({ block: 'center', behavior: 'instant' });
-  }, [query, match?.id, match?.key, onSelectLoc]);
-  const jump = (key: string) => {
-    const location = groups.find((g) => g.key === key);
-    if (location)
-      body.current
-        ?.querySelector('[data-location="' + location.index + '"]')
-        ?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  const filter = (value: StopTab, text: string) => {
+    setTab(value);
+    setSearch(text);
+    setSelected(undefined);
+    onHoverLoc();
+    onSelectLoc();
+    if (body.current) body.current.scrollTop = 0;
+  };
+  const move = (step: number) => {
+    if (!matches.length) return;
+    const pos = current ? matches.indexOf(current) : -1;
+    setSelected(matches[(pos + step + matches.length) % matches.length]!.id);
   };
   useLayoutEffect(() => {
-    if (lockedLoc && lockedLoc !== match?.key) jump(lockedLoc);
-  }, [lockedLoc]);
+    if (!current) return;
+    onSelectLoc(current.key);
+    if (query) activeRow.current?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  }, [tab, query, current?.id, current?.key, onSelectLoc]);
+
+  // A map pin can point to a location excluded by the package filters.
+  const jump = (key: string) => {
+    const group = groups.find((g) => g.key === key);
+    if (!group) return;
+    const section = body.current?.querySelector('[data-location="' + group.index + '"]');
+    if (section) section.scrollIntoView({ block: 'start', behavior: 'instant' });
+    else {
+      setTab('all');
+      setSearch('');
+      setSelected(undefined);
+    }
+  };
+  useLayoutEffect(() => {
+    if (lockedLoc && lockedLoc !== current?.key) jump(lockedLoc);
+  }, [lockedLoc, tab, query]);
+  const navigate = (step: number) => {
+    const next = index >= 0 && rows[index + step];
+    if (next) select(next);
+  };
+  const pickup = stop.packages.some((p) => p.task === 'PICK_UP');
+  const tabs = {
+    all: 'All',
+    issue: 'Issues',
+    completed: pickup ? 'Done' : 'Delivered',
+    left: pickup ? 'Left' : 'On van',
+  };
+  const planned = time(stop.plannedAt);
+  const expected = stop.expectedAt == null ? null : time(stop.expectedAt);
   return (
-    <div className="lr-stop-view">
+    <div
+      className="lr-stop-view"
+      onKeyDown={(e) => {
+        if (
+          e.altKey ||
+          e.ctrlKey ||
+          e.metaKey ||
+          e.shiftKey ||
+          !(e.target instanceof HTMLButtonElement)
+        )
+          return;
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+          e.preventDefault();
+          navigate(e.key === 'ArrowLeft' ? -1 : 1);
+        }
+      }}
+    >
       <div className="lr-stop-nav">
         <button ref={back} onClick={() => select()}>
           <ArrowLeft size={17} />
           All stops
         </button>
-        <button
-          aria-label="Previous stop"
-          disabled={index <= 0}
-          onClick={() => select(rows[index - 1])}
-        >
+        <button aria-label="Previous stop" disabled={index <= 0} onClick={() => navigate(-1)}>
           <ChevronLeft size={17} />
         </button>
         <h3>Stop {stop.number}</h3>
         <button
           aria-label="Next stop"
           disabled={index < 0 || index >= rows.length - 1}
-          onClick={() => select(rows[index + 1])}
+          onClick={() => navigate(1)}
         >
           <ChevronRight size={17} />
         </button>
       </div>
-      <div className="lr-stop-body" ref={body}>
+      <div className="lr-stop-panel">
         <header>
-          <div className="lr-line">
-            <span className="lr-face" data-state={state}>
-              {stop.number}
+          <div className="lr-stop-title">
+            <h2>{address}</h2>
+            <span>{pkgCount(stop.packages.length)}</span>
+          </div>
+          <div className="lr-times">
+            <span>
+              {expected === planned ? 'Planned & expected' : 'Planned'} <b>{planned}</b>
             </span>
-            <div>
-              <h2>{address}</h2>
-              {multiLocation && groups.length + ' locations · '}
-              {pkgCount(stop.packages.length)}
-            </div>
-            {at != null && <strong>{time(at)}</strong>}
-          </div>
-          <div className="lr-stop-summary">
-            {shared && <Outcome parcel={shared} time={time} summary />}
-            {animal && <b className="lr-animal">Animal present</b>}
-            <div className="lr-times">
-              {expected === planned ? (
-                <span>
-                  Planned &amp; expected <b>{planned}</b>
-                </span>
-              ) : (
-                <>
-                  {expected && (
-                    <span>
-                      Expected <b>{expected}</b>
-                    </span>
-                  )}
-                  <span>
-                    Planned <b>{planned}</b>
-                  </span>
-                </>
-              )}
-            </div>
-          </div>
-          {loading && <div role="status">Loading tote &amp; notes…</div>}
-          <Notes notes={notes} accessCodes={accessCodes} />
-        </header>
-        {stop.packages.length > 1 && (
-          <div
-            className="lr-search lr-finder"
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-                event.preventDefault();
-                move(event.shiftKey ? -1 : 1);
-              }
-            }}
-          >
-            <SearchInput
-              type="search"
-              label="Find package"
-              placeholder="Find TBA, DAN or tote"
-              value={search}
-              onChange={(value) => {
-                setSearch(value);
-                setCursor(0);
-                onHoverLoc();
-                onSelectLoc();
-              }}
-            />
-            {query ? (
-              <div className="lr-results">
-                <span role="status">
-                  {match ? current + 1 + ' / ' + matches.length : 'No matches'}
-                </span>
-                {matches.length > 1 && (
-                  <>
-                    <button aria-label="Previous match" onClick={() => move(-1)}>
-                      <ChevronUp size={16} />
-                    </button>
-                    <button aria-label="Next match" onClick={() => move(1)}>
-                      <ChevronDown size={16} />
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : (
-              multiLocation && (
-                <label className="lr-jump">
-                  <select
-                    aria-label="Jump to location"
-                    value=""
-                    onChange={(e) => {
-                      const key = e.target.value;
-                      onHoverLoc();
-                      onSelectLoc(key);
-                      if (key === lockedLoc) jump(key);
-                    }}
-                  >
-                    <option value="" disabled>
-                      Jump to…
-                    </option>
-                    {groups.map((g) => (
-                      <option key={g.key} value={g.key}>
-                        {g.index} · {label(g)} · {pkgCount(g.packages.length)}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown size={15} />
-                </label>
-              )
+            {expected && expected !== planned && (
+              <span>
+                Expected <b>{expected}</b>
+              </span>
             )}
+            {animal && <b className="lr-animal">Animal present</b>}
           </div>
-        )}
-        {groups.map((group) => {
-          const heading = label(group);
-          return (
-            <section
-              key={group.key}
-              data-location={group.index}
-              aria-label={'Location ' + group.index}
+        </header>
+        <div className="lr-package-tabs" role="group" aria-label="Package status">
+          {(Object.keys(tabs) as StopTab[]).map((key) => (
+            <button
+              key={key}
+              data-state={key}
+              disabled={!counts[key]}
+              aria-pressed={tab === key}
+              onClick={() => filter(key, search)}
             >
-              {multiLocation && (
+              {tabs[key]} <b>{counts[key]}</b>
+            </button>
+          ))}
+        </div>
+        <div
+          className="lr-search lr-finder"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target instanceof HTMLInputElement && query) {
+              e.preventDefault();
+              move(e.shiftKey ? -1 : 1);
+            }
+          }}
+        >
+          <SearchInput
+            type="search"
+            label="Find package"
+            placeholder="Find TBA, DAN or tote"
+            value={search}
+            onChange={(text) => filter('all', text)}
+          />
+          <label className="lr-jump">
+            <MapPin size={14} />
+            {groups.length} {groups.length === 1 ? 'location' : 'locations'}
+            {multiLocation && <ChevronDown size={14} />}
+            <select
+              aria-label="Jump to location"
+              value=""
+              disabled={!multiLocation}
+              onChange={(e) => {
+                const key = e.target.value;
+                onHoverLoc();
+                setSelected(null);
+                onSelectLoc(key);
+                if (key === lockedLoc || key === current?.key) jump(key);
+              }}
+            >
+              <option value="" disabled>
+                Jump to…
+              </option>
+              {groups.map((g) => (
+                <option key={g.key} value={g.key}>
+                  {g.index} · {label(g)} · {pkgCount(g.packages.length)}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="lr-package-cols">
+          <span>Tracking ID</span>
+          <span>Tote</span>
+          <span>DAN</span>
+        </div>
+        <div className="lr-stop-body" ref={body}>
+          {multiLocation && <Notes notes={notes} accessCodes={codes} />}
+          {!visible.length && (
+            <div className="lr-empty" role="status">
+              No matches
+            </div>
+          )}
+          {visible.map(({ group: g, items }) => {
+            const filtered = items.length !== g.packages.length;
+            return (
+              <section key={g.key} data-location={g.index} aria-label={'Location ' + g.index}>
                 <button
                   className="lr-location"
-                  data-hot={focusLoc === group.key || undefined}
-                  disabled={!group.planned}
-                  onPointerEnter={() => onHoverLoc(group.key)}
+                  data-hot={focusLoc === g.key || undefined}
+                  aria-pressed={lockedLoc === g.key}
+                  disabled={!g.planned}
+                  onPointerEnter={() => onHoverLoc(g.key)}
                   onPointerLeave={() => onHoverLoc()}
-                  onClick={() => onSelectLoc(group.key)}
+                  onClick={() => {
+                    setSelected(null);
+                    onSelectLoc(g.key);
+                  }}
                 >
-                  <span>{group.index}</span>
-                  <b>{heading}</b>
-                  {state === 'completed' && group.maxFeet != null && (
-                    <small data-far={group.far || undefined}>{formatDistance(group.maxFeet)}</small>
+                  <span>{g.index}</span>
+                  <b>{label(g)}</b>
+                  {filtered ? (
+                    <small>
+                      {items.length} of {g.packages.length}
+                    </small>
+                  ) : (
+                    multiLocation && <small>{pkgCount(items.length)}</small>
                   )}
-                  <small>{pkgCount(group.packages.length)}</small>
-                  {group.planned && <MapPin size={14} />}
+                  {g.maxFeet != null && completed && (
+                    <small data-far={g.far || undefined}>Scan · {formatDistance(g.maxFeet)}</small>
+                  )}
+                  {g.planned && <MapPin size={14} />}
                 </button>
-              )}
-              <Notes
-                notes={group.notes.filter((n) => !notes.includes(n))}
-                accessCodes={group.accessCodes.filter((c) => !accessCodes.includes(c))}
-              />
-              <PackageRows
-                packages={group.packages}
-                time={time}
-                shared={!!shared}
-                match={match?.id}
-              />
-            </section>
-          );
-        })}
+                {items.map((p) => (
+                  <PackageRow
+                    key={p.id}
+                    parcel={p}
+                    time={time}
+                    active={p.id === current?.id && lockedLoc === g.key}
+                    ref={p.id === current?.id ? activeRow : undefined}
+                    onSelect={() => {
+                      const clear = p.id === current?.id && lockedLoc === g.key;
+                      setSelected(clear ? null : p.id);
+                      onSelectLoc(clear ? undefined : g.key);
+                    }}
+                  />
+                ))}
+                <Notes
+                  notes={g.notes.filter((n) => !multiLocation || !notes.includes(n))}
+                  accessCodes={g.accessCodes.filter((c) => !multiLocation || !codes.includes(c))}
+                />
+              </section>
+            );
+          })}
+        </div>
+        {loading && <div role="status">Loading tote &amp; notes…</div>}
       </div>
     </div>
+  );
+}
+
+function packagesFor(groups: StopLocationGroup[], tab: StopTab, query: string) {
+  const counts: Record<StopTab, number> = { all: 0, issue: 0, completed: 0, left: 0 };
+  const visible = [];
+  const matches = [];
+  for (const group of groups) {
+    const items = [];
+    for (const p of group.packages) {
+      const state = parcelState(p);
+      counts.all++;
+      counts[state]++;
+      if (tab !== 'all' && state !== tab) continue;
+      if (query && !matchesPackage(p, query)) continue;
+      items.push(p);
+      matches.push({ key: group.key, id: p.id, exact: p.driverAid?.toLowerCase() === query });
+    }
+    if (items.length) visible.push({ group, items });
+  }
+  // Exact driver aid numbers win over partial matches, without reordering the list.
+  if (query) matches.sort((a, b) => Number(b.exact) - Number(a.exact));
+  return { counts, visible, matches };
+}
+
+function PackageRow({
+  parcel: p,
+  time,
+  active,
+  ref,
+  onSelect,
+}: {
+  parcel: LiveParcel;
+  time: Clock;
+  active: boolean;
+  ref?: Ref<HTMLButtonElement>;
+  onSelect: () => void;
+}) {
+  const state = parcelState(p);
+  const tote = parseTote(p.tote);
+  const Icon = state === 'completed' ? Check : state === 'issue' ? X : Clock3;
+  const result =
+    state === 'left' ? (p.task === 'PICK_UP' ? 'Awaiting pickup' : 'On van') : formatOutcome(p);
+  const outcome =
+    p.status === 'delivered' && result !== 'Delivered'
+      ? 'Delivered to ' + result.toLowerCase()
+      : result;
+  return (
+    <button ref={ref} className="lr-package" aria-current={active || undefined} onClick={onSelect}>
+      <span>{p.tracking || 'Package'}</span>
+      <span className="lr-tote" title={p.tote ?? undefined}>
+        {tote && <i style={{ background: tote.color }} />}
+        {tote?.name ?? '—'}
+      </span>
+      <b>{p.driverAid || '—'}</b>
+      <span className="lr-result" data-state={state}>
+        <Icon aria-hidden size={15} strokeWidth={3} />
+        <span>{outcome}</span>
+        {state !== 'left' && p.executedAt != null && <time>{time(p.executedAt)}</time>}
+        {state === 'left' && p.startAt != null && p.endAt != null && (
+          <time>
+            {time(p.startAt)} – {time(p.endAt)}
+          </time>
+        )}
+      </span>
+    </button>
   );
 }
