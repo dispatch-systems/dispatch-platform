@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   memo,
   useCallback,
   useEffect,
@@ -172,14 +173,18 @@ const DriverRow = memo(function DriverRow({
         )}
         <span className="lr-finish">{d.finishAt != null && time(d.finishAt)}</span>
       </span>
-      <span className="lr-bar" aria-hidden="true">
+      <span
+        className="lr-bar"
+        aria-hidden="true"
+        style={{ '--lr-actual': `${actual}%` } as CSSProperties}
+      >
         {behind && (
           <span
             className="lr-bar-gap"
             style={{ left: `${actual}%`, width: `${planned - actual}%` }}
           />
         )}
-        <span className="lr-bar-fill" style={{ width: `${actual}%` }} />
+        <span className="lr-bar-fill" />
         {planned != null && <i className="lr-bar-tick" style={{ left: `${planned}%` }} />}
         <span className="lr-bar-lbl">
           <span>{pctLabel}</span>

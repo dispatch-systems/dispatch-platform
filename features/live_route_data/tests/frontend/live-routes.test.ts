@@ -3,6 +3,7 @@ import test from 'node:test';
 import { applyDetail, applyOverview, loadStop } from '../../api/detail.js';
 import type { LiveOverview } from '../../api/index.js';
 import type { LiveDriver, LiveParcel, LiveRoutePatch, LiveStop } from '../../api/index.js';
+import { markerProjector } from '../../frontend/map/markers.js';
 import {
   deliveryScans,
   distanceFeet,
@@ -138,6 +139,22 @@ test('route risk sets the color independently of the signed gap and individual c
   assert.equal(paceLabel({ ...driver, delta: null }), 'At risk');
   assert.equal(pace({ ...driver, pace: 'NOT_FOUND', delta: 0 }), 'unknown');
   assert.equal(pace({ ...driver, delta: null, pace: null }), 'unknown');
+});
+
+test('the map shows the route gap and changes color when Cortex reclassifies the same gap', () => {
+  const project = markerProjector();
+  const row = {
+    ...driver,
+    route: 'CX8',
+    position: { longitude: -117, latitude: 34 },
+    delta: -8,
+  };
+  const risk = project('drivers', [], [row]).get(row.id)!;
+  assert.equal(risk.title, 'Alex Gray · CX8 · 8 behind');
+  assert.equal(risk.feature.properties.color, '#fcc201');
+  const behind = project('drivers', [], [{ ...row, pace: 'BEHIND' }]).get(row.id)!;
+  assert.equal(behind.title, risk.title);
+  assert.equal(behind.feature.properties.color, '#ee5a46');
 });
 
 test('a shared route counts once and filtering shows the matching pace on every helper', () => {
