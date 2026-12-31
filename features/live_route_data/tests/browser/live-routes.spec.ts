@@ -1138,9 +1138,13 @@ test('the fleet map opens a route and shows issue packages in the linked list', 
   await expect(match).toBeInViewport();
   await expect(list.getByText(/^TBA/)).toHaveCount(1);
   await expect(last.getByText('TBA550000020522')).toBeInViewport();
-  // A location outside the search still opens from the map and keeps its original number.
-  await map.getByRole('button', { name: /Planned location 1:/ }).click();
+  // Jumping outside the search restores the list and selects the original map number.
+  await list.getByRole('combobox', { name: 'Jump to location' }).selectOption({ index: 1 });
   await expect(find).toHaveValue('');
+  await expect(map.getByRole('button', { name: /Planned location 1:/ })).toHaveAttribute(
+    'data-hot',
+    'true',
+  );
   await expect(list.getByText(/^TBA/)).toHaveCount(35);
   await expect(list.getByText('TBA550000020488')).toBeInViewport();
   await find.fill('TBA550000020522');

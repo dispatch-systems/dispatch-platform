@@ -91,6 +91,8 @@ export function StopDetails({
     [];
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<StopTab>('all');
+  // A new search starts on its first hit. Selecting a location clears that hit until
+  // another package is chosen or the search changes.
   const [selected, setSelected] = useState<string | null>();
   const query = search.trim().toLowerCase();
   const { counts, visible, matches } = useMemo(
@@ -108,8 +110,9 @@ export function StopDetails({
     back.current?.focus({ preventScroll: true });
   }, []);
   const filter = (value: StopTab, text: string) => {
-    setTab(value);
     setSearch(text);
+    if (value === tab && text.trim().toLowerCase() === query) return;
+    setTab(value);
     setSelected(undefined);
     onHoverLoc();
     onSelectLoc();
@@ -117,7 +120,7 @@ export function StopDetails({
   };
   const move = (step: number) => {
     if (!matches.length) return;
-    const pos = current ? matches.indexOf(current) : -1;
+    const pos = current ? matches.indexOf(current) : step === 1 ? -1 : 0;
     setSelected(matches[(pos + step + matches.length) % matches.length]!.id);
   };
   useLayoutEffect(() => {
@@ -249,7 +252,7 @@ export function StopDetails({
                 onHoverLoc();
                 setSelected(null);
                 onSelectLoc(key);
-                if (key === lockedLoc || key === current?.key) jump(key);
+                if (key === lockedLoc) jump(key);
               }}
             >
               <option value="" disabled>
@@ -288,7 +291,7 @@ export function StopDetails({
                   onPointerLeave={() => onHoverLoc()}
                   onClick={() => {
                     setSelected(null);
-                    onSelectLoc(g.key);
+                    onSelectLoc(lockedLoc === g.key && !current ? undefined : g.key);
                   }}
                 >
                   <span>{g.index}</span>
