@@ -58,12 +58,17 @@ export function initials(name: string) {
   );
 }
 
+export function parcelState(p: LiveParcel): StopState {
+  if (p.status === 'issue') return 'issue';
+  // A loadout scan on a delivery isn't a completed pickup.
+  return p.status === 'delivered' || (p.task === 'PICK_UP' && p.status === 'picked_up')
+    ? 'completed'
+    : 'left';
+}
+
 export function stopState(s: LiveStop): StopState {
   if (s.packages.some((p) => p.status === 'issue')) return 'issue';
-  return s.packages.length > 0 &&
-    s.packages.every(
-      (p) => p.status === 'delivered' || (p.task === 'PICK_UP' && p.status === 'picked_up'),
-    )
+  return s.packages.length && s.packages.every((p) => parcelState(p) === 'completed')
     ? 'completed'
     : 'left';
 }
@@ -177,40 +182,52 @@ export function formatOutcome(parcel: Pick<LiveParcel, 'status' | 'reason'>): st
   if (parcel.status === 'picked_up') return 'Picked up';
   return 'On van';
 }
-const TOTE_DOTS: [RegExp, string, string][] = [
-  [/^(?:YEL|YLO|YELLOW)\b/i, '#eab308', 'YEL'],
-  [/^(?:GRE|GRN|GREEN)\b/i, '#10b981', 'GRE'],
-  [/^(?:ORA|ORG|ORANGE)\b/i, '#f97316', 'ORA'],
-  [/^(?:NAV|NAVY|BLU|BLUE)\b/i, '#3b82f6', 'NAV'],
-  [/^(?:BLK|BLACK)\b/i, '#64748b', 'BLK'],
-  [/^(?:RED)\b/i, '#ef4444', 'RED'],
-  [/^(?:PUR|PURPLE)\b/i, '#a855f7', 'PUR'],
-  [/^(?:PNK|PINK)\b/i, '#ec4899', 'PNK'],
-  [/^(?:GRY|GRAY|GREY)\b/i, '#94a3b8', 'GRY'],
+const TOTE_DOTS: [RegExp, string, string, string][] = [
+  [/^(?:YEL|YLO|YELLOW)\b/i, '#eab308', 'YEL', 'Yellow'],
+  [/^(?:GRE|GRN|GREEN)\b/i, '#10b981', 'GRE', 'Green'],
+  [/^(?:ORA|ORG|ORANGE)\b/i, '#f97316', 'ORA', 'Orange'],
+  [/^(?:NAV|NVY|NAVY)\b/i, '#11618a', 'NAV', 'Navy'],
+  [/^(?:BLU|BLUE)\b/i, '#3b82f6', 'BLU', 'Blue'],
+  [/^(?:BLK|BLACK)\b/i, '#64748b', 'BLK', 'Black'],
+  [/^(?:RED)\b/i, '#ef4444', 'RED', 'Red'],
+  [/^(?:PUR|PURPLE)\b/i, '#a855f7', 'PUR', 'Purple'],
+  [/^(?:PNK|PINK)\b/i, '#ec4899', 'PNK', 'Pink'],
+  [/^(?:GRY|GRAY|GREY)\b/i, '#94a3b8', 'GRY', 'Gray'],
 ];
-export type ToteBadge = { color: string; label: string };
+export type ToteBadge = { color: string; label: string; name: string };
 export function parseTote(raw: string | null | undefined): ToteBadge | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
+  const trimmed = raw?.trim();
   if (!trimmed || trimmed.toUpperCase() === 'N/A') return null;
   // Scanned bag codes put the color after the number, e.g. NA_HA-DB-3318_GRN.
   const code = /(?:^|[-_])(\d+)[-_]([a-z]{3})$/i.exec(trimmed);
-  if (code) {
-    const suffix = code[2]!.toUpperCase();
-    const match = TOTE_DOTS.find(([pattern]) => pattern.test(suffix));
-    if (match) return { color: match[1], label: `${suffix} ${code[1]}` };
-  }
-  for (const [pattern, color, abbr] of TOTE_DOTS) {
+  for (const [pattern, color, abbr, name] of TOTE_DOTS) {
+    if (code && pattern.test(code[2]!)) {
+      return { color, label: code[2]!.toUpperCase() + ' ' + code[1], name: name + ' ' + code[1] };
+    }
     if (pattern.test(trimmed)) {
       const num = trimmed
         .replace(pattern, '')
         .replace(/^[\s\-_#]+/, '')
         .trim();
-      return { color, label: num ? `${abbr} ${num}` : abbr };
+      return { color, label: num ? abbr + ' ' + num : abbr, name: num ? name + ' ' + num : name };
     }
   }
-  return { color: '#94a3b8', label: trimmed };
+  return { color: '#94a3b8', label: trimmed, name: trimmed };
 }
+
+export function matchesPackage(p: LiveParcel, query: string) {
+  if (
+    p.tracking?.toLowerCase().includes(query) ||
+    p.driverAid?.toLowerCase().includes(query) ||
+    p.tote?.toLowerCase().includes(query)
+  )
+    return true;
+  const tote = parseTote(p.tote);
+  return (
+    !!tote && (tote.label.toLowerCase().includes(query) || tote.name.toLowerCase().includes(query))
+  );
+}
+
 export type StopLocationGroup = {
   key: string;
   index: number;
@@ -386,14 +403,7 @@ export function matchesStop(s: LiveStop, query: string) {
   return (
     String(s.number).startsWith(query.replace(/^#/, '')) ||
     !!s.address?.toLowerCase().includes(query) ||
-    s.packages.some(
-      (p) =>
-        p.tracking?.toLowerCase().includes(query) ||
-        p.address?.toLowerCase().includes(query) ||
-        p.driverAid?.toLowerCase().includes(query) ||
-        p.tote?.toLowerCase().includes(query) ||
-        parseTote(p.tote)?.label.toLowerCase().includes(query),
-    )
+    s.packages.some((p) => p.address?.toLowerCase().includes(query) || matchesPackage(p, query))
   );
 }
 export function visibleStops(stops: LiveStop[], tab: StopTab, query: string) {
