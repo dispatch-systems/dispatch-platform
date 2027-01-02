@@ -1,6 +1,6 @@
 import { test, expect, login, openDsp } from '../../../../core/shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../../core/shell/tests/support/mail-support.js';
-import { collectRoster } from '../../../driver_profiles/tests/support/roster.js';
+import { collectNow } from '../../../../core/collection/tests/support/collect.js';
 import type { ConductHistory } from '../../api/index.js';
 
 for (const refusal of [false, true]) {
@@ -10,7 +10,21 @@ for (const refusal of [false, true]) {
     browser,
   }) => {
     const owner = await dispatch.client();
-    const dsp = await collectRoster(owner);
+    const dsp = owner.session.dsps.find((d: { name: string }) => d.name === 'Northline Logistics');
+    await owner.select(dsp.id);
+    await owner.post('/api/dsp/profile', {
+      name: dsp.name,
+      abbreviation: 'NLL',
+      stationCode: 'TST1',
+      timezone: dsp.timezone,
+    });
+    await owner.select(dsp.id);
+    const connected = await owner.post('/api/dsp/connections/cortex', {
+      username: 'fixture@example.test',
+      password: 'fixture-password',
+    });
+    expect(connected.value.status).toBe('ready');
+    await collectNow(owner, 'associates', 'notice-roster');
     const history = (await owner.read(
       '/api/dsp/conduct/writeups?status=waiting',
     )) as ConductHistory;

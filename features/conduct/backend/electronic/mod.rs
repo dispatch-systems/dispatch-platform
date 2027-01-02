@@ -38,7 +38,7 @@ pub(crate) fn panel(store: &Store, state: &State, c: &Context, id: &str) -> Resu
     )?;
     let mut events=db.all("SELECT seq,action,at,actor,channel,destination,delivery,comments FROM conduct_activity WHERE writeup_id=? ORDER BY seq DESC LIMIT 100",[id])?;
     let version = events.first().map_or(0, |row| n(row, "seq"));
-    delivery::outcomes(store, &c.dsp.id, &mut events)?;
+    delivery::outcomes(store, c, &mut events)?;
     for event in &mut events {
         if let Some(d) = destinations
             .iter()

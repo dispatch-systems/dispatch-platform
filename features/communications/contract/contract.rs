@@ -185,3 +185,17 @@ pub enum Outcome {
 pub fn for_dsp(db: &Store, dsp: &str) -> Result<Option<&'static dyn AutomatedTexts>> {
     dispatch_core::manifest::exposes::for_dsp::<dyn AutomatedTexts>(db, dsp)
 }
+
+/// For a member choosing where to send a document. An independently enabled
+/// line can offer its own phones even when Dispatch Phone itself is off.
+/// The caller must use shown_phones and workspaces for the actual destinations.
+pub fn for_documents(db: &Store, c: &Context) -> Result<Option<&'static dyn AutomatedTexts>> {
+    let Some((feature, sender)) =
+        dispatch_core::manifest::registry().exposed::<dyn AutomatedTexts>()
+    else {
+        return Ok(None);
+    };
+    let available = db.feature_enabled(&c.dsp.id, feature.switch.id)?
+        || !sender.shown_phones(db, c)?.is_empty();
+    Ok(available.then_some(sender))
+}

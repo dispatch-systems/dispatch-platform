@@ -51,7 +51,7 @@ impl Pace {
                 "SELECT at,CASE WHEN automation=?3 THEN COALESCE((SELECT a.body FROM communications_automated_texts a \
                 WHERE a.text_id=phones_texts.id AND a.automation=?3),body) ELSE body END \
                 FROM phones_texts INDEXED BY phones_texts_written \
-             WHERE at>? AND device_id=? AND origin='dispatch' ORDER BY at,rowid",
+             WHERE at>?1 AND device_id=?2 AND origin='dispatch' ORDER BY at,rowid",
                 params![at - MINUTE, device, dispatch_communications_contract::PRIVATE_DOCUMENT],
             )?
             .into_iter()

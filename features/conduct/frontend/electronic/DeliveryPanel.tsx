@@ -161,7 +161,7 @@ function SendDialog({
   const [choice, setChoice] = useState(initial?.id);
   const available = data.choices.filter((d) => d.channel === channel);
   const selected = action === 'resend' ? existing : available.find((d) => d.id === choice);
-  const phones = [...new Set(available.map((d) => d.sender))];
+  const phones = new Map(available.map((d) => [d.source, d.sender]));
   const title = action === 'send' && w.electronic ? 'Send copy' : titles[action];
   const submit = useAction(
     async () => {
@@ -209,18 +209,20 @@ function SendDialog({
               <label>
                 From
                 <select
-                  value={selected.sender}
+                  value={selected.source}
                   disabled={action === 'resend' || submit.busy}
                   onChange={(e) =>
                     setChoice(
                       available.find(
-                        (d) => d.sender === e.target.value && d.label === selected.label,
+                        (d) => d.source === e.target.value && d.recipient === selected.recipient,
                       )?.id,
                     )
                   }
                 >
-                  {phones.map((name) => (
-                    <option key={name}>{name}</option>
+                  {Array.from(phones, ([source, name]) => (
+                    <option key={source} value={source}>
+                      {name}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -233,7 +235,7 @@ function SendDialog({
                 onChange={(e) => setChoice(e.target.value)}
               >
                 {available
-                  .filter((d) => d.sender === selected.sender)
+                  .filter((d) => d.source === selected.source)
                   .map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.label}

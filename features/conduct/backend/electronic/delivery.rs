@@ -25,6 +25,8 @@ pub(super) struct Destination {
     pub channel: &'static str,
     pub label: String,
     pub sender: String,
+    pub source: String,
+    pub recipient: String,
     #[serde(skip)]
     from: String,
     #[serde(skip)]
@@ -54,6 +56,11 @@ pub(super) fn choices(
                 channel,
                 label,
                 sender,
+                source: crypto::sign(&store.key, &format!("source:{dsp}:{channel}:{from}")),
+                recipient: crypto::sign(
+                    &store.key,
+                    &format!("recipient:{dsp}:{}:{channel}:{to}", person.code),
+                ),
                 from: from.into(),
                 to: to.into(),
             });
@@ -85,13 +92,11 @@ pub(super) fn choices(
             );
         }
     }
-    let Some(sender) = messages::for_dsp(store, dsp)? else {
+    let Some(sender) = messages::for_documents(store, c)? else {
         return Ok(list);
     };
     for phone in sender.shown_phones(store, c)? {
-        if !phone.online {
-            continue;
-        }
+        let status = if phone.online { "" } else { " · Offline" };
         for number in &person.phones {
             let Some(to) = sender.sms_destination(number) else {
                 continue;
@@ -104,7 +109,7 @@ pub(super) fn choices(
                 &phone.id,
                 &to,
                 format!("••• ••• {}", ending(&to)),
-                format!("{} · {}", phone.name, ending(&phone.number)),
+                format!("{} · {}{status}", phone.name, ending(&phone.number)),
             );
         }
     }
@@ -173,7 +178,7 @@ pub(super) fn queue(
             text:body,
         });
     }
-    let sender = messages::for_dsp(store, dsp)?.ok_or_else(unavailable)?;
+    let sender = messages::for_documents(store, c)?.ok_or_else(unavailable)?;
     let id = crypto::id("document")?;
     let key = &id;
     let automation = PRIVATE_DOCUMENT;
@@ -212,7 +217,8 @@ pub(super) fn unavailable() -> Error {
     Error::new("conduct_unavailable", 409)
 }
 
-pub(super) fn outcomes(store: &Store, dsp: &str, events: &mut [Value]) -> Result<()> {
+pub(super) fn outcomes(store: &Store, c: &Context, events: &mut [Value]) -> Result<()> {
+    let dsp = &c.dsp.id;
     let mut keys = Vec::new();
     for event in &mut *events {
         let Some(key) = event["delivery"].as_str() else {
@@ -231,7 +237,7 @@ pub(super) fn outcomes(store: &Store, dsp: &str, events: &mut [Value]) -> Result
         }
     }
     if !keys.is_empty()
-        && let Some(sender) = messages::for_dsp(store, dsp)?
+        && let Some(sender) = messages::for_documents(store, c)?
     {
         let states = sender.outcomes(store, dsp, PRIVATE_DOCUMENT, &keys)?;
         for event in events {

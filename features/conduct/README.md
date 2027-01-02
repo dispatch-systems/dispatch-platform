@@ -9,12 +9,26 @@ it never does. The wait runs from the driver's latest writeup in the category, a
 reduces by starts the next wait. A driver's next writeup in it is suggested
 one tier above where they stand, never below the tier the category starts at, and Final again
 once they're at Final; written, it puts them at its tier, or keeps them higher, and starts the
-wait again. The page prints the notice; the driver signs it on paper; someone marks it signed,
-with a photo of the paper signed, which someone who manages Conduct can replace later.
+wait again.
+
+Save Only stores the notice. Print saves and opens the paper form. Send saves and opens a
+destination picker, also available on saved notices. Cancel leaves the notice saved. Only
+confirming a destination queues a message. Paper signatures still need a photo.
+
+Electronic delivery uses a collected email, a matched Slack account or a personal number
+from a connected phone the member may use. Hidden and beta phone lines are excluded on
+selection and submission. A paired offline phone has ten minutes to take the message.
+The message carries both the link and four-digit PIN, so anyone with the message can
+respond. Resends keep the same credentials with no deadline. An edit, revocation, replacement,
+return to paper, signature or refusal closes the old invitation. Five wrong PINs temporarily
+lock it. An employee can comment, draw or type a signature, or confirm a refusal. Either
+outcome preserves a PDF and allows a 15-minute download. A member can send a new copy-only
+invitation without reopening the decision.
 
 - **Switch:** `conduct`, off for every DSP until the platform owner switches it on. It needs no
   connection.
-- **Uses:** `files`, what a feature exposes as where a DSP keeps its files, to back signed
+- **Uses:** `automated_texts` for texts and Slack messages, platform mail for email, and
+  `files`, what a feature exposes as where a DSP keeps its files, to back signed
   copies up while the DSP has one and chose to. Conduct never learns which feature keeps them.
 - **Permissions:** `conduct.use`, to see every writeup, write one up, change or delete one not yet
   signed, and mark one signed. `conduct.manage`, which includes it, to replace a signed one's
@@ -37,7 +51,10 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
   `GET /api/dsp/conduct/context` supplies standing and previous notices at the selected
   notice date, preserving an edited notice's position within that day. A writeup mutation
   answers with that writeup; deleting one, and category mutations, with the compact overview.
-  Signing needs a photo kept (`conduct_copy_required` without it). Keeping a photo of a signed
+  GET and POST `/api/dsp/conduct/writeups/{id}/electronic` read delivery choices and activity
+  and manage the invitation. Employees use the DSP address and `/api/conduct/` endpoints
+  `open`, `original`, `respond` and `copy` without a Dispatch account.
+  Paper signing needs a photo kept (`conduct_copy_required` without it). Keeping a photo of a signed
   one, through the same `/copy`, and deleting a signed one need `conduct.manage`
   (`permission_denied` without it). Writeups under
   `/api/dsp/conduct/writeups[/{id}[/sign|/delete|/copy]]`, behind `conduct.use`; categories under
@@ -61,6 +78,8 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
     code names now, a merged person's code finding whoever kept their IDs. Signed, it never
     changes again, and only a member who manages Conduct deletes it, for good: where its person
     stands is worked out without it from then on. Edits name the revision they read.
+  - `conduct_links`, `conduct_activity` and `conduct_responses` store the current encrypted
+    invitation, delivery and response history, and final receipt including any refusal date.
   - `conduct_requests`: actor-bound receipts for copy uploads and signatures, committed with
     the mutation. Retrying the same request returns its result; another actor, payload or
     notice cannot reuse it. Receipts cascade with unsigned deletion so an older release can
@@ -110,6 +129,8 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
 
 ## Where things are
 
+- `backend/electronic/`, `frontend/electronic/` and `backend/pdf.rs` handle delivery, employee
+  responses, and original and completed documents.
 - `backend/standing.rs`: the tier rules, climbing and stepping down: where each person stands in
   each category, when they next step down, and where they stood before each writeup.
 - `backend/categories.rs`, `writeups.rs`, `copies.rs`, `requests.rs`: their storage, revision
@@ -127,7 +148,7 @@ with a photo of the paper signed, which someone who manages Conduct can replace 
 - `frontend/notice/`: the notice, laid out in points as the DSP's own form so it prints on one
   letter page, a section too long for its four lines shrinking to fit, with printing refused below 7pt
   and all saved text preserved; responsive width fitting and an enlarged reading view; its fixed wording in
-  `wording.ts`; printing it alone; and in `fonts/`, the free fonts it falls back on where a
+  `wording.ts`; printing it alone; and in `api/fonts/`, the free fonts it falls back on where a
   computer lacks Arial Narrow, Arial or Snell Roundhand, each with its license.
 - `frontend/compose/`: the writeup form, searchable driver picker and directly editable
   template blanks, with full-text editing and client-side section limits, and a Last coached box

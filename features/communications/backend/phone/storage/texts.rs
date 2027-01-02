@@ -184,8 +184,8 @@ impl TextStore for Store {
             "SELECT id,device_id,direction,origin,number,\
              CASE WHEN automation=?3 THEN (SELECT a.body FROM communications_automated_texts a \
              WHERE a.text_id=phones_texts.id AND a.automation=?3) ELSE body END body,\
-             at,sent_by,status,status_at,error,change,automation,gif,attempt FROM phones_texts WHERE device_id=? AND origin='dispatch' \
-             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
+             at,sent_by,status,status_at,error,change,automation,gif,attempt FROM phones_texts WHERE device_id=?1 AND origin='dispatch' \
+             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?2",
             params![device, MOST_TEXTS as i64, dispatch_communications_contract::PRIVATE_DOCUMENT],
         )?;
         drop(db);

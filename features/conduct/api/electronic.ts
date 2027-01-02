@@ -1,7 +1,14 @@
 import type { ConductWriteup } from './index.js';
 
 export type Channel = 'Text message' | 'Email' | 'Slack';
-export type Destination = { id: string; channel: Channel; label: string; sender: string };
+export type Destination = {
+  id: string;
+  channel: Channel;
+  label: string;
+  sender: string;
+  source: string;
+  recipient: string;
+};
 export type Delivery = {
   revision: number;
   version: number;
