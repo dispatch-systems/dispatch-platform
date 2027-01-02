@@ -35,9 +35,10 @@ export function WriteupTier({ writeup }: { writeup: ConductWriteupRow }) {
 
 /** Whether a writeup is signed, and when. */
 export function SignedState({ writeup }: { writeup: ConductWriteupRow }) {
+  if (writeup.refusedOn) return <span className="conduct-state conduct-state-refused">Refused to sign {printedDay(writeup.refusedOn)}</span>;
   return writeup.signedOn ? (
     <span className="conduct-state conduct-state-signed">
-      Signed {printedDay(writeup.signedOn)}
+      {writeup.electronic ? 'Signed electronically' : 'Signed'} {printedDay(writeup.signedOn)}
     </span>
   ) : (
     <span className="conduct-state conduct-state-waiting">Awaiting signature</span>
@@ -147,7 +148,7 @@ export function WriteupStatus({
         </span>
       </span>
     );
-  if (writeup.signedOn || !markSigned) return <SignedState writeup={writeup} />;
+  if (writeup.signedOn || writeup.electronic || !markSigned) return <SignedState writeup={writeup} />;
   return (
     <button
       type="button"

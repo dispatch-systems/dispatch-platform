@@ -145,6 +145,8 @@ export type Route = DspRoute | PlatformRoute;
 
 declare module './installed.js' {
   interface FrontendFeature {
+    /** A stand-alone page opened by a private link, before loading an account. */
+    publicPage?: { prefix: string; render: (token: string) => ReactNode };
     /** Its pages, in sidebar order. */
     routes?: readonly Route[];
     /** Its sidebars of pages, each an item of the app's sidebar listing the pages under it. */

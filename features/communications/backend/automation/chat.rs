@@ -212,7 +212,7 @@ impl Chat {
                 let conversation = opened(&db, &item.team, &item.user, channel, name)?;
                 let sent = Sent {
                     ts,
-                    text: &self.body,
+                    text: if self.automation == dispatch_communications_contract::PRIVATE_DOCUMENT { "Private document" } else { &self.body },
                     at: *at,
                     by: Author::Automation(&self.automation),
                     name: &self.name,

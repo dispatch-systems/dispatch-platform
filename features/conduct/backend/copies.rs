@@ -45,6 +45,7 @@ pub(crate) fn keep(
             return Ok(());
         }
         let writeup = keepable(&db, c, id, revision)?;
+        super::electronic::close(&db,c,id,"Switched to paper")?;
         db.exec(
             "INSERT INTO conduct_copies (writeup_id,media_type,bytes,added_by_name,added_at) \
              VALUES (?,?,?,?,?) ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,\
@@ -73,6 +74,7 @@ pub(crate) fn keep(
 /// of its paper: anyone who uses Conduct until it's signed, then only who manages it.
 fn keepable(db: &Db, c: &Context, id: &str, revision: i64) -> Result<ConductWriteup> {
     let writeup = writeups::one(db, id)?;
+    ensure(!writeup.row.electronic, "conduct_writeup_signed", 409)?;
     ensure(
         writeup.row.revision == revision,
         "conduct_writeup_changed",

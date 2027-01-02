@@ -21,6 +21,11 @@ import type {
 
 /** What its error codes say. Only its own screens make the calls that raise them. */
 const errors: Readonly<Record<string, string>> = {
+  conduct_unavailable: 'That delivery option is no longer available. Reopen the writeup.',
+  conduct_pin_wrong: 'Incorrect PIN.',
+  conduct_pin_locked: 'Too many attempts. Try again in one minute.',
+  conduct_link_closed: 'This link is closed.',
+  conduct_session_expired: 'This session has expired.',
   conduct_person_not_found: 'This person is no longer in Driver Match. Choose someone else.',
   conduct_category_not_found: 'This category was retired. Choose another.',
   conduct_category_changed: 'This category changed in another session. Close it and open it again.',
@@ -39,7 +44,7 @@ const errors: Readonly<Record<string, string>> = {
   conduct_copy_required: 'Add a photo of the signed writeup.',
   conduct_request_conflict: 'This attempt already saved different changes. Open the writeup again.',
 };
-const api = wordedApi(errors);
+export const api = wordedApi(errors);
 
 function useConductRead<T>(url: string, refreshKey?: string) {
   const load = useCallback((signal: AbortSignal) => api<T>(url, undefined, signal), [url]);
@@ -49,7 +54,7 @@ function useConductRead<T>(url: string, refreshKey?: string) {
 /** Compact current standings and history totals. */
 export const useConductOverview = () => useConductRead<ConductOverview>(conductUrl);
 
-const writeupUrl = (id: string) => `${conductUrl}/writeups/${encodeURIComponent(id)}`;
+export const writeupUrl = (id: string) => `${conductUrl}/writeups/${encodeURIComponent(id)}`;
 /** The address of the photo of a writeup's signed paper. */
 export const copyUrl = (id: string) => `${writeupUrl(id)}/copy`;
 
@@ -58,7 +63,7 @@ export const useWriteup = (id: string, refreshKey?: string) =>
   useConductRead<ConductWriteup>(writeupUrl(id), refreshKey);
 
 /** Acknowledged notice data replaces any older detail, even when its next read fails. */
-async function saveWriteup(save: () => Promise<ConductSaved>) {
+export async function saveWriteup(save: () => Promise<ConductSaved>) {
   const session = dataCache.session;
   const saved = await save();
   if (session === dataCache.session) dataCache.put(writeupUrl(saved.writeup.id), saved.writeup);

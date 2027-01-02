@@ -181,10 +181,12 @@ impl TextStore for Store {
     fn phones_outbox(&self, dsp: &str, device: &str) -> Result<Vec<(Text, i64)>> {
         let db = self.dsp(dsp)?;
         let rows = db.all(
-            "SELECT id,device_id,direction,origin,number,body,at,sent_by,status,status_at,error,\
-             change,automation,gif,attempt FROM phones_texts WHERE device_id=? AND origin='dispatch' \
+            "SELECT id,device_id,direction,origin,number,\
+             CASE WHEN automation=?3 THEN (SELECT a.body FROM communications_automated_texts a \
+             WHERE a.text_id=phones_texts.id AND a.automation=?3) ELSE body END body,\
+             at,sent_by,status,status_at,error,change,automation,gif,attempt FROM phones_texts WHERE device_id=? AND origin='dispatch' \
              AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
-            params![device, MOST_TEXTS as i64],
+            params![device, MOST_TEXTS as i64, dispatch_communications_contract::PRIVATE_DOCUMENT],
         )?;
         drop(db);
         let attempts: Vec<i64> = rows.iter().map(|row| n(row, "attempt")).collect();
@@ -281,7 +283,7 @@ impl TextStore for Store {
                     id,
                     device,
                     to,
-                    outgoing.body,
+                    if automation.is_some_and(|(id,_,_)| id == dispatch_communications_contract::PRIVATE_DOCUMENT) { "Private document" } else { &outgoing.body },
                     at,
                     member,
                     change
@@ -326,6 +328,7 @@ impl TextStore for Store {
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
+            ensure(s(&found, "automation") != dispatch_communications_contract::PRIVATE_DOCUMENT, "phones_text_not_found",404)?;
             // A new attempt, from the phone of its line a new text to its number would go from,
             // or, of an automation's, from the phone it named and no other; the one before kept
             // by the phone that had it, whose delivery report still counts.

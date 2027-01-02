@@ -124,7 +124,7 @@ impl FromRow for Replaced {
 const UNSAVED: &str = "FROM conduct_writeups w JOIN conduct_copies k ON k.writeup_id=w.id \
      JOIN conduct_categories c ON c.id=w.category_id \
      LEFT JOIN conduct_backups b ON b.writeup_id=w.id \
-     WHERE w.signed_on IS NOT NULL AND b.saved_id IS NULL";
+     WHERE (w.signed_on IS NOT NULL OR EXISTS(SELECT 1 FROM conduct_responses r WHERE r.writeup_id=w.id)) AND b.saved_id IS NULL";
 
 /// Whether Conduct backs the DSP's signed copies up now: it serves the DSP, with Conduct on
 /// there and the backup chosen.
@@ -143,7 +143,7 @@ fn due(store: &Store, state: &State, dsp: &str, at: i64, most: usize) -> Result<
     let mut due: Vec<Photo> = store.dsp(dsp)?.query_as(
         &format!(
             "SELECT w.id,w.person,w.person_name,w.category_id,c.name category_name,w.tier,\
-             w.written_on,w.signed_by_name,COALESCE(b.attempts,0) attempts,w.revision {UNSAVED} \
+             w.written_on,COALESCE(w.signed_by_name,w.person_name) signed_by_name,COALESCE(b.attempts,0) attempts,w.revision {UNSAVED} \
              AND COALESCE(b.due_at,0)<=? ORDER BY COALESCE(b.due_at,0),w.signed_at,w.id LIMIT ?"
         ),
         params![at, most as i64],
@@ -607,6 +607,7 @@ fn tier(tier: ConductTier) -> &'static str {
 fn extension(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
+        "application/pdf" => "pdf",
         "image/webp" => "webp",
         _ => "jpg",
     }

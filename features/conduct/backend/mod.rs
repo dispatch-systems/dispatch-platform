@@ -12,6 +12,7 @@ pub(crate) mod backups;
 pub(crate) mod categories;
 pub(crate) mod copies;
 pub(crate) mod demo;
+pub(crate) mod electronic;
 pub(crate) mod history;
 pub(crate) mod overview;
 mod requests;

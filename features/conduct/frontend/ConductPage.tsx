@@ -110,6 +110,7 @@ export function ConductPage({ view }: { view: DspView }) {
   const { overview, error, refresh, take, reload } = useConduct(view.dsp.timezone);
   const [guards] = useState<Guards>(() => new Set());
   const { address, open, back, filters } = useConductAddress(guards);
+  const [toSend, setToSend] = useState<ConductWriteup>();
   const [toPrint, setToPrint] = useState<ConductWriteup>();
   const clearPrint = useCallback(() => setToPrint(undefined), []);
   const navigation = useRef(0);
@@ -133,10 +134,11 @@ export function ConductPage({ view }: { view: DspView }) {
     <LeaveGuards value={guards}>
       <DataState data={overview} error={error} retry={refresh}>
         {(overview) => {
-          const opened = (saved: ConductSaved, andPrint = false) => {
+          const opened = (saved: ConductSaved, next: 'save' | 'print' | 'send') => {
             take();
             open({ view: 'writeup', id: saved.writeup.id }, { replace: true, saved: true });
-            if (andPrint) setToPrint(saved.writeup);
+            if (next === 'print') setToPrint(saved.writeup);
+            setToSend(next === 'send' ? saved.writeup : undefined);
           };
           switch (address.view) {
             case 'list':
@@ -173,6 +175,8 @@ export function ConductPage({ view }: { view: DspView }) {
                   key={address.id}
                   overview={overview}
                   id={address.id}
+                  sendOnOpen={toSend?.id===address.id ? toSend.revision : undefined}
+                  openedSend={() => setToSend(undefined)}
                   manages={can(view, 'conduct.manage')}
                   back={back}
                   edit={() => open({ view: 'write', edit: address.id })}

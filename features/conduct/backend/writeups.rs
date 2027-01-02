@@ -19,13 +19,13 @@ pub(crate) struct Subject {
 }
 
 /// What a writeup's row selects, with whether a photo of its signed paper is kept.
-const SELECT: &str = "SELECT w.*, EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy \
-     FROM conduct_writeups w";
+const SELECT: &str = "SELECT w.*, r.refused_on, r.writeup_id IS NOT NULL electronic, EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy \
+     FROM conduct_writeups w LEFT JOIN conduct_responses r ON r.writeup_id=w.id";
 
 pub(crate) const ROWS: &str = "SELECT w.id,w.person,w.person_name,w.category_id,w.tier,w.final_kind,\
      w.suspension,w.written_on,w.supervisor_id,w.supervisor_name,w.signed_on,w.signed_by_id,\
-     w.signed_by_name,w.revision,w.created_at,\
-     EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy FROM conduct_writeups w";
+     w.signed_by_name,w.revision,w.created_at,r.refused_on,r.writeup_id IS NOT NULL electronic,\
+     EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy FROM conduct_writeups w LEFT JOIN conduct_responses r ON r.writeup_id=w.id";
 
 /// Every writeup, the newest first.
 pub(crate) fn rows(db: &Db) -> Result<Vec<ConductWriteupRow>> {
@@ -136,6 +136,7 @@ pub(crate) fn change(
                 id
             ],
         )?;
+        super::electronic::close(&db,c,id,"Edited")?;
         // A photo was of the paper as it read before.
         db.exec("DELETE FROM conduct_copies WHERE writeup_id=?", [id])?;
         Ok(())
@@ -179,6 +180,7 @@ pub(crate) fn sign(
             400,
         )?;
         ensure(writeup.row.has_copy, "conduct_copy_required", 400)?;
+        super::electronic::close(&db,c,id,"Switched to paper")?;
         db.exec(
             "UPDATE conduct_writeups SET signed_on=?,signed_by_id=?,signed_by_name=?,signed_at=?,\
              revision=revision+1 WHERE id=?",
@@ -214,7 +216,7 @@ pub(crate) fn delete(store: &Store, c: &Context, id: &str, revision: i64) -> Res
 pub(crate) fn deletable(db: &Db, c: &Context, id: &str, revision: i64) -> Result<ConductWriteup> {
     let writeup = one(db, id)?;
     ensure(
-        writeup.row.signed_on.is_none() || c.can("conduct.manage"),
+        writeup.row.signed_on.is_none() && !writeup.row.electronic || c.can("conduct.manage"),
         "permission_denied",
         403,
     )?;
@@ -230,7 +232,7 @@ pub(crate) fn deletable(db: &Db, c: &Context, id: &str, revision: i64) -> Result
 pub(crate) fn unsigned(db: &Db, id: &str, revision: Option<i64>) -> Result<ConductWriteup> {
     let writeup = one(db, id)?;
     ensure(
-        writeup.row.signed_on.is_none(),
+        writeup.row.signed_on.is_none() && !writeup.row.electronic,
         "conduct_writeup_signed",
         409,
     )?;

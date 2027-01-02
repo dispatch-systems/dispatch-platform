@@ -32,6 +32,8 @@ const writeup = (
   supervisorName: 'Casey Supervisor',
   supervisor: null,
   signedOn: writtenOn,
+  refusedOn: null,
+  electronic: false,
   signedByName: 'Casey Supervisor',
   signedBy: null,
   hasCopy: false,

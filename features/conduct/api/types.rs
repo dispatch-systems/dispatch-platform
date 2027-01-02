@@ -148,6 +148,8 @@ pub struct ConductWriteupRow {
     pub supervisor: Option<String>,
     /// The day the person signed it, YYYY-MM-DD: none until someone marks it signed.
     pub signed_on: Option<String>,
+    pub refused_on: Option<String>,
+    pub electronic: bool,
     /// Who marked it signed.
     pub signed_by_name: Option<String>,
     /// The person who marked it signed is, by their code: none while the directory doesn't know
@@ -182,6 +184,8 @@ impl FromRow for ConductWriteupRow {
             supervisor_name: row.get("supervisor_name")?,
             supervisor: None,
             signed_on: row.get("signed_on")?,
+            refused_on: row.get("refused_on")?,
+            electronic: row.get("electronic")?,
             signed_by_name: row.get("signed_by_name")?,
             signed_by: None,
             supervisor_id: row.get("supervisor_id")?,

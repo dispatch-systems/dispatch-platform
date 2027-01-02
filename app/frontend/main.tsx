@@ -166,6 +166,19 @@ window.addEventListener('hashchange', askHolds);
 const root = createRoot(document.getElementById('root')!);
 // Which address this is decides what every link means here, so it is read first.
 function start() {
+  const page = features.find((feature) => feature.publicPage && location.hash.startsWith(feature.publicPage.prefix))?.publicPage;
+  if (page) {
+    const token = location.hash.slice(page.prefix.length);
+    window.addEventListener('hashchange', () => location.reload(), { once: true });
+    root.render(
+      <FeedbackProvider>
+        <PageBoundary>
+          <Suspense fallback={<Loading />}>{page.render(token)}</Suspense>
+        </PageBoundary>
+      </FeedbackProvider>,
+    );
+    return;
+  }
   root.render(<Loading />);
   // Address and session are independent reads. Handle an early rejection while the
   // address is still loading; App consumes the same promise once it can open safely.

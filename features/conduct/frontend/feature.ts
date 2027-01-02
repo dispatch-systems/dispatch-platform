@@ -15,12 +15,14 @@ declare module '../../../core/shell/frontend/runtime/slots.js' {
 }
 
 const load = loads(() => import('./index.js'));
+const EmployeePage = component(loads(() => import('./electronic/EmployeePage.js')), (module) => module.EmployeePage);
 const ConductPage = component(load, (module) => module.ConductPage);
 const CategoriesSection = component(load, (module) => module.CategoriesSection);
 const BackupSection = component(load, (module) => module.BackupSection);
 
 export const feature: FrontendFeature = {
   name: 'conduct',
+  publicPage: {prefix:'#notice/',render:(link) => createElement(EmployeePage,{link})},
   routes: [
     {
       id: 'conduct',

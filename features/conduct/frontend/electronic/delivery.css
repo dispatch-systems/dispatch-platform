@@ -1,0 +1,41 @@
+.conduct-delivery {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0 20px;
+}
+.conduct-delivery-actions,
+.conduct-pdf,
+.conduct-pdf a,
+.conduct-channels {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.conduct-pdf a { min-height: 40px; gap: 6px; font-weight: 600; }
+.conduct-send, .conduct-send label {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.conduct-send label { gap: 6px; }
+.conduct-send select { min-width: 0; }
+.conduct-channels button { flex: 1; }
+.conduct-channels button[aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--selection);
+}
+.conduct-state-refused { color: var(--destructive); }
+.conduct-activity summary { cursor: pointer; font-weight: 600; }
+.conduct-activity ol { list-style: none; margin: 8px 0; padding: 0; max-height: 270px; overflow: auto; }
+.conduct-activity li { display:flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 11px 0; border-bottom:1px solid var(--border); flex-wrap:wrap; }
+.conduct-activity time, .conduct-activity .muted { color: var(--muted-foreground); font-size: 13px; }
+.conduct-activity p { margin: 8px 0 0; overflow-wrap:anywhere; white-space: pre-wrap; }
+@media(max-width:760px) {
+  .conduct-delivery-actions { gap: 8px; }
+  .conduct-compose .conduct-actions-main, .conduct-actions-main { gap: 6px; padding-inline: 10px; }
+  .conduct-actions-main button { padding-inline: 7px; }
+  .conduct-channels button { flex-direction: column; padding-inline: 5px; font-size: 13px; }
+  .conduct-toolbar .conduct-status { grid-template-columns: 1fr 1fr; }
+}

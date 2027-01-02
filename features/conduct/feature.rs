@@ -40,6 +40,7 @@ pub const FEATURE: Feature = Feature {
             "conduct_backup_folders",
             "conduct_requests",
             "conduct_backup_replaced",
+            "conduct_links", "conduct_activity", "conduct_responses",
         ],
     )],
     own_migrations: &[OwnMigrations {
@@ -76,6 +77,11 @@ pub const FEATURE: Feature = Feature {
                 id: 6,
                 name: "conduct_investigation_added",
                 apply: Code(backend::writeups::add_investigation_flag),
+            },
+            Migration {
+                id: 7,
+                name: "conduct_electronic",
+                apply: Sql(include_str!("migrations/dsp/0007_conduct_electronic.sql")),
             },
         ],
     }],

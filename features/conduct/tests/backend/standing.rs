@@ -25,6 +25,8 @@ fn writeup(
         supervisor_name: "Supervisor".into(),
         supervisor: None,
         signed_on: None,
+        refused_on: None,
+        electronic: false,
         signed_by_name: None,
         signed_by: None,
         supervisor_id: "usr_supervisor".into(),

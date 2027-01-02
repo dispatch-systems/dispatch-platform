@@ -17,6 +17,7 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 
 # Core, the collectors it uses and the features it declares: nothing else compiles.
 [dependencies]
+dispatch-communications-contract = { path = "../communications/contract" }
 dispatch-documents-contract = { path = "../documents/contract" }
 dispatch-core = { path = "../../core" }
 jiff = { workspace = true }

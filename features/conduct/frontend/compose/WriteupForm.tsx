@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ChevronLeft, Printer } from 'lucide-react';
+import { ChevronLeft, Printer, Send } from 'lucide-react';
 import { DateField, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { useUnsavedEdits } from '../../../../core/shell/frontend/runtime/useUnsavedEdits.js';
@@ -53,7 +53,7 @@ export function WriteupForm({
   supervisorName: string;
   cancel: () => void;
   /** Called with what a save answered, once its notice has printed when it was to print. */
-  saved: (saved: ConductSaved, print?: boolean) => void;
+  saved: (saved: ConductSaved, next: 'save' | 'print' | 'send') => void;
 }) {
   const [start] = useState(initial);
   const [state, setState] = useState<Writing>(
@@ -130,19 +130,19 @@ export function WriteupForm({
     });
   };
   const save = useAction(
-    async (andPrint: boolean) => {
+    async (next: 'save' | 'print' | 'send') => {
       if (!context.data) {
         return;
       }
-      const result = editing
+      const result = editing && !dirty && next==='send' ? {writeup:editing} : editing
         ? await changeWriteup(editing.id, inputOf(draft, revision))
         : await addWriteup(inputOf(draft));
       drop();
-      saved(result, andPrint);
+      saved(result, next);
     },
     { inline: true },
   );
-  const attempt = async (andPrint: boolean) => {
+  const attempt = async (next: 'save' | 'print' | 'send') => {
     const why = missing(draft);
     if (why) {
       setProblem(why);
@@ -167,7 +167,7 @@ export function WriteupForm({
       return false;
     }
     if (!context.data) return false;
-    return save.run(andPrint);
+    return save.run(next);
   };
   const { leave, asking } = useUnsavedEdits({
     sentence: 'This writeup has unsaved changes.',
@@ -178,7 +178,7 @@ export function WriteupForm({
     saveable: !save.busy && !missing(draft) && Boolean(context.data),
     // Saved, it opens the writeup, so leaving goes no further.
     save: async () => {
-      await attempt(false);
+      await attempt('save');
       return false;
     },
   });
@@ -220,18 +220,22 @@ export function WriteupForm({
             <button
               type="button"
               disabled={save.busy || (!missing(draft) && !context.data)}
-              onClick={() => void attempt(false)}
+              onClick={() => void attempt('save')}
             >
-              Save
+              Save Only
             </button>
             <button
               type="button"
               className="primary"
               disabled={save.busy || (!missing(draft) && !context.data)}
-              onClick={() => void attempt(true)}
+              onClick={() => void attempt('send')}
             >
+              <Send size={16} />
+              Send
+            </button>
+            <button type="button" disabled={save.busy || (!missing(draft) && !context.data)} onClick={() => void attempt('print')}>
               <Printer size={16} />
-              Save and print
+              Print
             </button>
           </div>
         </div>

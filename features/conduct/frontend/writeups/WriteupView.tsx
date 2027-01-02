@@ -8,6 +8,7 @@ import { NoticePaper } from '../notice/NoticePaper.js';
 import { SignedCopy } from './SignedCopy.js';
 import { usePrintNotice } from '../notice/usePrintNotice.js';
 import { MarkedBy, SignedState, categoryName, personOf } from '../parts.js';
+import { DeliveryPanel } from '../electronic/DeliveryPanel.js';
 import { PhotoDialog } from './PhotoDialog.js';
 import { SignDialog } from './SignDialog.js';
 import { WriteupText } from './WriteupText.js';
@@ -22,6 +23,8 @@ export function WriteupView({
   overview,
   id,
   manages,
+  sendOnOpen,
+  openedSend,
   back,
   edit,
   take,
@@ -29,6 +32,8 @@ export function WriteupView({
   overview: ConductOverview;
   id: string;
   manages: boolean;
+  sendOnOpen?:number;
+  openedSend:()=>void;
   back: () => void;
   edit: () => void;
   take: (overview?: ConductOverview) => void;
@@ -38,7 +43,7 @@ export function WriteupView({
   const [signing, setSigning] = useState<ConductWriteup>();
   const beginSign = useAction(async () => {
     const fresh = await readWriteup(id);
-    if (!fresh.signedOn) setSigning(fresh);
+    if (!fresh.signedOn && !fresh.electronic) setSigning(fresh);
   });
   const [photographing, setPhotographing] = useState<ConductWriteup>();
   const beginPhoto = useAction(async () => setPhotographing(await readWriteup(id)));
@@ -71,7 +76,7 @@ export function WriteupView({
                   </p>
                 </div>
                 <div className="heading-actions">
-                  {(!writeup.signedOn || manages) && (
+                  {((!writeup.signedOn && !writeup.electronic) || manages) && (
                     <button
                       type="button"
                       className="danger conduct-writeup-delete"
@@ -81,14 +86,14 @@ export function WriteupView({
                       Delete
                     </button>
                   )}
-                  {!writeup.signedOn && (
+                  {!writeup.signedOn && !writeup.electronic && (
                     <button type="button" onClick={edit}>
                       <Pencil size={16} />
                       Edit
                     </button>
                   )}
                   <div className="conduct-actions-main">
-                    {writeup.signedOn && manages && (
+                    {writeup.signedOn && !writeup.electronic && manages && (
                       <button
                         type="button"
                         disabled={beginPhoto.busy}
@@ -102,7 +107,7 @@ export function WriteupView({
                       <Printer size={16} />
                       Print
                     </button>
-                    {!writeup.signedOn && (
+                    {!writeup.signedOn && !writeup.electronic && (
                       <button
                         type="button"
                         className="primary"
@@ -116,9 +121,10 @@ export function WriteupView({
                   </div>
                 </div>
               </div>
+              <DeliveryPanel key={writeup.revision} writeup={writeup} sendOnOpen={sendOnOpen} opened={openedSend} refresh={read.refresh} />
               <WriteupText writeup={writeup} />
               <NoticePaper content={writeup} />
-              {writeup.hasCopy && (
+              {writeup.hasCopy && !writeup.electronic && (
                 <section className="conduct-copy-section">
                   <h2 className="conduct-section-title">Signed copy</h2>
                   <SignedCopy id={writeup.id} revision={writeup.revision} />
