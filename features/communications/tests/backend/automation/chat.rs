@@ -284,6 +284,9 @@ async fn a_private_document_is_posted_but_its_link_and_pin_stay_out_of_the_conve
                 ..request()
             };
             ask(db, &at, &text)?;
+            // A pre-document Slack worker must not claim the request.
+            assert_eq!(db.dsp(&at)?.count("SELECT count(*) FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL",[])?,0);
+            assert_eq!(outcomes(db,&at,text.automation,&[text.key.into()])?[0].1, Outcome::Waiting);
             Ok(())
         })
         .await

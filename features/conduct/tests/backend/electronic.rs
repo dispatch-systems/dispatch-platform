@@ -156,6 +156,30 @@ fn completion_is_single_use_and_only_the_receipt_or_a_new_read_only_copy_returns
         let (mime, bytes) = copies::read(&store, &c.dsp.id, &id).unwrap();
         assert_eq!(mime, "application/pdf");
         assert!(bytes.starts_with(b"%PDF-"));
+        // A paper-only release must neither back the PDF up as a photo nor
+        // overwrite a refusal or delete the writeup without handling its receipt.
+        let db = store.dsp(&c.dsp.id).unwrap();
+        assert_eq!(
+            db.count(
+                "SELECT count(*) FROM conduct_copies WHERE writeup_id=?",
+                [&id]
+            )
+            .unwrap(),
+            0
+        );
+        assert!(
+            db.exec(
+                "UPDATE conduct_writeups SET statement='Old client',revision=revision+1 WHERE id=?",
+                [&id]
+            )
+            .is_err()
+        );
+        assert!(
+            db.exec("DELETE FROM conduct_writeups WHERE id=?", [&id])
+                .is_err()
+        );
+        drop(db);
+        assert_eq!(copies::read(&store, &c.dsp.id, &id).unwrap().1, bytes);
         let get = |receipt: &Value| employee::copy(&store, &c.dsp, &json!({"receipt":receipt}));
         assert!(get(&result["receipt"]).is_ok());
         assert!(get(&review["session"]).is_err());

@@ -524,6 +524,9 @@ async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_
                 },
                 at,
             )?;
+            // Only a worker that understands private deliveries may pick it up.
+            assert_eq!(db.dsp(&of)?.count("SELECT count(*) FROM communications_automated_texts WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL",[])?,0);
+            assert_eq!(outcomes(db,&of,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Waiting);
             Ok(())
         })
         .await
@@ -543,6 +546,9 @@ async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_
                 )?
                 .unwrap();
             assert_eq!(body, "Private document");
+            // The previous phone outbox must never send the placeholder.
+            assert_eq!(db.dsp(&dsp)?.count("SELECT count(*) FROM phones_texts WHERE origin='dispatch' AND status='waiting'",[])?,0);
+            assert_eq!(outcomes(db,&dsp,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Sending);
             db.dsp(&dsp)?
                 .exec("UPDATE phones_texts SET status='failed' WHERE id=?", [&id])?;
             assert!(db.phones_retry(&dsp, &id, now()).is_err());

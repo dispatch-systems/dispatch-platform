@@ -42,6 +42,38 @@ async function sentNotice(page: Page, dispatch: Dispatch) {
   return { owner, path: '/api/dsp/conduct/writeups/' + record.id };
 }
 
+test('an employee matched to two Slack workspaces can receive a message in either', async ({
+  page,
+  dispatch,
+}) => {
+  const { path } = await sentNotice(page, dispatch);
+  const delivery = path + '/electronic';
+  await page.route('**' + delivery, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const data = await response.json();
+    const choices = ['North', 'South'].map((source) => ({
+      channel: 'Slack',
+      id: source,
+      source,
+      sender: '',
+      recipient: 'alex',
+      label: 'Alex Parker · ' + source,
+    }));
+    await route.fulfill({ response, json: { ...data, choices } });
+  });
+  await page.reload();
+  await page.getByRole('button', { name: 'Replace link and PIN' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Slack' }).click();
+  const to = dialog.getByRole('combobox', { name: 'To' });
+  await expect(to.getByRole('option')).toHaveCount(2);
+  await to.selectOption({ label: 'Alex Parker · South' });
+  const submitted = page.waitForRequest((r) => r.url().endsWith(delivery) && r.method() === 'POST');
+  await dialog.getByRole('button', { name: 'Replace link and PIN' }).click();
+  expect((await submitted).postDataJSON().destination).toBe('South');
+});
+
 test('saving or printing an unchanged writeup keeps the pending invitation', async ({
   page,
   dispatch,
