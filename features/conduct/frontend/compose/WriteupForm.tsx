@@ -229,7 +229,6 @@ export function WriteupForm({
             </button>
             <button
               type="button"
-              className="primary"
               disabled={save.busy || (!missing(draft) && !context.data)}
               onClick={() => void attempt('send')}
             >
