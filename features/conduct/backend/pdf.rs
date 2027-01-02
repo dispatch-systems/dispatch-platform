@@ -90,11 +90,12 @@ impl Form {
             include_bytes!("../api/fonts/LiberationSansNarrow-Italic.ttf"),
             include_bytes!("../api/fonts/LiberationSans-Regular.ttf"),
             include_bytes!("../api/fonts/PinyonScript-Regular.ttf"),
+            include_bytes!("fonts/NotoSansArabic-Regular.ttf"),
+            include_bytes!("fonts/NotoSansHebrew-Regular.ttf"),
+            include_bytes!("fonts/NotoSansCJKsc-Fallback.otf"),
+            include_bytes!("fonts/NotoEmoji-Regular.ttf"),
         ];
-        let fallback = zenith_fonts_fallback::fallback_faces()
-            .iter()
-            .filter_map(|f| f.bytes);
-        for bytes in faces.iter().copied().chain(fallback) {
+        for &bytes in faces {
             fonts
                 .collection
                 .register_fonts(Blob::new(Arc::new(bytes)), None);

@@ -8,6 +8,7 @@ import {
 } from '../../../../core/shell/tests/support/fixtures.js';
 import { capturedMail } from '../../../../core/shell/tests/support/mail-support.js';
 import { collectNow } from '../../../../core/collection/tests/support/collect.js';
+import type { Delivery, Destination } from '../../api/electronic.js';
 import type { ConductHistory, ConductWriteup } from '../../api/index.js';
 
 async function sentNotice(page: Page, dispatch: Dispatch) {
@@ -51,8 +52,8 @@ test('an employee matched to two Slack workspaces can receive a message in eithe
   await page.route('**' + delivery, async (route) => {
     if (route.request().method() !== 'GET') return route.continue();
     const response = await route.fetch();
-    const data = await response.json();
-    const choices = ['North', 'South'].map((source) => ({
+    const data: Delivery = await response.json();
+    const choices: Destination[] = ['North', 'South'].map((source) => ({
       channel: 'Slack',
       id: source,
       source,
@@ -60,7 +61,7 @@ test('an employee matched to two Slack workspaces can receive a message in eithe
       recipient: 'alex',
       label: 'Alex Parker · ' + source,
     }));
-    await route.fulfill({ response, json: { ...data, choices } });
+    await route.fulfill({ response, json: { ...data, choices } satisfies Delivery });
   });
   await page.reload();
   await page.getByRole('button', { name: 'Replace link and PIN' }).click();
