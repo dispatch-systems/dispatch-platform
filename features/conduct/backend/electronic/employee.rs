@@ -72,41 +72,56 @@ pub(crate) fn open(store: &Store, dsp: &Dsp, body: &Value) -> Result<Value> {
     let digest = crypto::sha(v::text(body, "link", 43, 43)?);
     let db = store.dsp(&dsp.id)?;
     // Commit a wrong attempt before returning the error to the caller.
-    let result=db.transaction(||{
-        let invite=active(&db,&digest)?;
-        let id=s(&invite,"writeup_id");
-        let time=now();
-        ensure(n(&invite,"locked_until")<=time,"conduct_pin_locked",429)?;
-        let secret=crypto::decrypt(&store.key,&binding(&dsp.id,id),s(&invite,"secret"))?;
-        if !crypto::equal(pin,s(&secret,"pin")){
-            let attempts=n(&invite,"attempts")+1;
-            let locked=attempts>=5;
-            db.exec("UPDATE conduct_links SET attempts=?,locked_until=? WHERE digest=?",
-                params![if locked {0} else {attempts}, if locked {time+60_000} else {0},digest])?;
-            return Ok(Err(if locked { Error::new("conduct_pin_locked",429) } else { Error::new("conduct_pin_wrong",400) }));
-        }
-        let copy=flag(&invite,"copy_only");
-        let at=iso();
-        if invite["viewed_at"].is_null(){
-            db.exec("INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination) \
+    db.transaction(|| unlock(store, &db, dsp, &digest, pin))?
+}
+
+fn unlock(store: &Store, db: &Db, dsp: &Dsp, digest: &str, pin: &str) -> Result<Result<Value>> {
+    let invite = active(db, digest)?;
+    let id = s(&invite, "writeup_id");
+    let time = now();
+    ensure(
+        n(&invite, "locked_until") <= time,
+        "conduct_pin_locked",
+        429,
+    )?;
+    let secret = crypto::decrypt(&store.key, &binding(&dsp.id, id), s(&invite, "secret"))?;
+    if !crypto::equal(pin, s(&secret, "pin")) {
+        let attempts = n(&invite, "attempts") + 1;
+        let locked = attempts >= 5;
+        db.exec(
+            "UPDATE conduct_links SET attempts=?,locked_until=? WHERE digest=?",
+            params![
+                if locked { 0 } else { attempts },
+                if locked { time + 60_000 } else { 0 },
+                digest
+            ],
+        )?;
+        return Ok(Err(if locked {
+            Error::new("conduct_pin_locked", 429)
+        } else {
+            Error::new("conduct_pin_wrong", 400)
+        }));
+    }
+    let copy = flag(&invite, "copy_only");
+    let at = iso();
+    if invite["viewed_at"].is_null() {
+        db.exec("INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination) \
                 SELECT writeup_id,revision,?,?,channel,destination FROM conduct_links WHERE digest=?",
                 params![if copy {"Copy opened"} else {"Viewed"},at,digest])?;
-        }
-        if copy {
-            db.exec("DELETE FROM conduct_links WHERE digest=?",[&digest])?;
-            return Ok(Ok(receipt(store,&dsp.id,id,time+WINDOW)))
-        }
-        db.exec("UPDATE conduct_links SET attempts=0,locked_until=0,viewed_at=COALESCE(viewed_at,?) WHERE digest=?",params![at,digest])?;
-        let w=writeups::one(&db,id)?;
-        let subject=format!("{}.{}",digest,crypto::token()?);
-        Ok(Ok(json!({
-            "session":issue(store,&dsp.id,"respond",&subject,time+WINDOW),
-            "notice":{"personName":w.row.person_name,"supervisorName":w.row.supervisor_name,
-                "tier":w.row.tier,"suspension":w.row.suspension,"finalKind":w.row.final_kind,
-                "writtenOn":w.row.written_on,"statement":w.statement,"prior":w.prior,"plan":w.plan}
-        })))
-    })?;
-    result
+    }
+    if copy {
+        db.exec("DELETE FROM conduct_links WHERE digest=?", [digest])?;
+        return Ok(Ok(receipt(store, &dsp.id, id, time + WINDOW)));
+    }
+    db.exec("UPDATE conduct_links SET attempts=0,locked_until=0,viewed_at=COALESCE(viewed_at,?) WHERE digest=?",params![at,digest])?;
+    let w = writeups::one(db, id)?;
+    let subject = format!("{}.{}", digest, crypto::token()?);
+    Ok(Ok(json!({
+        "session":issue(store,&dsp.id,"respond",&subject,time+WINDOW),
+        "notice":{"personName":w.row.person_name,"supervisorName":w.row.supervisor_name,
+            "tier":w.row.tier,"suspension":w.row.suspension,"finalKind":w.row.final_kind,
+            "writtenOn":w.row.written_on,"statement":w.statement,"prior":w.prior,"plan":w.plan}
+    })))
 }
 
 pub(crate) fn original(store: &Store, dsp: &Dsp, body: &Value) -> Result<Reply> {
@@ -175,38 +190,64 @@ pub(crate) fn respond(store: &Store, dsp: &Dsp, body: &Value) -> Result<Value> {
     let session = v::text(body, "session", 1, 256)?;
     let subject = check(store, &dsp.id, "respond", session)?;
     let (digest, _) = subject.split_once('.').ok_or_else(closed)?;
+    let db = store.dsp(&dsp.id)?;
+    db.transaction(|| complete(store, &db, dsp, digest, body))
+}
+
+fn complete(store: &Store, db: &Db, dsp: &Dsp, digest: &str, body: &Value) -> Result<Value> {
     let comments = v::text(body, "comments", 0, 240)?.trim();
     let strokes = signature(body)?;
     let refused = body["action"] == "refuse";
-    let db = store.dsp(&dsp.id)?;
-    db.transaction(||{
-        // The same browser retrying the same response after a lost reply may
-        // recover its receipt, without extending it or reopening the link.
-        let proof=crypto::sha(serde_json::to_vec(body)?);
-        if let Some((id,end))=db.one_as::<(String,i64)>("SELECT writeup_id,expires FROM conduct_responses WHERE receipt=? AND expires>?",params![proof,now()])?{
-            return Ok(receipt(store,&dsp.id,&id,end))
-        }
-        let link=active(&db,digest)?;
-        ensure(!flag(&link,"copy_only"),"conduct_link_closed",410)?;
-        let id=s(&link,"writeup_id");
-        let w=writeups::unsigned(&db,id,Some(n(&link,"revision")))?;
-        let at=iso();
-        let day=clock::today(&clock::zone(&dsp.timezone)?).to_string();
-        let typed=s(body,"typed").trim();
-        let response=pdf::Response{day:&day,at:&at,channel:s(&link,"channel"),comments,typed,strokes:&strokes,refused};
-        let bytes=pdf::render(&w,Some(&response))?;
-        let end=now()+WINDOW;
-        db.exec("INSERT INTO conduct_responses(writeup_id,refused_on,receipt,expires) VALUES (?,?,?,?)",
-            params![id,refused.then_some(&day),proof,end])?;
-        db.exec("INSERT INTO conduct_copies(writeup_id,media_type,bytes,added_by_name,added_at) VALUES (?,'application/pdf',?,?,?) \
+    // The same browser retrying the same response after a lost reply may
+    // recover its receipt, without extending it or reopening the link.
+    let proof = crypto::sha(serde_json::to_vec(body)?);
+    if let Some((id, end)) = db.one_as::<(String, i64)>(
+        "SELECT writeup_id,expires FROM conduct_responses WHERE receipt=? AND expires>?",
+        params![proof, now()],
+    )? {
+        return Ok(receipt(store, &dsp.id, &id, end));
+    }
+    let link = active(db, digest)?;
+    ensure(!flag(&link, "copy_only"), "conduct_link_closed", 410)?;
+    let id = s(&link, "writeup_id");
+    let w = writeups::unsigned(db, id, Some(n(&link, "revision")))?;
+    let at = iso();
+    let day = clock::today(&clock::zone(&dsp.timezone)?).to_string();
+    let typed = s(body, "typed").trim();
+    let response = pdf::Response {
+        day: &day,
+        at: &at,
+        channel: s(&link, "channel"),
+        comments,
+        typed,
+        strokes: &strokes,
+        refused,
+    };
+    let bytes = pdf::render(&w, Some(&response))?;
+    let end = now() + WINDOW;
+    db.exec(
+        "INSERT INTO conduct_responses(writeup_id,refused_on,receipt,expires) VALUES (?,?,?,?)",
+        params![id, refused.then_some(&day), proof, end],
+    )?;
+    db.exec("INSERT INTO conduct_copies(writeup_id,media_type,bytes,added_by_name,added_at) VALUES (?,'application/pdf',?,?,?) \
             ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,bytes=excluded.bytes,added_by_name=excluded.added_by_name,added_at=excluded.added_at",
             params![id,bytes,w.row.person_name,at])?;
-        db.exec("UPDATE conduct_writeups SET signed_on=?,signed_at=?,updated_at=?,revision=revision+1 WHERE id=?",
+    db.exec("UPDATE conduct_writeups SET signed_on=?,signed_at=?,updated_at=?,revision=revision+1 WHERE id=?",
             params![(!refused).then_some(day),(!refused).then_some(&at),at,id])?;
-        db.exec("INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination,comments) \
+    db.exec(
+        "INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination,comments) \
             SELECT writeup_id,revision,?,?,channel,destination,? FROM conduct_links WHERE digest=?",
-            params![if refused {"Refused to sign"} else {"Signed electronically"},at,comments,digest])?;
-        db.exec("DELETE FROM conduct_links WHERE digest=?",[digest])?;
-        Ok(receipt(store,&dsp.id,id,end))
-    })
+        params![
+            if refused {
+                "Refused to sign"
+            } else {
+                "Signed electronically"
+            },
+            at,
+            comments,
+            digest
+        ],
+    )?;
+    db.exec("DELETE FROM conduct_links WHERE digest=?", [digest])?;
+    Ok(receipt(store, &dsp.id, id, end))
 }

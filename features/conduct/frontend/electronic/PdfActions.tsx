@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Download, FileText } from 'lucide-react';
 import { ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
-import { completed, employeePdf } from '../../api/electronic.js';
+import { completed, employeePdf } from '../../api/client.js';
 
 export function PdfActions({
   id,

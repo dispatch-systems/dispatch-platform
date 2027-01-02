@@ -1,19 +1,18 @@
 import { useEffect, useState } from 'react';
-import { Mail, MessageSquare, Send, Slack, RefreshCw } from 'lucide-react';
+import { Mail, MessageSquare, Send, Hash, RefreshCw } from 'lucide-react';
 import { DataState, ErrorBox, Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { randomId } from '../../../../core/shell/frontend/lib/random-id.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
-import { useData } from '../../../../core/shell/frontend/runtime/data-reads.js';
-import { writeupUrl } from '../../api/client.js';
+import { send, useDelivery } from '../../api/client.js';
 import type { ConductWriteup } from '../../api/index.js';
-import { send, type Channel, type Delivery, type Operation } from '../../api/electronic.js';
+import type { Channel, Delivery, Operation } from '../../api/electronic.js';
 import { PdfActions } from './PdfActions.js';
 import './delivery.css';
 
 const channels = [
   ['Text message', MessageSquare],
   ['Email', Mail],
-  ['Slack', Slack],
+  ['Slack', Hash],
 ] as const;
 const titles = {
   send: 'Send electronically',
@@ -30,7 +29,7 @@ type Props = {
   refresh: () => void;
 };
 export function DeliveryPanel({ writeup: w, sendOnOpen, opened, refresh }: Props) {
-  const read = useData<Delivery>(`${writeupUrl(w.id)}/electronic`, 0);
+  const read = useDelivery(w.id);
   const [operation, setOperation] = useState<Operation | undefined>(
     sendOnOpen === w.revision ? 'send' : undefined,
   );

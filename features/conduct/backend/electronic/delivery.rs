@@ -12,7 +12,6 @@ use dispatch_core::{
     manifest::people,
     server::mail::templates::{Message, escape},
 };
-use rusqlite::params;
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -220,11 +219,8 @@ pub(super) fn outcomes(store: &Store, dsp: &str, events: &mut [Value]) -> Result
             continue;
         };
         if event["channel"] == EMAIL {
-            let status = store.platform.one_as::<(String,)>(
-                "SELECT status FROM outbox WHERE dsp_id=? AND id=? AND kind='document'",
-                params![dsp, key],
-            )?;
-            event["status"] = json!(match status.as_ref().map(|v| v.0.as_str()) {
+            let status = store.document_status(dsp, key)?;
+            event["status"] = json!(match status.as_deref() {
                 Some("pending") => "Queued",
                 Some("failed") => "Failed",
                 Some("sent") => "Sent",

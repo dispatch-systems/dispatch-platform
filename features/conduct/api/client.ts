@@ -1,8 +1,10 @@
+import type { Operation, Receipt, Review, Ink, Delivery } from './electronic.js';
+import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { useCallback } from 'react';
-import { ApiError, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
+import { ApiError, reach, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
 import { useCachedData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
-import { upload } from '../../../core/shell/frontend/runtime/transfer.js';
+import { picture, upload } from '../../../core/shell/frontend/runtime/transfer.js';
 import { backupUrl, conductUrl } from './urls.js';
 import type {
   CategoryInput,
@@ -44,7 +46,7 @@ const errors: Readonly<Record<string, string>> = {
   conduct_copy_required: 'Add a photo of the signed writeup.',
   conduct_request_conflict: 'This attempt already saved different changes. Open the writeup again.',
 };
-export const api = wordedApi(errors);
+const api = wordedApi(errors);
 
 function useConductRead<T>(url: string, refreshKey?: string) {
   const load = useCallback((signal: AbortSignal) => api<T>(url, undefined, signal), [url]);
@@ -54,7 +56,7 @@ function useConductRead<T>(url: string, refreshKey?: string) {
 /** Compact current standings and history totals. */
 export const useConductOverview = () => useConductRead<ConductOverview>(conductUrl);
 
-export const writeupUrl = (id: string) => `${conductUrl}/writeups/${encodeURIComponent(id)}`;
+const writeupUrl = (id: string) => `${conductUrl}/writeups/${encodeURIComponent(id)}`;
 /** The address of the photo of a writeup's signed paper. */
 export const copyUrl = (id: string) => `${writeupUrl(id)}/copy`;
 
@@ -63,7 +65,7 @@ export const useWriteup = (id: string, refreshKey?: string) =>
   useConductRead<ConductWriteup>(writeupUrl(id), refreshKey);
 
 /** Acknowledged notice data replaces any older detail, even when its next read fails. */
-export async function saveWriteup(save: () => Promise<ConductSaved>) {
+async function saveWriteup(save: () => Promise<ConductSaved>) {
   const session = dataCache.session;
   const saved = await save();
   if (session === dataCache.session) dataCache.put(writeupUrl(saved.writeup.id), saved.writeup);
@@ -155,3 +157,44 @@ export const useCategoryImpact = (
       ? `${categoryUrl(id)}/impact?${new URLSearchParams({ revision: String(revision), kind: step?.kind ?? 'never', ...(step ? { after: String(step.after), unit: step.unit } : {}) })}`
       : '',
   );
+
+export const useDelivery = (id: string) => useData<Delivery>(`${writeupUrl(id)}/electronic`, 0);
+export const send = (
+  id: string,
+  input: {
+    request: string;
+    action: Operation;
+    version: number;
+    revision: number;
+    destination: string;
+  },
+) => saveWriteup(() => api<ConductSaved>(`${writeupUrl(id)}/electronic`, input));
+
+export const unlock = (link: string, pin: string) =>
+  api<Review | Receipt>('/api/conduct/open', { link, pin });
+export const respond = (
+  session: string,
+  response: {
+    action: 'sign' | 'refuse';
+    typed: string;
+    strokes: Ink;
+    comments: string;
+    acknowledged: boolean;
+    confirmed: boolean;
+  },
+) => api<Receipt>('/api/conduct/respond', { session, ...response });
+
+export const completed = (id: string) => picture(copyUrl(id));
+export async function employeePdf(access: { session: string } | { receipt: string }) {
+  const result = await reach('receipt' in access ? '/api/conduct/copy' : '/api/conduct/original', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(access),
+  });
+  if (!result.ok)
+    throw new Error(
+      result.status === 410 ? 'This session has expired.' : 'Could not open the document.',
+    );
+  return result.blob();
+}

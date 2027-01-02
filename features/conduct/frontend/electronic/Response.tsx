@@ -2,7 +2,8 @@ import { useRef, useState, type PointerEvent } from 'react';
 import { Check, PenLine, Type } from 'lucide-react';
 import { ConfirmDialog, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
-import { respond, type Ink, type Receipt } from '../../api/electronic.js';
+import { respond } from '../../api/client.js';
+import { type Ink, type Receipt } from '../../api/electronic.js';
 import { acknowledgement } from '../notice/wording.js';
 import { extend, point } from './ink.js';
 
