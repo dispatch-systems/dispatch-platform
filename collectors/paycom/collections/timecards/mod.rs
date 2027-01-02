@@ -13,6 +13,7 @@ mod validation;
 pub(crate) mod workforce;
 
 pub use checkpoint::{Checkpoint, PaycomStore};
+pub use projection::PayRow;
 pub(crate) use types::Scope;
 pub use types::{
     EmployeeSync, EmployeeTimecardPeriod, JOB_KIND, PERIOD_DAYS, PeriodSync, period_of,

@@ -97,6 +97,17 @@ pub(crate) fn publish_timecards(store: &Store, id: &str, value: &Value) -> Resul
                     t["punches"].to_string()
                 ],
             )?;
+            if let Some(rows) = t.get("payRows") {
+                db.exec(
+                    "INSERT INTO timecard_pay_rows VALUES (?,?,?,?)",
+                    params![
+                        publication,
+                        s(t, "employeeCode"),
+                        s(t, "date"),
+                        rows.to_string()
+                    ],
+                )?;
+            }
         }
         for source in &sources {
             db.exec(

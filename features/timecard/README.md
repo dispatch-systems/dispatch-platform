@@ -19,6 +19,10 @@ through Driver Match.
   For variable or multiple assignments it uses the earliest start and latest possible end.
   Incomplete prior days, missing punches and unmatched drivers get no deadline. A collected
   clock-in supersedes local planned starts. Only completed breaks extend the clock-out time.
+  A punchless day fully explained by Paycom's Paid Time Off Weighted (PWR) counts as zero
+  worked minutes. Amazon Look Back Bonus (LK2) can carry that day's total only when its own
+  hours are explicitly zero. Other unexplained positive totals still need review, including
+  older cards without pay codes. A day with punches uses the punches. Paycom totals stay intact.
   The dashboard updates elapsed minutes, projections and priority locally. No new job runs.
 - **Drivers and employees:** the Meal Breaks tab pairs each driver with their employee through
   core's directory, which Driver Match answers; it matches no names itself. A driver Driver
@@ -107,6 +111,9 @@ through Driver Match.
   publication or the hourly upkeep rebuilds them.
 - **Storage:** in the collectors' own databases, which it migrates: Paycom's (`paycom`) and
   Cortex's (`cortex`). Its settings are core's, in the DSP's own database.
+  `timecard_pay_rows` keeps Paycom pay codes and row hours by publication, employee and day.
+  A live card or employee sync replaces them with its own. Only Work Hours and the internal
+  collection comparison read them.
   A Paycom collection asks it for the employee a sync reads and for everyone known. One read
   through Paycom's API also asks for the newest pay period collected, which it counts its
   periods from, and for the roster last collected, when that was today, whose positions it

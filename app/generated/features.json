@@ -1715,6 +1715,7 @@
         "paycom_timecard_payload_refs",
         "publications",
         "settings",
+        "timecard_pay_rows",
         "timecard_sources",
         "timecards"
       ]

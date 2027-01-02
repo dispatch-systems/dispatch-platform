@@ -88,12 +88,30 @@ impl Keeper for Timecards {
         Ok(collected.map(|(at,)| at))
     }
     fn published(&self, db: &Db) -> Result<Vec<Value>> {
-        super::daily::cards(
+        // Probes compare whole cards and may open an older database read-only.
+        if !db.has_table("timecard_pay_rows")? {
+            return super::daily::cards(
+                db,
+                "SELECT employee_code employeeCode,date,hours,status,punches FROM timecards \
+                 WHERE publication_id=(SELECT id FROM publications WHERE active=1)",
+                [],
+            );
+        }
+        let mut cards = super::daily::cards(
             db,
-            "SELECT employee_code employeeCode,date,hours,status,punches FROM timecards \
+            "SELECT employee_code employeeCode,date,hours,status,punches,pay_rows payRows \
+             FROM timecards LEFT JOIN timecard_pay_rows USING (publication_id,employee_code,date) \
              WHERE publication_id=(SELECT id FROM publications WHERE active=1)",
             [],
-        )
+        )?;
+        for card in &mut cards {
+            if let Some(rows) = card["payRows"].as_str() {
+                card["payRows"] = serde_json::from_str(rows)?;
+            } else {
+                card.as_object_mut().unwrap().remove("payRows");
+            }
+        }
+        Ok(cards)
     }
     fn scheduled(&self, _: &Store, _: &str, _: &str) -> Result<Vec<(String, Value)>> {
         Ok(vec![("paycom".into(), json!({}))])

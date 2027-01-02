@@ -11,6 +11,11 @@ why (`fallback`). `collections/timecards/extract.rs` reads the answer and `scrip
 the rendered page, by the same rules, and they change together; prove them against real Paycom
 with the `http_extraction_parity` probe.
 
+For a day with any pay code, both page readers keep the leading and additional rows together
+in `payRows`, including uncoded rows. Each carries only the pay code, its own hours and the
+displayed total, which can cover the entire day. Repeated copies of the same bracketed label
+collapse to one. The REST punch reader supplies no such evidence.
+
 However it reads, a collection is as of when it began to: a punch made since may be missing. One
 that goes on after a crash is as of when it first began, as it keeps the pages read by then.
 
@@ -61,7 +66,9 @@ or throttled five times over.
 The `compare_api_collection` probe proves those hours against Paycom's own totals: it collects
 the period last published through the API, with an SID and Token given to it, and counts how its
 cards differ from the publication's, printing each function's answer by its shape and never a
-record. They held for the one client tried, but for the meal hour and punches corrected since.
+record. Hours agreed for the one client tried, apart from the meal hour and punches corrected
+since. A card missing the page's pay rows counts toward `payRowsDiffer`, even when its hours,
+status and punches agree. Only cards that also match on pay rows count toward `cardsEqual`.
 Before another DSP that signs in moves to the API, run it straight after one of its collections.
 For some of the employees it also counts how many cards each of the times the Punch Audit function
 gives a punch (`punchtime` and `effective`) makes with the hours published.

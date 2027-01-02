@@ -371,13 +371,14 @@ fn timecard_links_publish_with_unchanged_hours_and_are_returned() {
 }
 
 #[test]
-fn publications_keep_every_inline_punch() {
+fn publications_keep_every_inline_punch_and_return_pay_rows_to_probes() {
     install();
     let (_root, store, id) = bootstrapped();
     let mut data = fixtures::fixture_date("UTC", Some("2026-09-19".parse().unwrap())).unwrap();
     data["timecards"][0]["punches"] = json!([]);
     data["timecards"][0]["hours"] = json!(0.0);
     data["timecards"][0]["status"] = json!("No punches");
+    data["timecards"][1]["payRows"] = json!([{"payCode":"REG","hours":8.5,"totalHours":8.5}]);
     store.publish_timecards(&id, &data).unwrap();
     let db = store.collector(&id, paycom::PROVIDER).unwrap();
     let keeper = dispatch_timecard::FEATURE
@@ -423,6 +424,7 @@ fn publications_keep_every_inline_punch() {
                 })
                 .unwrap();
             assert_eq!(probe["punches"], expected["punches"]);
+            assert_eq!(probe.get("payRows"), expected.get("payRows"));
             let inline = db
                 .one(
                     "SELECT punches FROM timecards WHERE employee_code=? AND date=?",

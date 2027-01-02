@@ -9,6 +9,7 @@ use dispatch_core::{
 use dispatch_paycom as paycom;
 use jiff::ToSpan;
 use rusqlite::params;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -16,8 +17,19 @@ use std::{collections::BTreeMap, sync::Arc};
 pub(crate) enum DailyRead {
     Cards,
     WithRoster,
-    /// Only the punches, their coverage and the published roster, without links or names per day.
+    /// Punches, pay rows, coverage and the published roster, without links or names per day.
     WorkHours,
+}
+
+/// Keep pay codes on the same version of the card as its punches, internal to Work Hours.
+#[derive(Deserialize)]
+pub(crate) struct WorkCard {
+    #[serde(flatten)]
+    pub card: Timecard,
+    #[serde(default, rename = "payRows")]
+    pub pay_rows: Vec<paycom::timecards::PayRow>,
+    #[serde(skip)]
+    pub overlay_at: Option<String>,
 }
 
 #[derive(Default)]
@@ -30,15 +42,16 @@ pub(crate) struct DailySource {
     /// publication: a period lists every day in it, and only the days up to then are real.
     pub collected_at: Option<String>,
     /// Work Hours reads typed cards directly. Only an overlay changes a card's coverage.
-    pub work: BTreeMap<String, (Timecard, Option<String>)>,
+    pub work: BTreeMap<String, WorkCard>,
 }
 
 impl DailySource {
     fn overlay(&mut self, row: Value, at: &str, work: bool) -> Result<()> {
         let code = s(&row, "employeeCode").to_owned();
         if work {
-            self.work
-                .insert(code, (serde_json::from_value(row)?, Some(at.into())));
+            let mut card: WorkCard = serde_json::from_value(row)?;
+            card.overlay_at = Some(at.into());
+            self.work.insert(code, card);
         } else {
             self.rows.insert(code, row);
         }
@@ -48,19 +61,28 @@ impl DailySource {
 
 // A week's cards can run to thousands of punches. Decode once straight into Punch, and
 // skip the employee and source joins needed for the daily table.
-struct Published(String, Timecard);
+struct Published(String, WorkCard);
 
 impl FromRow for Published {
     fn from_row(row: &Row<'_>) -> Result<Self> {
         Ok(Self(
             row.get("publication_id")?,
-            Timecard {
-                employee_code: row.get("employee_code")?,
-                date: row.get("date")?,
-                status: row.get("status")?,
-                hours: row.get("hours")?,
-                punches: serde_json::from_str(&row.get::<String>("punches")?)?,
-                source_url: None,
+            WorkCard {
+                card: Timecard {
+                    employee_code: row.get("employee_code")?,
+                    date: row.get("date")?,
+                    status: row.get("status")?,
+                    hours: row.get("hours")?,
+                    punches: serde_json::from_str(&row.get::<String>("punches")?)?,
+                    source_url: None,
+                },
+                pay_rows: row
+                    .get::<Option<String>>("pay_rows")?
+                    .as_deref()
+                    .map(serde_json::from_str)
+                    .transpose()?
+                    .unwrap_or_default(),
+                overlay_at: None,
             },
         ))
     }
@@ -117,19 +139,20 @@ pub(crate) fn daily_sources(
     // None selects every card. An empty selection still needs coverage from syncs and live runs.
     let selected = codes.map(serde_json::to_string).transpose()?;
     if work {
-        for Published(publication, card) in db.query_as::<Published>(
-            "SELECT publication_id,employee_code,date,hours,status,punches FROM timecards \
+        for Published(publication, entry) in db.query_as::<Published>(
+            "SELECT publication_id,employee_code,date,hours,status,punches,pay_rows FROM timecards \
+             LEFT JOIN timecard_pay_rows USING (publication_id,employee_code,date) \
              WHERE publication_id IN (SELECT value FROM json_each(?1)) AND date BETWEEN ?2 AND ?3 \
              AND (?4 IS NULL OR employee_code IN (SELECT value FROM json_each(?4)))",
             params![ids, from, to, selected],
         )? {
-            if let Some(source) = days.get_mut(&card.date)
+            if let Some(source) = days.get_mut(&entry.card.date)
                 && source
                     .publication
                     .as_ref()
                     .is_some_and(|p| p["id"] == publication)
             {
-                source.work.insert(card.employee_code.clone(), (card, None));
+                source.work.insert(entry.card.employee_code.clone(), entry);
             }
         }
     } else if !matches!(codes, Some([])) {
