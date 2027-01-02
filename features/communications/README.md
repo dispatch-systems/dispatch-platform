@@ -588,6 +588,9 @@ queues a text for a phone.
   a delivery hold. For texts awaiting the phone, only the current outbox understands a Dispatch
   text with no status yet. The conversation keeps a placeholder. Only the originating feature
   may request a resend. The same protection applies to private Slack messages.
+  If a private text still has no result at its ten-minute deadline, upkeep marks it
+  unconfirmed even on an online phone. This releases the queue after a rollback
+  loses a report. A late result for that attempt still counts.
 - **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),

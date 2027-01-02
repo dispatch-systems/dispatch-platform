@@ -128,9 +128,8 @@ pub async fn watch_live_day(state: &Arc<State>, dsp: &str, at: i64) -> Result<()
     Ok(())
 }
 
-/// Fails the answers waiting past their expiry at `at` on a phone offline then, whose line is on,
-/// as `phones_offline`, each filed as it fails, so its conversation waits again: written only once
-/// one has expired.
+/// Refile expired attempts on active lines, including private sends without a result.
+/// Take a write turn only when something has expired.
 pub async fn expire(state: &Arc<State>, dsp: &str, at: i64) -> Result<()> {
     let asked = dsp.to_owned();
     let (on, expired) = state

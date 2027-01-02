@@ -247,6 +247,8 @@ pub(super) fn outcomes(store: &Store, c: &Context, events: &mut [Value]) -> Resu
                     Outcome::Sending => "Sending",
                     Outcome::Sent => "Sent",
                     Outcome::Delivered => "Delivered",
+                    Outcome::Failed(reason) if reason == messages::PRIVATE_UNCONFIRMED =>
+                        "Unconfirmed",
                     Outcome::Failed(_) => "Failed",
                 });
             }

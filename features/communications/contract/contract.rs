@@ -7,6 +7,9 @@ use dispatch_core::{Result, accounts::Context, db::Store};
 /// Automated delivery of private document links. The transport sends the full
 /// body, while conversations show a placeholder.
 pub const PRIVATE_DOCUMENT: &str = "private_document";
+/// A private SMS reached its deadline without a result from the phone.
+/// A late result can still settle that same attempt.
+pub const PRIVATE_UNCONFIRMED: &str = "phones_unconfirmed";
 
 /// The longest text an automation may send, in characters.
 pub const MOST_BODY: usize = 1000;
@@ -174,7 +177,7 @@ pub enum Outcome {
     Sending,
     Sent,
     Delivered,
-    /// Never sent, and why: `phones_removed` for one whose phone was removed before it went,
+    /// Failed, or an unconfirmed private SMS (`PRIVATE_UNCONFIRMED`). Reasons include `phones_removed` for one whose phone was removed before it went,
     /// `phones_offline` for one its phone, offline, never took by its `until` or never started,
     /// `too_late` for one its phone, online, hadn't taken by then, or the phone's own words, as
     /// "No service".

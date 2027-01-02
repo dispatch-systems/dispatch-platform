@@ -121,7 +121,7 @@ pub struct Text {
     pub status: Option<Status>,
     pub status_at: Option<i64>,
     /// Why it failed: as the phone said, `PHONE_REMOVED` for one whose phone was removed before
-    /// it went, or `PHONE_OFFLINE` for one still waiting at its expiry on its phone, offline.
+    /// it went, `PHONE_OFFLINE` on expiry or `PRIVATE_UNCONFIRMED` for a missing private result.
     pub error: Option<String>,
     pub files: Vec<File>,
     /// The GIF one Dispatch sent carries in place of pictures, if any: the phone fetches it from

@@ -40,9 +40,8 @@ group: MessageGroup | null,
  */
 status: TextStatus | null,
 /**
- * Why a text Dispatch sent failed, while it has: the server's code, `phones_offline` or
- * `phones_removed`, or the phone's own words for it, as `expired` or "No service", at most
- * 500 characters as the phone side keeps it. None when it didn't say.
+ * The server's code (`phones_offline`, `phones_removed` or `phones_unconfirmed`) or
+ * the phone's own words for a failure, up to 500 characters. None when it didn't say.
  */
 error: string | null,
 /**

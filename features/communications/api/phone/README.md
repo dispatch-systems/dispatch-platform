@@ -155,8 +155,9 @@ waits: wait a moment and ask again.
 by the phone's clock, the app never hands the text to Android, and says it `failed` with the error
 `expired`; one handed over before goes on. An app older than this ignores it. Should it still wait
 as it expires while the phone is offline ([Presence](#presence)), Dispatch fails it itself, with
-the error `phones_offline` ([Failures](#failures)); a `sent` of that attempt reported later still
-counts.
+the error `phones_offline` ([Failures](#failures)). A private document still awaiting its
+result expires as `phones_unconfirmed` even if the phone remains online. Dispatch accepts
+late results without starting a new attempt.
 
 ### How the phone stands, with each wait
 
@@ -294,8 +295,8 @@ on, waiting to sent to delivered, waiting or sent to failed; sent or failed coun
 text's latest attempt, so a late report of an earlier one never cancels a text tried again;
 delivered counts from any attempt, as it proves the text got there, from the phone it waits on
 or, for an earlier attempt Retry moved to another phone, the phone that had it; and sent counts
-after a failure only Dispatch's own `phones_offline`, as the phone sent it after all. A status of
-a text that isn't this phone's is ignored.
+after Dispatch's own expiry (`phones_offline` or `phones_unconfirmed`). A failure can
+also settle an unconfirmed private send. A status of a text that isn't this phone's is ignored.
 
 ### `POST /api/communications/phone/contacts`
 
