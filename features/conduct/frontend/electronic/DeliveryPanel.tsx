@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Mail, MessageSquare, Hash, RefreshCw } from 'lucide-react';
 import { DataState, ErrorBox, Modal } from '../../../../core/shell/frontend/ui/index.js';
+import { time } from '../../../../core/shell/frontend/lib/format.js';
 import { randomId } from '../../../../core/shell/frontend/lib/random-id.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { send, type useDelivery } from '../../api/client.js';
@@ -24,12 +25,13 @@ const titles = {
 
 type Props = {
   writeup: ConductWriteup;
+  timezone: string;
   read: ReturnType<typeof useDelivery>;
   sending: boolean;
   close: () => void;
   refresh: () => void;
 };
-export function DeliveryPanel({ writeup: w, read, sending, close, refresh }: Props) {
+export function DeliveryPanel({ writeup: w, timezone, read, sending, close, refresh }: Props) {
   const [selection, setOperation] = useState<Operation>();
   const operation = sending ? 'send' : selection;
   const dismiss = () => {
@@ -109,12 +111,7 @@ export function DeliveryPanel({ writeup: w, read, sending, close, refresh }: Pro
                   </div>
                   {event.comments && <p>{event.comments}</p>}
                 </div>
-                <time dateTime={event.at}>
-                  {new Date(event.at).toLocaleString(undefined, {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
-                </time>
+                <time dateTime={event.at}>{time(event.at, timezone)}</time>
               </li>
             ))}
           </ol>
@@ -242,7 +239,7 @@ function SendDialog({
                 onChange={(e) => setChoice(e.target.value)}
               >
                 {available
-                  .filter((d) => d.source === selected.source)
+                  .filter((d) => channel !== 'Text message' || d.source === selected.source)
                   .map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.label}

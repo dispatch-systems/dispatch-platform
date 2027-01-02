@@ -225,15 +225,15 @@ fn complete(store: &Store, db: &Db, dsp: &Dsp, digest: &str, body: &Value) -> Re
     };
     let bytes = pdf::render(&w, Some(&response))?;
     let end = now() + WINDOW;
+    db.exec("DELETE FROM conduct_copies WHERE writeup_id=?", [id])?;
     db.exec(
-        "INSERT INTO conduct_responses(writeup_id,refused_on,receipt,expires) VALUES (?,?,?,?)",
-        params![id, refused.then_some(&day), proof, end],
+        "UPDATE conduct_writeups SET signed_on=?,signed_at=?,updated_at=?,revision=revision+1 WHERE id=?",
+        params![(!refused).then_some(&day),(!refused).then_some(&at),at,id],
     )?;
-    db.exec("INSERT INTO conduct_copies(writeup_id,media_type,bytes,added_by_name,added_at) VALUES (?,'application/pdf',?,?,?) \
-            ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,bytes=excluded.bytes,added_by_name=excluded.added_by_name,added_at=excluded.added_at",
-            params![id,bytes,w.row.person_name,at])?;
-    db.exec("UPDATE conduct_writeups SET signed_on=?,signed_at=?,updated_at=?,revision=revision+1 WHERE id=?",
-            params![(!refused).then_some(day),(!refused).then_some(&at),at,id])?;
+    db.exec(
+        "INSERT INTO conduct_responses(writeup_id,revision,refused_on,receipt,expires,pdf) VALUES (?,?,?,?,?,?)",
+        params![id, w.row.revision + 1, refused.then_some(&day), proof, end, bytes],
+    )?;
     db.exec(
         "INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination,comments) \
             SELECT writeup_id,revision,?,?,channel,destination,? FROM conduct_links WHERE digest=?",

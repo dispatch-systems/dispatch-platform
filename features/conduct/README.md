@@ -80,6 +80,8 @@ invitation without reopening the decision.
     stands is worked out without it from then on. Edits name the revision they read.
   - `conduct_links`, `conduct_activity` and `conduct_responses` store the current encrypted
     invitation, delivery and response history, and final receipt including any refusal date.
+    A response holds its immutable PDF and backup ID. Its foreign key locks the completed
+    revision even if an older installation tries to edit the paper record.
   - `conduct_requests`: actor-bound receipts for copy uploads and signatures, committed with
     the mutation. Retrying the same request returns its result; another actor, payload or
     notice cannot reuse it. Receipts cascade with unsigned deletion so an older release can
@@ -87,7 +89,7 @@ invitation without reopening the decision.
   - `conduct_copies`: the photo of a writeup's signed paper, which the page shrinks to 2000
     pixels before sending. A signed writeup's photo is replaced whole, the one before kept
     nowhere, and keeping one moves the writeup to its next revision.
-  - `conduct_backups`: each signed copy as it's backed up: where it was saved, or how many tries
+  - `conduct_backups`: where a paper copy was saved, or for either kind of copy how many tries
     failed, when the last did and why, by its error code, and when the next is due.
     `conduct_backup_folders`: the folders the copies go in, each by its ID where the DSP keeps
     its files (migration 2). `conduct_backup_replaced`: copies saved of photos since replaced,

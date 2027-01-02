@@ -28,10 +28,17 @@ CREATE TABLE IF NOT EXISTS conduct_activity (
 );
 CREATE INDEX IF NOT EXISTS conduct_activity_notice ON conduct_activity(writeup_id,seq);
 
--- A refusal is a completed notice without a signature. No signed date is fabricated.
+-- A paper-only release must not replace a completed PDF with a photo, edit
+-- a refusal or delete a completed writeup. Bind the PDF to the final revision.
+CREATE UNIQUE INDEX IF NOT EXISTS conduct_writeups_revision ON conduct_writeups(id,revision);
 CREATE TABLE IF NOT EXISTS conduct_responses (
-    writeup_id TEXT PRIMARY KEY REFERENCES conduct_writeups(id) ON DELETE CASCADE,
+    writeup_id TEXT PRIMARY KEY,
+    revision INTEGER NOT NULL,
     refused_on TEXT,
     receipt TEXT NOT NULL UNIQUE,
-    expires INTEGER NOT NULL
+    expires INTEGER NOT NULL,
+    pdf BLOB NOT NULL,
+    saved_id TEXT,
+    saved_at INTEGER,
+    FOREIGN KEY (writeup_id, revision) REFERENCES conduct_writeups(id, revision)
 );

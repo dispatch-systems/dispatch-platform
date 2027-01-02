@@ -23,6 +23,7 @@ export function WriteupView({
   overview,
   id,
   manages,
+  timezone,
   sendOnOpen,
   openedSend,
   back,
@@ -32,6 +33,7 @@ export function WriteupView({
   overview: ConductOverview;
   id: string;
   manages: boolean;
+  timezone: string;
   sendOnOpen?: number;
   openedSend: () => void;
   back: () => void;
@@ -135,6 +137,7 @@ export function WriteupView({
               <DeliveryPanel
                 key={writeup.revision}
                 writeup={writeup}
+                timezone={timezone}
                 read={delivery}
                 sending={sending === writeup.revision}
                 close={() => setSending(undefined)}

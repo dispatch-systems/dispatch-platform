@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CircleCheck, FileText, LockKeyhole } from 'lucide-react';
 import { ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
+import { deviceTimezone, timeOfDay } from '../../../../core/shell/frontend/lib/format.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import { unlock } from '../../api/client.js';
 import { type Review, type Receipt } from '../../api/electronic.js';
@@ -107,11 +108,7 @@ function Download({ copy, outcome }: { copy: Receipt; outcome?: string }) {
         <>
           <PdfActions receipt={copy.receipt} />
           <time>
-            Available until{' '}
-            {new Date(copy.expires).toLocaleTimeString(undefined, {
-              hour: 'numeric',
-              minute: '2-digit',
-            })}
+            Available until {timeOfDay(new Date(copy.expires).toISOString(), deviceTimezone())}
           </time>
         </>
       )}

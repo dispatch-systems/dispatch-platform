@@ -328,6 +328,13 @@ pub const FEATURE: Feature = Feature {
                     name: "communications_live_start",
                     apply: Code(backend::texts::storage::add_live_start),
                 },
+                Migration {
+                    id: 34,
+                    name: "communications_private_delivery",
+                    apply: Sql(include_str!(
+                        "migrations/dsp/0034_communications_private_delivery.sql"
+                    )),
+                },
             ],
         },
     ],

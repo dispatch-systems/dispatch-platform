@@ -1,9 +1,9 @@
 //! Private Slack messages requested by automations. Keep the request and its outcome together,
 //! separate from groups. Both use the same per-DSP sender and per-workspace pacing.
-use super::{audited, sms::checked};
+use super::{private, sms::checked};
 use crate::backend::slack::{
     conversations,
-    delivery::{Due, Outcome as Attempt, Post},
+    delivery::{Due, Outcome as Attempt, Post, Work},
     storage::{
         conversations::opened,
         messages::{Author, Sent, sent_out},
@@ -23,8 +23,7 @@ use std::collections::HashMap;
 
 /// What a message still to post matches in `communications_automated_chat`: one held for its
 /// audit doesn't.
-pub(crate) const WAITING: &str =
-    "delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL";
+pub(crate) const WAITING: &str = "delivered_id IS NULL AND (failed IS NULL OR failed='private_delivery_required') AND pending_audit IS NULL";
 
 /// A random ID identifies the post in Slack metadata. The caller's key stays in the DSP.
 pub(crate) fn migrate(db: &Db) -> Result<()> {
@@ -90,22 +89,24 @@ pub(super) fn insert(
 ) -> Result<bool> {
     let ids = [text.key, text.automation, text.team, text.user];
     let name = checked(&ids, text.name, text.body, text.until, at)?;
+    let message = crypto::id("chat")?;
+    let (body, hold) = private::queued(db, dsp, text.automation, &message, text.body, pending)?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_chat \
          (message_id,automation,key,name,team_id,user_id,body,at,until,due_at,pending_audit,failed) \
          VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?8,?10,?11) ON CONFLICT(automation,key) DO NOTHING",
         params![
-            crypto::id("chat")?,
+            message,
             text.automation,
             text.key,
             name,
             text.team,
             text.user,
-            text.body,
+            body,
             at,
             text.until,
             pending,
-            pending.map(|_| audited::UNCONFIRMED)
+            hold
         ],
     )?;
     Ok(inserted == 1)
@@ -120,7 +121,7 @@ pub(crate) fn outcomes(
     let rows = db
         .dsp(dsp)?
         .query_as::<(String, Option<String>, Option<String>, Option<i64>)>(
-            "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN a.failed END,a.delivered_id,a.posting_since FROM json_each(?1) k \
+            "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN NULLIF(a.failed,'private_delivery_required') END,a.delivered_id,a.posting_since FROM json_each(?1) k \
          JOIN communications_automated_chat a ON a.automation=?2 AND a.key=k.value ORDER BY k.key",
             params![serde_json::to_string(keys)?, automation],
         )?;
@@ -147,13 +148,20 @@ pub(crate) struct Chat {
 }
 
 pub(crate) fn due(db: &Store, dsp: &str, team: &str, at: i64) -> Result<Option<Due>> {
-    db.dsp(dsp)?.one_as(
+    let mut due = db.dsp(dsp)?.one_as::<Due>(
         &format!(
             "SELECT * FROM communications_automated_chat WHERE {WAITING} AND team_id=?2 \
              AND due_at<=?1 AND coalesce(claimed_until,0)<=?1 ORDER BY due_at,at,message_id LIMIT 1"
         ),
         params![at, team],
-    )
+    )?;
+    if let Some(item) = &mut due
+        && let Work::Automated(chat) = &mut item.work
+        && chat.automation == dispatch_communications_contract::PRIVATE_DOCUMENT
+    {
+        chat.body = private::open(db, dsp, &item.message, &chat.body)?;
+    }
+    Ok(due)
 }
 
 /// A crash leaves posting_since in place. The next claim searches Slack before posting again.
@@ -213,7 +221,7 @@ impl Chat {
                 let sent = Sent {
                     ts,
                     text: if self.automation == dispatch_communications_contract::PRIVATE_DOCUMENT {
-                        "Private document"
+                        private::PLACEHOLDER
                     } else {
                         &self.body
                     },
@@ -225,7 +233,7 @@ impl Chat {
                 };
                 let (id, touched) = sent_out(&db, &conversation, &sent, None)?;
                 db.exec(
-                    "UPDATE communications_automated_chat SET delivered_id=?,claimed_until=NULL,\
+                    "UPDATE communications_automated_chat SET delivered_id=?,failed=NULL,claimed_until=NULL,\
                      posting_since=NULL WHERE message_id=?",
                     params![id, item.message],
                 )?;

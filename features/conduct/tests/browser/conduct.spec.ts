@@ -513,16 +513,21 @@ test('a new writeup is back after a reload or signing in again, and gone once sa
   await expect.poll(kept).toBe(0);
 });
 
-test('Send saves first, cancellation sends nothing, and a saved writeup can be sent later', async ({
-  page,
-}) => {
-  const name = await newUniform(page);
-  await complete(page);
+function deliveries(page: Page) {
   const sent: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/electronic'))
       sent.push(request.url());
   });
+  return sent;
+}
+
+test('Send saves first, cancellation sends nothing, and a saved writeup can be sent later', async ({
+  page,
+}) => {
+  const name = await newUniform(page);
+  await complete(page);
+  const sent = deliveries(page);
   await expect(page.locator('.conduct-actions-main button')).toHaveText([
     'Save Only',
     'Send',
@@ -540,6 +545,7 @@ test('Send saves first, cancellation sends nothing, and a saved writeup can be s
 });
 
 test('Print saves and prints without offering or requesting delivery', async ({ page }) => {
+  const sent = deliveries(page);
   const name = await newUniform(page);
   await complete(page);
   await page.evaluate(() => {
@@ -549,4 +555,5 @@ test('Print saves and prints without offering or requesting delivery', async ({ 
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await expect(page.locator('.conduct-print .conduct-notice')).toBeAttached();
   await expect(page.getByRole('dialog', { name: 'Send electronically' })).toHaveCount(0);
+  expect(sent).toEqual([]);
 });

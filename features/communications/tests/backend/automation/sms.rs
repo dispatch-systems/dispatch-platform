@@ -3,6 +3,7 @@
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
 use crate::ConversationState;
+use crate::backend::automation::pace::parts;
 use crate::backend::phone::storage::Line;
 use crate::backend::{
     phone::model::Status,
@@ -524,6 +525,7 @@ async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_
                 },
                 at,
             )?;
+            assert_eq!(db.dsp(&of)?.count("SELECT count(*) FROM communications_automated_texts WHERE instr(body,'Private invitation with code')>0",[])?,0);
             // Only a worker that understands private deliveries may pick it up.
             assert_eq!(db.dsp(&of)?.count("SELECT count(*) FROM communications_automated_texts WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL",[])?,0);
             assert_eq!(outcomes(db,&of,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Waiting);
@@ -549,9 +551,14 @@ async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_
             // The previous phone outbox must never send the placeholder.
             assert_eq!(db.dsp(&dsp)?.count("SELECT count(*) FROM phones_texts WHERE origin='dispatch' AND status='waiting'",[])?,0);
             assert_eq!(outcomes(db,&dsp,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Sending);
-            db.dsp(&dsp)?
-                .exec("UPDATE phones_texts SET status='failed' WHERE id=?", [&id])?;
+            let phone = support::paired_phone(db,&dsp)?;
+            let (sent,attempt) = db.phones_outbox(&dsp,&phone)?.pop().unwrap();
+            assert_eq!(sent.status,Some(Status::Waiting));
+            assert!(db.phones_status(&dsp,&phone,&crate::backend::phone::storage::StatusReport {
+                id:id.clone(), attempt, status:Status::Failed, at:now(), error:Some("No service".into()),
+            })?);
             assert!(db.phones_retry(&dsp, &id, now()).is_err());
+            assert!(db.dsp(&dsp)?.exec("UPDATE phones_texts SET status='waiting' WHERE id=?", [&id]).is_err());
             Ok(())
         })
         .await

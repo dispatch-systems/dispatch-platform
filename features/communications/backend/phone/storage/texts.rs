@@ -15,7 +15,8 @@ use crate::backend::phone::{
     },
     numbers::normal,
 };
-use crate::backend::{gifs, lines::On};
+use crate::backend::{automation::private, gifs, lines::On};
+use dispatch_communications_contract::PRIVATE_DOCUMENT;
 use dispatch_core::{
     Error, Result,
     db::{Db, Store, n, now, s},
@@ -180,14 +181,23 @@ impl TextStore for Store {
     }
     fn phones_outbox(&self, dsp: &str, device: &str) -> Result<Vec<(Text, i64)>> {
         let db = self.dsp(dsp)?;
-        let rows = db.all(
-            "SELECT id,device_id,direction,origin,number,\
-             CASE WHEN automation=?3 THEN (SELECT a.body FROM communications_automated_texts a \
-             WHERE a.text_id=phones_texts.id AND a.automation=?3) ELSE body END body,\
-             at,sent_by,status,status_at,error,change,automation,gif,attempt FROM phones_texts WHERE device_id=?1 AND origin='dispatch' \
-             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?2",
-            params![device, MOST_TEXTS as i64, dispatch_communications_contract::PRIVATE_DOCUMENT],
+        let mut rows = db.all(
+            "SELECT t.*,a.key AS request,a.body AS sealed FROM phones_texts t \
+             LEFT JOIN communications_automated_texts a ON t.automation=?3 AND a.automation=t.automation AND a.text_id=t.id \
+             WHERE t.device_id=?1 AND t.origin='dispatch' AND (t.status='waiting' OR t.status IS NULL) \
+             ORDER BY t.automation IS NOT NULL,t.at,t.rowid LIMIT ?2",
+            params![device, MOST_TEXTS as i64, PRIVATE_DOCUMENT],
         )?;
+        for row in &mut rows {
+            if s(row, "automation") == PRIVATE_DOCUMENT {
+                row["body"] = Value::String(private::open(
+                    self,
+                    dsp,
+                    s(row, "request"),
+                    s(row, "sealed"),
+                )?);
+            }
+        }
         drop(db);
         let attempts: Vec<i64> = rows.iter().map(|row| n(row, "attempt")).collect();
         Ok(texts(self, dsp, rows)?.into_iter().zip(attempts).collect())
@@ -196,7 +206,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let found = db.one(
-                "SELECT status,attempt,error,at,device_id=?2 AS current FROM phones_texts t \
+                "SELECT COALESCE(status,'waiting') status,attempt,error,at,device_id=?2 AS current FROM phones_texts t \
                  WHERE id=?1 AND origin='dispatch' AND (device_id=?2 OR EXISTS (\
                  SELECT 1 FROM phones_attempts a WHERE a.text_id=t.id AND a.device_id=?2 \
                  AND a.attempt=?3))",
@@ -275,18 +285,22 @@ impl TextStore for Store {
                 None => sender(&db, line, &to, at)?,
             };
             let change = next_change(&db)?;
+            // A private handoff has no public transport status until the phone
+            // reports one. A paper-only release only sends status='waiting'.
+            let private = automation.is_some_and(|(id,_,_)| id == PRIVATE_DOCUMENT);
             db.exec(
                 "INSERT INTO phones_texts \
                  (id,device_id,direction,origin,number,body,at,sent_by,status,status_at,attempt,\
-                 change) VALUES (?1,?2,'out','dispatch',?3,?4,?5,?6,'waiting',?5,?7,?7)",
+                 change) VALUES (?1,?2,'out','dispatch',?3,?4,?5,?6,?8,?5,?7,?7)",
                 params![
                     id,
                     device,
                     to,
-                    if automation.is_some_and(|(id,_,_)| id == dispatch_communications_contract::PRIVATE_DOCUMENT) { "Private document" } else { &outgoing.body },
+                    &outgoing.body,
                     at,
                     member,
-                    change
+                    change,
+                    (!private).then_some("waiting")
                 ],
             )?;
             // Its automation, under the name its texts are shown by, kept apart as their columns
@@ -367,7 +381,7 @@ impl TextStore for Store {
         let expired: Vec<(String,)> = self.dsp(dsp)?.query_as(
             &format!(
                 "SELECT t.id FROM phones_devices d CROSS JOIN phones_texts t ON t.device_id=d.id \
-                 WHERE t.status='waiting' AND t.origin='dispatch' AND t.status_at<=?1 \
+                 WHERE (t.status='waiting' OR t.status IS NULL) AND t.origin='dispatch' AND t.status_at<=?1 \
                  AND coalesce(d.last_seen_at,0)<?2 AND {} ORDER BY t.at,t.id",
                 On::includes("d.line", 3)
             ),
@@ -456,7 +470,7 @@ fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
 /// those it failed. Inside the write that removed it.
 pub(super) fn orphaned(db: &Db, device: &str, at: i64) -> Result<Vec<String>> {
     let waiting = db.all(
-        "SELECT id FROM phones_texts WHERE device_id=? AND origin='dispatch' AND status='waiting'",
+        "SELECT id FROM phones_texts WHERE device_id=? AND origin='dispatch' AND (status='waiting' OR status IS NULL)",
         [device],
     )?;
     let mut failed = Vec::with_capacity(waiting.len());
@@ -495,7 +509,11 @@ fn texts(db: &Store, dsp: &str, rows: Vec<Value>) -> Result<Vec<Text>> {
                 at: n(row, "at"),
                 sent_by: row["sent_by"].as_str().map(str::to_owned),
                 automation: row["automation"].as_str().map(str::to_owned),
-                status: parse_status(s(row, "status")),
+                status: if row["status"].is_null() && s(row, "automation") == PRIVATE_DOCUMENT {
+                    Some(Status::Waiting)
+                } else {
+                    parse_status(s(row, "status"))
+                },
                 status_at: row["status_at"].as_i64(),
                 error: row["error"].as_str().map(str::to_owned),
                 files: files.remove(s(row, "id")).unwrap_or_default(),

@@ -19,13 +19,13 @@ pub(crate) struct Subject {
 }
 
 /// What a writeup's row selects, with whether a photo of its signed paper is kept.
-const SELECT: &str = "SELECT w.*, r.refused_on, r.writeup_id IS NOT NULL electronic, EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy \
+const SELECT: &str = "SELECT w.*, r.refused_on, r.writeup_id IS NOT NULL electronic, (r.writeup_id IS NOT NULL OR EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id)) has_copy \
      FROM conduct_writeups w LEFT JOIN conduct_responses r ON r.writeup_id=w.id";
 
 pub(crate) const ROWS: &str = "SELECT w.id,w.person,w.person_name,w.category_id,w.tier,w.final_kind,\
      w.suspension,w.written_on,w.supervisor_id,w.supervisor_name,w.signed_on,w.signed_by_id,\
      w.signed_by_name,w.revision,w.created_at,r.refused_on,r.writeup_id IS NOT NULL electronic,\
-     EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id) has_copy FROM conduct_writeups w LEFT JOIN conduct_responses r ON r.writeup_id=w.id";
+     (r.writeup_id IS NOT NULL OR EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id)) has_copy FROM conduct_writeups w LEFT JOIN conduct_responses r ON r.writeup_id=w.id";
 
 /// Every writeup, the newest first.
 pub(crate) fn rows(db: &Db) -> Result<Vec<ConductWriteupRow>> {
@@ -198,6 +198,7 @@ pub(crate) fn delete(store: &Store, c: &Context, id: &str, revision: i64) -> Res
     let db = store.dsp(&c.dsp.id)?;
     super::logged(store, &db, || {
         let writeup = deletable(&db, c, id, revision)?;
+        db.exec("DELETE FROM conduct_responses WHERE writeup_id=?", [id])?;
         db.exec("DELETE FROM conduct_requests WHERE writeup_id=?", [id])?;
         db.exec("DELETE FROM conduct_backups WHERE writeup_id=?", [id])?;
         db.exec(

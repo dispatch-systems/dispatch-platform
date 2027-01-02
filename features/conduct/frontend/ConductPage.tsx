@@ -175,6 +175,7 @@ export function ConductPage({ view }: { view: DspView }) {
                   key={address.id}
                   overview={overview}
                   id={address.id}
+                  timezone={view.dsp.timezone}
                   sendOnOpen={toSend?.id === address.id ? toSend.revision : undefined}
                   openedSend={() => setToSend(undefined)}
                   manages={can(view, 'conduct.manage')}

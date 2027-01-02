@@ -584,6 +584,10 @@ queues a text for a phone.
   upkeep, with
   `phones_offline` as its error, filed as it fails, so its conversation waits again and Retry
   sends it anew. Should the phone say that attempt was sent after all, it counts.
+- **Private documents** carry an encrypted body in the automation queue. Earlier workers see
+  a delivery hold. For texts awaiting the phone, only the current outbox understands a Dispatch
+  text with no status yet. The conversation keeps a placeholder. Only the originating feature
+  may request a resend. The same protection applies to private Slack messages.
 - **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),

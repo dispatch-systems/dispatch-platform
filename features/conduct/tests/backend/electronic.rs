@@ -192,3 +192,34 @@ fn completion_is_single_use_and_only_the_receipt_or_a_new_read_only_copy_returns
         assert!(get(&read["receipt"]).is_err());
     }
 }
+
+#[tokio::test]
+async fn a_refusal_backs_up_once_and_only_the_electronic_aware_delete_finds_its_file() {
+    use crate::backend::{backups, settings::BACKUP, support};
+    use dispatch_core::{Changes, settings};
+    let (_root, state, c) = support::platform();
+    let dsp = c.dsp.id.clone();
+    let of = c.clone();
+    let (id,size) = state.write(Changes::Everything,move |store| {
+        let on = json!({"signed_copies":true});
+        settings::save(store,&of.dsp.id,of.actor(),&BACKUP,&on,0,false)?;
+        let id = notice(store,&of);
+        let link = invite(store,&of,&id,false);
+        let review = employee::open(store,&of.dsp,&link)?;
+        let refusal = json!({"session":review["session"],"action":"refuse","comments":"Received.","acknowledged":false,"confirmed":true,"typed":"","strokes":[]});
+        employee::respond(store,&of.dsp,&refusal)?;
+        let (_,pdf)=copies::read(store,&of.dsp.id,&id)?;
+        Ok((id,pdf.len()))
+    }).await.unwrap();
+    backups::back_up(&state, &dsp, 1000).await.unwrap();
+    backups::back_up(&state, &dsp, 2000).await.unwrap();
+    let files = support::files(&dsp);
+    assert_eq!(files.len(), 1);
+    assert!(files[0].1.ends_with(".pdf"));
+    assert_eq!(files[0].2, size);
+    let saved=state.read(move |store| {
+        assert_eq!(store.dsp(&c.dsp.id)?.count("SELECT COUNT(*) FROM conduct_backups WHERE writeup_id=? AND saved_id IS NOT NULL",[&id])?,0);
+        Ok(backups::saved(store,&c,&id,2)?.unwrap().1)
+    }).await.unwrap();
+    assert_eq!(saved.len(), 1);
+}
