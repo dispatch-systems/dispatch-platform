@@ -1,5 +1,4 @@
 use dispatch_core::{Error, Result, db::s, ensure, foundation::validate as v};
-use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -12,15 +11,16 @@ fn validate_pay_rows(value: &Value) -> Result<()> {
     // The page allows one leading row and up to sixteen additional rows per date.
     ensure((1..=17).contains(&rows.len()), "invalid_pay_rows", 400)?;
     for (index, row) in rows.iter().enumerate() {
-        let row = super::PayRow::deserialize(row).map_err(|_| invalid())?;
-        let max_length = if index == 0 { 100 } else { 2000 };
-        ensure(
-            row.pay_code.chars().count() <= max_length
-                && row.hours.is_none_or(|h| h >= 0.)
-                && row.total_hours.is_none_or(|h| h >= 0.),
-            "invalid_pay_rows",
-            400,
-        )?;
+        v::fields(row, &["payCode", "hours", "totalHours"])?;
+        v::text(row, "payCode", 0, if index == 0 { 100 } else { 2000 })?;
+        for key in ["hours", "totalHours"] {
+            let hours = row.get(key).ok_or_else(invalid)?;
+            ensure(
+                hours.is_null() || hours.as_f64().is_some_and(|h| h >= 0.),
+                "invalid_pay_rows",
+                400,
+            )?;
+        }
     }
     Ok(())
 }

@@ -112,7 +112,8 @@ through Driver Match.
 - **Storage:** in the collectors' own databases, which it migrates: Paycom's (`paycom`) and
   Cortex's (`cortex`). Its settings are core's, in the DSP's own database.
   `timecard_pay_rows` keeps Paycom pay codes and row hours by publication, employee and day.
-  A live card or employee sync replaces them with its own. They stay internal to Work Hours.
+  A live card or employee sync replaces them with its own. Only Work Hours and the internal
+  collection comparison read them.
   A Paycom collection asks it for the employee a sync reads and for everyone known. One read
   through Paycom's API also asks for the newest pay period collected, which it counts its
   periods from, and for the roster last collected, when that was today, whose positions it
