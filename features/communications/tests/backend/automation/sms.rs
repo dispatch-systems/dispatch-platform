@@ -544,6 +544,17 @@ async fn hand_private(state: &Arc<State>, dsp: &str) {
 async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_retry() {
     let (_root, state, dsp) = started();
     hand_private(&state, &dsp).await;
+    let notice = text(&state, &dsp, "notice").await;
+    let (shared, of) = (state.clone(), dsp.clone());
+    let message = state
+        .read(move |db| reading::message(db, &shared, &of, None, &notice))
+        .await
+        .unwrap();
+    assert_eq!(message.text, "Private document");
+    assert_eq!(
+        message.status,
+        Some(crate::backend::texts::model::TextStatus::Waiting)
+    );
     state
         .write(Changes::Everything, move |db| {
             let (id, body) = db
