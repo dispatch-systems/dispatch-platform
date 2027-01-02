@@ -1092,6 +1092,7 @@ dependencies = [
 name = "dispatch-conduct"
 version = "0.0.0"
 dependencies = [
+ "dispatch-communications-contract",
  "dispatch-core",
  "dispatch-documents-contract",
  "futures-util",

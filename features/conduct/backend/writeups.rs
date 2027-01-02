@@ -136,7 +136,7 @@ pub(crate) fn change(
                 id
             ],
         )?;
-        super::electronic::close(&db,c,id,"Edited")?;
+        super::electronic::close(&db, c, id, "Edited")?;
         // A photo was of the paper as it read before.
         db.exec("DELETE FROM conduct_copies WHERE writeup_id=?", [id])?;
         Ok(())
@@ -180,7 +180,7 @@ pub(crate) fn sign(
             400,
         )?;
         ensure(writeup.row.has_copy, "conduct_copy_required", 400)?;
-        super::electronic::close(&db,c,id,"Switched to paper")?;
+        super::electronic::close(&db, c, id, "Switched to paper")?;
         db.exec(
             "UPDATE conduct_writeups SET signed_on=?,signed_by_id=?,signed_by_name=?,signed_at=?,\
              revision=revision+1 WHERE id=?",

@@ -3,7 +3,11 @@
 //! deleting writeups is `conduct.use`, replacing a signed one's photo or deleting it
 //! `conduct.manage`; categories and how the backup is going are `conduct.manage`.
 use super::types::{CategoryInput, ConductSaved, WriteupInput};
-use crate::backend::{electronic::{self,employee},DOMAIN, backups, categories, copies, history, overview, writeups};
+use crate::backend::{
+    DOMAIN, backups, categories, copies,
+    electronic::{self, employee},
+    history, overview, writeups,
+};
 use dispatch_core::{
     Changes, Result, State,
     db::Store,
@@ -11,7 +15,8 @@ use dispatch_core::{
     server::http::{
         input::{Input, Reply, optional, optional_text, query_number},
         route::{
-            Anyone, Public, Dsp, Grant, Member, Route, async_get, async_post, coalesced_read, read, upload, write,
+            Anyone, Dsp, Grant, Member, Public, Route, async_get, async_post, coalesced_read, read,
+            upload, write,
         },
         upload::Upload,
     },
@@ -36,12 +41,21 @@ pub fn routes() -> Vec<Route> {
         read("/api/dsp/conduct/writeups/{id}", USE, writeup_read),
         write("/api/dsp/conduct/writeups/{id}", USE, writeup_change),
         write("/api/dsp/conduct/writeups/{id}/sign", USE, writeup_sign),
-        read("/api/dsp/conduct/writeups/{id}/electronic",USE,delivery_panel),
-        write("/api/dsp/conduct/writeups/{id}/electronic",USE,send_notice).changes(DOMAIN),
-        write("/api/conduct/open",Public,open_notice).bookkeeping(),
-        async_post("/api/conduct/respond",Public,respond),
-        read("/api/conduct/original",Public,original).post(),
-        read("/api/conduct/copy",Public,receipt).post(),
+        read(
+            "/api/dsp/conduct/writeups/{id}/electronic",
+            USE,
+            delivery_panel,
+        ),
+        write(
+            "/api/dsp/conduct/writeups/{id}/electronic",
+            USE,
+            send_notice,
+        )
+        .changes(DOMAIN),
+        write("/api/conduct/open", Public, open_notice).bookkeeping(),
+        async_post("/api/conduct/respond", Public, respond),
+        read("/api/conduct/original", Public, original).post(),
+        read("/api/conduct/copy", Public, receipt).post(),
         async_post("/api/dsp/conduct/writeups/{id}/delete", USE, writeup_delete),
         upload(
             "/api/dsp/conduct/writeups/{id}/copy",
@@ -246,7 +260,9 @@ async fn copy_keep(state: Arc<State>, input: Input, access: Dsp, upload: Upload)
 }
 fn copy_read(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
     let (kind, bytes) = copies::read(db, &c.dsp.id, input.param("id"))?;
-    if kind=="application/pdf" { return Ok(crate::backend::electronic::download(bytes)); }
+    if kind == "application/pdf" {
+        return Ok(crate::backend::electronic::download(bytes));
+    }
     Ok(Reply::picture(&kind, bytes.into()))
 }
 
@@ -281,35 +297,44 @@ async fn backup_read(state: Arc<State>, input: Input, access: Dsp) -> Result<Rep
     Reply::of(&status)
 }
 
-fn delivery_panel(db:&Store,c:&Member,input:&Input)->Result<Reply>{
-    v::fields(&input.query,&[])?;
-    Ok(Reply::json(electronic::panel(db,c.state,c,input.param("id"))?))
+fn delivery_panel(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    v::fields(&input.query, &[])?;
+    Ok(Reply::json(electronic::panel(
+        db,
+        c.state,
+        c,
+        input.param("id"),
+    )?))
 }
-fn send_notice(db:&Store,c:&Member,input:&Input)->Result<Reply>{
-    electronic::send(db,c.state,c,input.param("id"),&input.body)?;
-    Reply::of(&saved(db,c,input.param("id"))?)
+fn send_notice(db: &Store, c: &Member, input: &Input) -> Result<Reply> {
+    electronic::send(db, c.state, c, input.param("id"), &input.body)?;
+    Reply::of(&saved(db, c, input.param("id"))?)
 }
-fn open_notice(db:&Store,_:&Anyone,input:&Input)->Result<Reply>{
-    let dsp=employee::tenant(db,&input.site)?;
-    db.throttle_ip("conduct-open",&input.ip,60,60_000)?;
-    Ok(Reply::json(employee::open(db,&dsp,&input.body)?))
+fn open_notice(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
+    let dsp = employee::tenant(db, &input.site)?;
+    db.throttle_ip("conduct-open", &input.ip, 60, 60_000)?;
+    Ok(Reply::json(employee::open(db, &dsp, &input.body)?))
 }
-async fn respond(state:Arc<State>,input:Input,access:Public)->Result<Reply>{
-    let asked=input.clone();
-    let dsp=state.read(move|db|{
-        access.authorize(db,&asked)?;
-        Ok(employee::tenant(db,&asked.site)?.id)
-    }).await?;
-    state.write(Changes::Domain(dsp.clone(),DOMAIN),move|db|{
-        access.authorize(db,&input)?;
-        let current=employee::tenant(db,&input.site)?;
-        dispatch_core::ensure(current.id==dsp,"conduct_link_closed",410)?;
-        Ok(Reply::json(employee::respond(db,&current,&input.body)?))
-    }).await
+async fn respond(state: Arc<State>, input: Input, access: Public) -> Result<Reply> {
+    let asked = input.clone();
+    let dsp = state
+        .read(move |db| {
+            access.authorize(db, &asked)?;
+            Ok(employee::tenant(db, &asked.site)?.id)
+        })
+        .await?;
+    state
+        .write(Changes::Domain(dsp.clone(), DOMAIN), move |db| {
+            access.authorize(db, &input)?;
+            let current = employee::tenant(db, &input.site)?;
+            dispatch_core::ensure(current.id == dsp, "conduct_link_closed", 410)?;
+            Ok(Reply::json(employee::respond(db, &current, &input.body)?))
+        })
+        .await
 }
-fn original(db:&Store,_:&Anyone,input:&Input)->Result<Reply>{
-    employee::original(db,&employee::tenant(db,&input.site)?,&input.body)
+fn original(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
+    employee::original(db, &employee::tenant(db, &input.site)?, &input.body)
 }
-fn receipt(db:&Store,_:&Anyone,input:&Input)->Result<Reply>{
-    employee::copy(db,&employee::tenant(db,&input.site)?,&input.body)
+fn receipt(db: &Store, _: &Anyone, input: &Input) -> Result<Reply> {
+    employee::copy(db, &employee::tenant(db, &input.site)?, &input.body)
 }

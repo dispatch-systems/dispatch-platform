@@ -86,7 +86,8 @@ pub(crate) fn read(store: &Store, state: &State, c: &Context) -> Result<ConductO
                 categories: Vec::new(),
             });
         driver.count += 1;
-        driver.awaiting_signature += usize::from(writeup.signed_on.is_none() && !writeup.electronic);
+        driver.awaiting_signature +=
+            usize::from(writeup.signed_on.is_none() && !writeup.electronic);
         if !driver.categories.contains(&writeup.category_id) {
             driver.categories.push(writeup.category_id.clone());
         }

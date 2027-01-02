@@ -164,6 +164,7 @@
       ["conduct", 4, "conduct_backup_replaced", "ece93656ada2b2d7"],
       ["conduct", 5, "conduct_signed_by", "code"],
       ["conduct", 6, "conduct_investigation_added", "code"],
+      ["conduct", 7, "conduct_electronic", "2b7166e6b1df9df6"],
       ["games", 1, "games", "e128bab4c867828c"],
       ["games", 2, "introduced", "10ffe8eb84455b41"],
       ["games", 3, "wordy_plays_moved", "9730545b514c7d42"]

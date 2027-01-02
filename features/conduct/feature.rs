@@ -40,7 +40,9 @@ pub const FEATURE: Feature = Feature {
             "conduct_backup_folders",
             "conduct_requests",
             "conduct_backup_replaced",
-            "conduct_links", "conduct_activity", "conduct_responses",
+            "conduct_links",
+            "conduct_activity",
+            "conduct_responses",
         ],
     )],
     own_migrations: &[OwnMigrations {

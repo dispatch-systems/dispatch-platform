@@ -166,7 +166,9 @@ window.addEventListener('hashchange', askHolds);
 const root = createRoot(document.getElementById('root')!);
 // Which address this is decides what every link means here, so it is read first.
 function start() {
-  const page = features.find((feature) => feature.publicPage && location.hash.startsWith(feature.publicPage.prefix))?.publicPage;
+  const page = features.find(
+    (feature) => feature.publicPage && location.hash.startsWith(feature.publicPage.prefix),
+  )?.publicPage;
   if (page) {
     const token = location.hash.slice(page.prefix.length);
     window.addEventListener('hashchange', () => location.reload(), { once: true });

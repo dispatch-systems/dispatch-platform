@@ -48,9 +48,11 @@ impl Pace {
         // Count dispatcher traffic too. Only automation waits on this budget.
         let recent = db
             .query_as::<(i64, String)>(
-                "SELECT at,body FROM phones_texts INDEXED BY phones_texts_written \
+                "SELECT at,CASE WHEN automation=?3 THEN COALESCE((SELECT a.body FROM communications_automated_texts a \
+                WHERE a.text_id=phones_texts.id AND a.automation=?3),body) ELSE body END \
+                FROM phones_texts INDEXED BY phones_texts_written \
              WHERE at>? AND device_id=? AND origin='dispatch' ORDER BY at,rowid",
-                params![at - MINUTE, device],
+                params![at - MINUTE, device, dispatch_communications_contract::PRIVATE_DOCUMENT],
             )?
             .into_iter()
             .map(|(start, body)| (start, parts(&body)))

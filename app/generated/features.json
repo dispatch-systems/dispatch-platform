@@ -414,6 +414,12 @@
         "GET /api/dsp/conduct/writeups/{id}",
         "POST /api/dsp/conduct/writeups/{id}",
         "POST /api/dsp/conduct/writeups/{id}/sign",
+        "GET /api/dsp/conduct/writeups/{id}/electronic",
+        "POST /api/dsp/conduct/writeups/{id}/electronic",
+        "POST /api/conduct/open",
+        "POST /api/conduct/respond",
+        "POST /api/conduct/original",
+        "POST /api/conduct/copy",
         "POST /api/dsp/conduct/writeups/{id}/delete",
         "POST /api/dsp/conduct/writeups/{id}/copy",
         "GET /api/dsp/conduct/writeups/{id}/copy",
@@ -434,12 +440,15 @@
     "mandatory": false,
     "tables": {
       "dsp": [
+        "conduct_activity",
         "conduct_backup_folders",
         "conduct_backup_replaced",
         "conduct_backups",
         "conduct_categories",
         "conduct_copies",
+        "conduct_links",
         "conduct_requests",
+        "conduct_responses",
         "conduct_writeups"
       ]
     },

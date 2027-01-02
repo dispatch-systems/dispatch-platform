@@ -17,6 +17,8 @@ fn notice() -> ConductWriteup {
             supervisor_name: "Casey O’Brien".into(),
             supervisor: None,
             signed_on: None,
+            refused_on: None,
+            electronic: false,
             signed_by_name: None,
             signed_by: None,
             supervisor_id: "supervisor".into(),

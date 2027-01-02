@@ -134,9 +134,12 @@ export function WriteupForm({
       if (!context.data) {
         return;
       }
-      const result = editing && !dirty && next==='send' ? {writeup:editing} : editing
-        ? await changeWriteup(editing.id, inputOf(draft, revision))
-        : await addWriteup(inputOf(draft));
+      const result =
+        editing && !dirty && next === 'send'
+          ? { writeup: editing }
+          : editing
+            ? await changeWriteup(editing.id, inputOf(draft, revision))
+            : await addWriteup(inputOf(draft));
       drop();
       saved(result, next);
     },
@@ -233,7 +236,11 @@ export function WriteupForm({
               <Send size={16} />
               Send
             </button>
-            <button type="button" disabled={save.busy || (!missing(draft) && !context.data)} onClick={() => void attempt('print')}>
+            <button
+              type="button"
+              disabled={save.busy || (!missing(draft) && !context.data)}
+              onClick={() => void attempt('print')}
+            >
               <Printer size={16} />
               Print
             </button>

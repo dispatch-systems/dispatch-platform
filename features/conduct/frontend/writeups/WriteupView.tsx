@@ -32,8 +32,8 @@ export function WriteupView({
   overview: ConductOverview;
   id: string;
   manages: boolean;
-  sendOnOpen?:number;
-  openedSend:()=>void;
+  sendOnOpen?: number;
+  openedSend: () => void;
   back: () => void;
   edit: () => void;
   take: (overview?: ConductOverview) => void;
@@ -121,7 +121,13 @@ export function WriteupView({
                   </div>
                 </div>
               </div>
-              <DeliveryPanel key={writeup.revision} writeup={writeup} sendOnOpen={sendOnOpen} opened={openedSend} refresh={read.refresh} />
+              <DeliveryPanel
+                key={writeup.revision}
+                writeup={writeup}
+                sendOnOpen={sendOnOpen}
+                opened={openedSend}
+                refresh={read.refresh}
+              />
               <WriteupText writeup={writeup} />
               <NoticePaper content={writeup} />
               {writeup.hasCopy && !writeup.electronic && (

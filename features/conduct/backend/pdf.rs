@@ -85,11 +85,11 @@ impl Form {
         // with embedded fallbacks for names outside their character sets.
         let mut fonts = FontContext::new();
         let faces: &[&[u8]] = &[
-            include_bytes!("../frontend/notice/fonts/LiberationSansNarrow-Regular.ttf"),
-            include_bytes!("../frontend/notice/fonts/LiberationSansNarrow-Bold.ttf"),
-            include_bytes!("../frontend/notice/fonts/LiberationSansNarrow-Italic.ttf"),
-            include_bytes!("../frontend/notice/fonts/LiberationSans-Regular.ttf"),
-            include_bytes!("../frontend/notice/fonts/PinyonScript-Regular.ttf"),
+            include_bytes!("../api/fonts/LiberationSansNarrow-Regular.ttf"),
+            include_bytes!("../api/fonts/LiberationSansNarrow-Bold.ttf"),
+            include_bytes!("../api/fonts/LiberationSansNarrow-Italic.ttf"),
+            include_bytes!("../api/fonts/LiberationSans-Regular.ttf"),
+            include_bytes!("../api/fonts/PinyonScript-Regular.ttf"),
         ];
         let fallback = zenith_fonts_fallback::fallback_faces()
             .iter()

@@ -328,7 +328,11 @@ impl TextStore for Store {
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
-            ensure(s(&found, "automation") != dispatch_communications_contract::PRIVATE_DOCUMENT, "phones_text_not_found",404)?;
+            ensure(
+                s(&found, "automation") != dispatch_communications_contract::PRIVATE_DOCUMENT,
+                "phones_text_not_found",
+                404,
+            )?;
             // A new attempt, from the phone of its line a new text to its number would go from,
             // or, of an automation's, from the phone it named and no other; the one before kept
             // by the phone that had it, whose delivery report still counts.

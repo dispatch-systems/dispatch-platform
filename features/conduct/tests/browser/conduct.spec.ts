@@ -513,31 +513,40 @@ test('a new writeup is back after a reload or signing in again, and gone once sa
   await expect.poll(kept).toBe(0);
 });
 
-test('Send saves first, cancellation sends nothing, and a saved writeup can be sent later',async({page})=>{
-  const name=await newUniform(page);
+test('Send saves first, cancellation sends nothing, and a saved writeup can be sent later', async ({
+  page,
+}) => {
+  const name = await newUniform(page);
   await complete(page);
-  const sent:string[]=[];
-  page.on('request',request=>{
-    if(request.method()==='POST' && request.url().endsWith('/electronic')) sent.push(request.url());
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/electronic'))
+      sent.push(request.url());
   });
-  await expect(page.locator('.conduct-actions-main button')).toHaveText(['Save Only','Send','Print']);
-  await page.getByRole('button',{name:'Send',exact:true}).click();
-  const dialog=page.getByRole('dialog',{name:'Send electronically'});
+  await expect(page.locator('.conduct-actions-main button')).toHaveText([
+    'Save Only',
+    'Send',
+    'Print',
+  ]);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Send electronically' });
   await expect(dialog).toContainText(name);
-  await dialog.getByRole('button',{name:'Cancel'}).click();
-  await expect(page.getByRole('heading',{level:1,name})).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await page.reload();
-  await page.getByRole('button',{name:'Send',exact:true}).click();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(dialog).toContainText(name);
   expect(sent).toEqual([]);
 });
 
-test('Print saves and prints without offering or requesting delivery',async({page})=>{
-  const name=await newUniform(page);
+test('Print saves and prints without offering or requesting delivery', async ({ page }) => {
+  const name = await newUniform(page);
   await complete(page);
-  await page.evaluate(()=>{window.print=()=>{}});
-  await page.getByRole('button',{name:'Print',exact:true}).click();
-  await expect(page.getByRole('heading',{level:1,name})).toBeVisible();
+  await page.evaluate(() => {
+    window.print = () => {};
+  });
+  await page.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await expect(page.locator('.conduct-print .conduct-notice')).toBeAttached();
-  await expect(page.getByRole('dialog',{name:'Send electronically'})).toHaveCount(0);
+  await expect(page.getByRole('dialog', { name: 'Send electronically' })).toHaveCount(0);
 });

@@ -477,42 +477,77 @@ async fn a_failure_pause_survives_the_first_failure_aging_out() {
 #[tokio::test]
 async fn document_phones_recheck_visibility_even_for_a_previously_authorized_member() {
     use dispatch_core::tenancy::visibility::Visibility;
-    let (_root,state,dsp)=started();
-    let owner=support::member(&state,&dsp,"Test","Owner","owner@example.test").await;
-    state.write(Changes::Everything,move|db|{
-        let phone=support::paired_phone(db,&dsp)?;
-        assert_eq!(shown_phones(db,&owner)?[0].id,phone);
-        for visibility in [Visibility::Hidden,Visibility::Beta] {
-            db.set_visibility(&dsp,"communications",visibility,&owner.acting.id)?;
-            assert!(shown_phones(db,&owner)?.is_empty());
-        }
-        db.set_visibility(&dsp,"communications",Visibility::Shown,&owner.acting.id)?;
-        let denied=Context{owner:false,permissions:Vec::new(),..owner};
-        assert!(shown_phones(db,&denied)?.is_empty());
-        Ok(())
-    }).await.unwrap();
+    let (_root, state, dsp) = started();
+    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    state
+        .write(Changes::Everything, move |db| {
+            let phone = support::paired_phone(db, &dsp)?;
+            assert_eq!(shown_phones(db, &owner)?[0].id, phone);
+            for visibility in [Visibility::Hidden, Visibility::Beta] {
+                db.set_visibility(&dsp, "communications", visibility, &owner.acting.id)?;
+                assert!(shown_phones(db, &owner)?.is_empty());
+            }
+            db.set_visibility(&dsp, "communications", Visibility::Shown, &owner.acting.id)?;
+            let denied = Context {
+                owner: false,
+                permissions: Vec::new(),
+                ..owner
+            };
+            assert!(shown_phones(db, &denied)?.is_empty());
+            Ok(())
+        })
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
 async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_retry() {
     use crate::backend::phone::storage::TextStore;
     use dispatch_communications_contract::PRIVATE_DOCUMENT;
-    let (_root,state,dsp)=started();
-    let at=now();
-    let of=dsp.clone();
-    state.write(Changes::Everything,move|db|{
-        let phone=support::paired_phone(db,&of)?;
-        ask(db,&of,&Asked{key:"notice",automation:PRIVATE_DOCUMENT,name:"Document",from:&phone,to:DRIVER,
-            body:"Private invitation with code",until:at+60_000},at)?;
-        Ok(())
-    }).await.unwrap();
-    handing(&state,&dsp,at+1000).await.unwrap();
-    assert_eq!(support::sent(&state,&dsp).await[0].1,"Private invitation with code");
-    state.write(Changes::Everything,move|db|{
-        let (id,body)=db.dsp(&dsp)?.one_as::<(String,String)>("SELECT id,body FROM phones_texts WHERE automation=?",[PRIVATE_DOCUMENT])?.unwrap();
-        assert_eq!(body,"Private document");
-        db.dsp(&dsp)?.exec("UPDATE phones_texts SET status='failed' WHERE id=?",[&id])?;
-        assert!(db.phones_retry(&dsp,&id,now()).is_err());
-        Ok(())
-    }).await.unwrap();
+    let (_root, state, dsp) = started();
+    let at = now();
+    let of = dsp.clone();
+    state
+        .write(Changes::Everything, move |db| {
+            let phone = support::paired_phone(db, &of)?;
+            ask(
+                db,
+                &of,
+                &Asked {
+                    key: "notice",
+                    automation: PRIVATE_DOCUMENT,
+                    name: "Document",
+                    from: &phone,
+                    to: DRIVER,
+                    body: "Private invitation with code",
+                    until: at + 60_000,
+                },
+                at,
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    handing(&state, &dsp, at + 1000).await.unwrap();
+    assert_eq!(
+        support::sent(&state, &dsp).await[0].1,
+        "Private invitation with code"
+    );
+    state
+        .write(Changes::Everything, move |db| {
+            let (id, body) = db
+                .dsp(&dsp)?
+                .one_as::<(String, String)>(
+                    "SELECT id,body FROM phones_texts WHERE automation=?",
+                    [PRIVATE_DOCUMENT],
+                )?
+                .unwrap();
+            assert_eq!(body, "Private document");
+            db.dsp(&dsp)?
+                .exec("UPDATE phones_texts SET status='failed' WHERE id=?", [&id])?;
+            assert!(db.phones_retry(&dsp, &id, now()).is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
 }

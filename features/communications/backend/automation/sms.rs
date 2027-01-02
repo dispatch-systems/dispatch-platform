@@ -113,10 +113,13 @@ pub(crate) fn phones(db: &Store, dsp: &str, at: i64) -> Result<Vec<Phone>> {
 pub(crate) fn shown_phones(db: &Store, c: &Context) -> Result<Vec<Phone>> {
     let shown = db.stored(&c.dsp.id)?.shown(false);
     let mut allowed = Vec::new();
-    for phone in phones(db,&c.dsp.id,dispatch_core::db::now())? {
-        if let Some(device) = db.phones_device(&c.dsp.id,&phone.id)?
-            && shown.iter().any(|id| id == lines::switch(device.line.as_deref()))
-            && may_text(db,c,&phone.id)? {
+    for phone in phones(db, &c.dsp.id, dispatch_core::db::now())? {
+        if let Some(device) = db.phones_device(&c.dsp.id, &phone.id)?
+            && shown
+                .iter()
+                .any(|id| id == lines::switch(device.line.as_deref()))
+            && may_text(db, c, &phone.id)?
+        {
             allowed.push(phone);
         }
     }
