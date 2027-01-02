@@ -87,7 +87,14 @@ fn failed_pins_commit_and_the_same_link_works_after_the_lock() {
 #[test]
 fn editing_replacing_revoking_and_paper_close_already_open_sessions() {
     let (_root, store, c) = ready();
-    for action in ["edit", "revoke", "replace", "paper", "delete"] {
+    for action in [
+        "edit",
+        "legacy edit",
+        "revoke",
+        "replace",
+        "paper",
+        "delete",
+    ] {
         let id = notice(&store, &c);
         let link = invite(&store, &c, &id, false);
         let opened = employee::open(&store, &c.dsp, &link).unwrap();
@@ -105,6 +112,22 @@ fn editing_replacing_revoking_and_paper_close_already_open_sessions() {
                 "2026-01-01",
             )
             .unwrap(),
+            "legacy edit" => {
+                // A paper-only release advances the revision without calling close.
+                db.exec(
+                    "UPDATE conduct_writeups SET statement='New notice',revision=revision+1 WHERE id=?",
+                    [&id],
+                ).unwrap();
+                assert_eq!(
+                    db.count(
+                        "SELECT count(*) FROM conduct_links WHERE writeup_id=?",
+                        [&id]
+                    )
+                    .unwrap(),
+                    0,
+                    "the manager must not be offered a resend for the old revision"
+                );
+            }
             "delete" => writeups::delete(&store, &c, &id, 1).unwrap(),
             "paper" => copies::keep(&store, &c, &id, 1, &[0xff, 0xd8, 0xff, 0xdb], None).unwrap(),
             _ => {
