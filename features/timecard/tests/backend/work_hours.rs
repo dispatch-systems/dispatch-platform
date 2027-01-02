@@ -122,6 +122,112 @@ fn one_window_joins_periods_but_an_early_read_or_an_open_past_shift_cannot_grant
 }
 
 #[test]
+fn only_confirmed_leave_clears_review_and_a_correction_replaces_its_pay_codes() -> Result<()> {
+    testing::install(
+        &[&dispatch_cortex::COLLECTOR, &dispatch_paycom::COLLECTOR],
+        &[&crate::FEATURE],
+    );
+    let (_root, db, dsp) = testing::bootstrapped();
+    let today = clock::date("2026-09-19")?;
+    let zone = clock::zone("America/Los_Angeles")?;
+    let scope = dispatch_paycom::timecards::EmployeeSync {
+        employee_code: "E001".into(),
+        from: "2026-09-06".into(),
+        to: "2026-09-19".into(),
+    };
+    let mut period = scope.fixture("UTC")?;
+    period["collectedAt"] = json!("2026-09-19T18:00:00Z");
+    let leave = "[PWR] Paid Time Off Weighted";
+    let bonus = "[LK2] Amazon Look Back Bonus";
+    let cards = &mut period["timecards"];
+    cards[7] = json!({
+        "employeeCode":"E001","date":"2026-09-13","hours":8,"status":"No punches","punches":[],
+        "payRows":[{"payCode":leave,"hours":null,"totalHours":8}]
+    });
+    cards[8] = json!({
+        "employeeCode":"E001","date":"2026-09-14","hours":8.35,"status":"No punches","punches":[],
+        "payRows":[{"payCode":leave,"hours":null,"totalHours":null},
+                   {"payCode":bonus,"hours":0,"totalHours":8.35}]
+    });
+    // Actual punches still count even with a leave code.
+    cards[9]["payRows"] = json!([{"payCode":leave,"hours":null,"totalHours":8.5}]);
+    cards[13]["status"] = json!("Missing punch");
+    cards[13]["punches"] = json!([{"in":"09:00","inKind":"IN DAY","out":null,"hours":null}]);
+    let fetch = || -> Result<WorkDriver> {
+        let hours = read(&db, &dsp, &Everyone::default(), today, &zone, false)?;
+        Ok(hours
+            .drivers
+            .into_iter()
+            .find(|row| row.id == "employee:E001")
+            .unwrap())
+    };
+    db.publish_timecards(&dsp, &period)?;
+    let row = fetch()?;
+    assert_eq!(row.issue, None);
+    assert_eq!(
+        row.days,
+        [
+            Some(0),
+            Some(0),
+            Some(510),
+            Some(510),
+            Some(510),
+            Some(510),
+            Some(0)
+        ]
+    );
+    assert_eq!(row.deadline, Some(35 * 60));
+
+    // A code-only change must publish even when hours and punches haven't changed.
+    let mut correction = period.clone();
+    correction["collectedAt"] = json!("2026-09-19T18:01:00Z");
+    correction["timecards"][7]["payRows"][0]["payCode"] = json!("[PWR] Other pay");
+    db.publish_timecards(&dsp, &correction)?;
+    let row = fetch()?;
+    assert_eq!(row.issue, Some(WorkIssue::Punch));
+    assert_eq!(row.deadline, None);
+
+    period["collectedAt"] = json!("2026-09-19T18:02:00Z");
+    crate::backend::punches::sync::publish_employee_timecard(&db, &dsp, &scope, &period)?;
+    assert_eq!(fetch()?.deadline, Some(35 * 60));
+
+    // A new live card must stand on its own, even over a previously confirmed day.
+    testing::ready_connection(&db, &dsp, dispatch_paycom::PROVIDER)?;
+    db.enqueue_timecards(&dsp, None, "leave-live")?;
+    let job = db.claim_job("worker", |_, _| true)?.unwrap();
+    db.start_live(
+        &job.id,
+        "worker",
+        &json!({
+            "from":period["from"],"to":period["to"],"roster":period["employees"],
+            "collectedAt":"2026-09-19T18:03:00Z"
+        }),
+    )?;
+    let staged = |card| -> Result<WorkDriver> {
+        db.stage_paycom(&job.id, "worker", &period["employees"][0], &[card])?;
+        fetch()
+    };
+    let card = &period["timecards"][8];
+    let mut legacy = card.clone();
+    legacy.as_object_mut().unwrap().remove("payRows");
+    let mut mixed = card.clone();
+    mixed["payRows"][1]["payCode"] = json!("REG");
+    let mut paid_bonus = card.clone();
+    paid_bonus["payRows"][1]["hours"] = json!(1);
+    let mut mismatch = card.clone();
+    mismatch["payRows"][1]["totalHours"] = json!(7);
+    let mut missing = card.clone();
+    missing["status"] = json!("Missing punch");
+    for uncertain in [legacy, mixed, paid_bonus, mismatch, missing] {
+        let row = staged(uncertain)?;
+        assert_eq!(row.issue, Some(WorkIssue::Punch));
+        assert_eq!(row.deadline, None);
+    }
+    assert_eq!(staged(card.clone())?.deadline, Some(35 * 60));
+    Ok(())
+}
+
+#[test]
 fn overnight_minutes_are_split_at_both_window_edges_and_exclude_meals() -> Result<()> {
     testing::install(
         &[&dispatch_cortex::COLLECTOR, &dispatch_paycom::COLLECTOR],

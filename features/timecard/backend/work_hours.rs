@@ -15,6 +15,7 @@ use dispatch_core::{
     foundation::clock,
     manifest::people::{Everyone, PersonRole, Source},
 };
+use dispatch_paycom::timecards::PayRow;
 use dispatch_shifts_contract::{self as shifts, Kind, Shift};
 use jiff::{ToSpan, civil::Date, tz::TimeZone};
 use std::collections::BTreeMap;
@@ -220,6 +221,26 @@ fn read_day(at: &str, zone: &TimeZone) -> Option<String> {
     Some(zone.to_datetime(at.parse().ok()?).date().to_string())
 }
 
+// Only the verified labels and row layouts can explain an entire punchless day.
+// With a bonus Paycom puts the day's total on its last row, beside the bonus's own zero.
+fn paid_leave(hours: f64, rows: &[PayRow]) -> bool {
+    let (leave, total) = match rows {
+        [leave] => (leave, leave.total_hours.or(leave.hours)),
+        [leave, bonus]
+            if bonus.pay_code == "[LK2] Amazon Look Back Bonus"
+                && bonus.hours == Some(0.)
+                && leave.total_hours.is_none() =>
+        {
+            (leave, bonus.total_hours)
+        }
+        _ => return false,
+    };
+    leave.pay_code == "[PWR] Paid Time Off Weighted"
+        && hours > 0.
+        && total == Some(hours)
+        && leave.hours.is_none_or(|h| h == hours)
+}
+
 fn work_on(
     driver: &mut Driver,
     source: &mut DailySource,
@@ -239,7 +260,7 @@ fn work_on(
         if entry.is_none() && !source.roster.contains_key(code) {
             continue;
         }
-        let overlay = entry.as_ref().and_then(|(_, at)| at.as_deref());
+        let overlay = entry.as_ref().and_then(|entry| entry.overlay_at.as_deref());
         let collected = overlay.and_then(|at| read_day(at, zone));
         let reached = if overlay.is_some() {
             collected.as_deref()
@@ -254,9 +275,16 @@ fn work_on(
             continue;
         }
         covered = true;
-        let Some((card, _)) = entry else {
+        let Some(entry) = entry else {
             continue;
         };
+        let card = entry.card;
+        if card.punches.is_empty()
+            && matches!(card.status.as_str(), "Complete" | "No punches")
+            && paid_leave(card.hours, &entry.pay_rows)
+        {
+            continue;
+        }
         let day = paycom_day(&card.status, &card.punches);
         if today && let Some(start) = &day.in_day {
             if row.clock_in.is_some() {

@@ -11,6 +11,11 @@ why (`fallback`). `collections/timecards/extract.rs` reads the answer and `scrip
 the rendered page, by the same rules, and they change together; prove them against real Paycom
 with the `http_extraction_parity` probe.
 
+For a day with any pay code, both page readers keep the leading and additional rows together
+in `payRows`, including uncoded rows. Each carries only the pay code, its own hours and the
+displayed total, which can cover the entire day. Repeated copies of the same bracketed label
+collapse to one. The REST punch reader supplies no such evidence.
+
 However it reads, a collection is as of when it began to: a punch made since may be missing. One
 that goes on after a crash is as of when it first began, as it keeps the pages read by then.
 

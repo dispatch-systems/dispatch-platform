@@ -2,8 +2,34 @@
 //! then pair each day's punches without crossing pay-code rows.
 use super::PERIOD_DAYS;
 use dispatch_core::{Error, Result, db::s, ensure};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::mem::take;
+
+/// Paycom can put the whole day's total on a different row from the hours it pays.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PayRow {
+    pub pay_code: String,
+    pub hours: Option<f64>,
+    pub total_hours: Option<f64>,
+}
+
+impl PayRow {
+    fn read(row: &Value) -> Self {
+        // Some controls repeat their selected label. Collapse only an exact duplicate.
+        let label = s(row, "payCode").trim();
+        let pay_code = match label.split_once(" [") {
+            Some((first, second)) if first.strip_prefix('[') == Some(second) => first,
+            _ => label,
+        };
+        Self {
+            pay_code: pay_code.into(),
+            hours: row["hours"].as_f64(),
+            total_hours: row["totalHours"].as_f64(),
+        }
+    }
+}
 
 pub(crate) fn project(record: &Value, employee: &str) -> Result<Vec<Value>> {
     let error = || Error::new("invalid_timecard_hours", 409);
@@ -25,13 +51,22 @@ pub(crate) fn project(record: &Value, employee: &str) -> Result<Vec<Value>> {
         } else {
             "Complete"
         };
-        cards.push(json!({
+        let mut card = json!({
             "employeeCode": employee,
             "date": day["date"],
             "hours": (values[index] * 100.).round() / 100.,
             "status": status,
             "punches": punches,
-        }));
+        });
+        let rows = std::iter::once(day)
+            .chain(additional.iter().filter(|row| row["date"] == day["date"]))
+            .map(PayRow::read)
+            .collect::<Vec<_>>();
+        // Keep even uncoded rows on a mixed day. Dropping one could make it look like leave alone.
+        if rows.iter().any(|row| !row.pay_code.is_empty()) {
+            card["payRows"] = json!(rows);
+        }
+        cards.push(card);
     }
     Ok(cards)
 }

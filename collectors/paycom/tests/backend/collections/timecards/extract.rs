@@ -153,6 +153,32 @@ fn folds_a_following_pay_code_row_into_its_day() {
 }
 
 #[test]
+fn keeps_pay_codes_with_their_own_hours_and_the_day_total() {
+    let leave = "[PWR] Paid Time Off Weighted";
+    let bonus = "[LK2] Amazon Look Back Bonus";
+    let sunday = row(&[
+        ("date", "HEADING"),
+        ("paycode", &format!("{leave} {leave}")),
+    ]) + &row(&[
+        ("paycode", &format!("{bonus} {bonus}")),
+        ("hours", "0"),
+        ("total_hours", "8"),
+    ]);
+    let record = read(&answer("AA01", Some(sunday))).unwrap();
+    let cards = projection::project(&record, "AA01").unwrap();
+    assert_eq!(cards[0]["hours"], 8.);
+    assert_eq!(
+        cards[0]["payRows"],
+        json!([
+            {"payCode":leave, "hours":null, "totalHours":null},
+            {"payCode":bonus, "hours":0., "totalHours":8.}
+        ])
+    );
+    assert!(cards[1].get("payRows").is_none());
+    assert_eq!(cards[7]["payRows"][0]["payCode"], "REG");
+}
+
+#[test]
 fn reads_punch_history_and_change_requests_from_their_markup() {
     let history = "IN DAY&lt;br&gt;Actual: 07:58 AM&lt;br/&gt;Rounded: 08:00 AM<br>Clock: \
         Front  Door (12)<br>Comment: on&amp;time";

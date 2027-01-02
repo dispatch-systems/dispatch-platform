@@ -1,9 +1,29 @@
 use dispatch_core::{Error, Result, db::s, ensure, foundation::validate as v};
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashSet;
 
 /// The most characters a phone number is kept with, however Paycom writes it.
 pub(super) const LONGEST_PHONE: usize = 64;
+
+fn validate_pay_rows(value: &Value) -> Result<()> {
+    let invalid = || Error::new("invalid_pay_rows", 400);
+    let rows = value.as_array().ok_or_else(invalid)?;
+    // The page allows one leading row and up to sixteen additional rows per date.
+    ensure((1..=17).contains(&rows.len()), "invalid_pay_rows", 400)?;
+    for (index, row) in rows.iter().enumerate() {
+        let row = super::PayRow::deserialize(row).map_err(|_| invalid())?;
+        let max_length = if index == 0 { 100 } else { 2000 };
+        ensure(
+            row.pay_code.chars().count() <= max_length
+                && row.hours.is_none_or(|h| h >= 0.)
+                && row.total_hours.is_none_or(|h| h >= 0.),
+            "invalid_pay_rows",
+            400,
+        )?;
+    }
+    Ok(())
+}
 
 pub fn validate_workforce(value: &Value) -> Result<()> {
     v::fields(
@@ -60,7 +80,20 @@ pub fn validate_workforce(value: &Value) -> Result<()> {
     }
     let mut days = HashSet::new();
     for t in timecards {
-        v::fields(t, &["employeeCode", "date", "hours", "status", "punches"])?;
+        v::fields(
+            t,
+            &[
+                "employeeCode",
+                "date",
+                "hours",
+                "status",
+                "punches",
+                "payRows",
+            ],
+        )?;
+        if let Some(rows) = t.get("payRows") {
+            validate_pay_rows(rows)?;
+        }
         v::date(s(t, "date"))?;
         v::text(t, "status", 0, 200)?;
         ensure(
