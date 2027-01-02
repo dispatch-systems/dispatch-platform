@@ -9,7 +9,7 @@ import {
   keepUnfinished,
 } from '../../../../core/shell/frontend/runtime/unfinished.js';
 import type { ConductOverview, ConductSaved, ConductWriteup } from '../../api/index.js';
-import { addWriteup, changeWriteup, useConductContext } from '../../api/client.js';
+import { addWriteup, changeWriteup, readWriteup, useConductContext } from '../../api/client.js';
 import { NoticePaper } from '../notice/NoticePaper.js';
 import { DriverPicker } from './DriverPicker.js';
 import { TemplateSection } from './TemplateSection.js';
@@ -134,9 +134,11 @@ export function WriteupForm({
       if (!context.data) {
         return;
       }
+      // Only a real edit should retire an invitation or discard a paper copy.
+      // Revalidate the revision the user saw before printing or opening Send.
       const result =
-        editing && !dirty && next === 'send'
-          ? { writeup: editing }
+        editing && !dirty
+          ? { writeup: await readWriteup(editing.id, revision) }
           : editing
             ? await changeWriteup(editing.id, inputOf(draft, revision))
             : await addWriteup(inputOf(draft));

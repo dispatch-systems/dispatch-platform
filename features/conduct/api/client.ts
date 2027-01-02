@@ -94,12 +94,16 @@ export async function signWriteup(
   }
 }
 /** An irreversible action starts from an explicitly revalidated notice. */
-export const readWriteup = (id: string) =>
-  dataCache.read(
+export async function readWriteup(id: string, revision?: number) {
+  const current = await dataCache.read(
     writeupUrl(id),
     (signal) => api<ConductWriteup>(writeupUrl(id), undefined, signal),
     true,
   );
+  if (revision !== undefined && current.revision !== revision)
+    throw new Error(errors.conduct_writeup_changed);
+  return current;
+}
 export const deleteWriteup = (id: string, revision: number) =>
   api<ConductOverview>(`${writeupUrl(id)}/delete`, { revision });
 /** Keeps `photo` as the signed paper of the writeup `id` as it reads at `revision`. */

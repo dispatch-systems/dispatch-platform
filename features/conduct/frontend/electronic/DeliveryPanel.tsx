@@ -143,7 +143,7 @@ export function DeliveryPanel({ writeup: w, read, sending, close, refresh }: Pro
 function SendDialog({
   w,
   data,
-  action,
+  action: requested,
   close,
   saved,
 }: {
@@ -153,9 +153,16 @@ function SendDialog({
   close: () => void;
   saved: () => void;
 }) {
-  const [request] = useState(randomId);
+  // A background refresh can update available contacts, but the confirmation
+  // belongs to the invitation that was open when the manager chose the action.
+  const [{ request, version, action, destination }] = useState(() => ({
+    request: randomId(),
+    version: data.version,
+    action: requested,
+    destination: data.active?.destination,
+  }));
   const sending = action !== 'paper' && action !== 'revoke';
-  const existing = data.choices.find((d) => d.id === data.active?.destination);
+  const existing = data.choices.find((d) => d.id === destination);
   const initial = existing ?? data.choices[0];
   const [channel, setChannel] = useState<Channel>(initial?.channel ?? 'Text message');
   const [choice, setChoice] = useState(initial?.id);
@@ -167,7 +174,7 @@ function SendDialog({
     async () => {
       await send(w.id, {
         revision: w.revision,
-        version: data.version,
+        version,
         action,
         destination: sending ? (selected?.id ?? '') : '',
         request,
