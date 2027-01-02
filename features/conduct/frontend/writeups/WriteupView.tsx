@@ -1,9 +1,9 @@
-import { useState } from 'react';
-import { ChevronLeft, ImagePlus, PenLine, Pencil, Printer, Trash2 } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ChevronLeft, ImagePlus, PenLine, Pencil, Printer, Send, Trash2 } from 'lucide-react';
 import { ConfirmDialog, DataState, ErrorBox } from '../../../../core/shell/frontend/ui/index.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
 import type { ConductOverview, ConductWriteup } from '../../api/index.js';
-import { deleteWriteup, readWriteup, useWriteup } from '../../api/client.js';
+import { deleteWriteup, readWriteup, useWriteup, useDelivery } from '../../api/client.js';
 import { NoticePaper } from '../notice/NoticePaper.js';
 import { SignedCopy } from './SignedCopy.js';
 import { usePrintNotice } from '../notice/usePrintNotice.js';
@@ -39,6 +39,11 @@ export function WriteupView({
   take: (overview?: ConductOverview) => void;
 }) {
   const read = useWriteup(id);
+  const delivery = useDelivery(id);
+  const [sending, setSending] = useState(sendOnOpen);
+  useEffect(() => {
+    if (sendOnOpen !== undefined) openedSend();
+  }, [openedSend, sendOnOpen]);
   const { print, sheet, error: printError } = usePrintNotice();
   const [signing, setSigning] = useState<ConductWriteup>();
   const beginSign = useAction(async () => {
@@ -103,6 +108,12 @@ export function WriteupView({
                         {writeup.hasCopy ? 'Replace photo' : 'Add photo'}
                       </button>
                     )}
+                    {(!writeup.signedOn || writeup.electronic) && !delivery.data?.active && (
+                      <button type="button" onClick={() => setSending(writeup.revision)}>
+                        <Send size={16} />
+                        {writeup.electronic ? 'Send copy' : 'Send'}
+                      </button>
+                    )}
                     <button type="button" onClick={() => print(writeup)}>
                       <Printer size={16} />
                       Print
@@ -124,8 +135,9 @@ export function WriteupView({
               <DeliveryPanel
                 key={writeup.revision}
                 writeup={writeup}
-                sendOnOpen={sendOnOpen}
-                opened={openedSend}
+                read={delivery}
+                sending={sending === writeup.revision}
+                close={() => setSending(undefined)}
                 refresh={read.refresh}
               />
               <WriteupText writeup={writeup} />

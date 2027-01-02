@@ -1,8 +1,7 @@
 import type { Operation, Receipt, Review, Ink, Delivery } from './electronic.js';
-import { useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { useCallback } from 'react';
 import { ApiError, reach, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
-import { useCachedData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
 import { picture, upload } from '../../../core/shell/frontend/runtime/transfer.js';
 import { backupUrl, conductUrl } from './urls.js';

@@ -91,3 +91,10 @@
     grid-template-columns: 1fr 1fr;
   }
 }
+@media (min-width: 761px) {
+  .heading-actions:has(.conduct-actions-main) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+}

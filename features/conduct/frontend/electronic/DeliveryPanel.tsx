@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Mail, MessageSquare, Send, Hash, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { Mail, MessageSquare, Hash, RefreshCw } from 'lucide-react';
 import { DataState, ErrorBox, Modal } from '../../../../core/shell/frontend/ui/index.js';
 import { randomId } from '../../../../core/shell/frontend/lib/random-id.js';
 import { useAction } from '../../../../core/shell/frontend/runtime/useAction.js';
-import { send, useDelivery } from '../../api/client.js';
+import { send, type useDelivery } from '../../api/client.js';
 import type { ConductWriteup } from '../../api/index.js';
 import type { Channel, Delivery, Operation } from '../../api/electronic.js';
 import { PdfActions } from './PdfActions.js';
@@ -24,18 +24,18 @@ const titles = {
 
 type Props = {
   writeup: ConductWriteup;
-  sendOnOpen?: number;
-  opened: () => void;
+  read: ReturnType<typeof useDelivery>;
+  sending: boolean;
+  close: () => void;
   refresh: () => void;
 };
-export function DeliveryPanel({ writeup: w, sendOnOpen, opened, refresh }: Props) {
-  const read = useDelivery(w.id);
-  const [operation, setOperation] = useState<Operation | undefined>(
-    sendOnOpen === w.revision ? 'send' : undefined,
-  );
-  useEffect(() => {
-    if (sendOnOpen !== undefined) opened();
-  }, [opened, sendOnOpen]);
+export function DeliveryPanel({ writeup: w, read, sending, close, refresh }: Props) {
+  const [selection, setOperation] = useState<Operation>();
+  const operation = sending ? 'send' : selection;
+  const dismiss = () => {
+    setOperation(undefined);
+    close();
+  };
   const info = read.data;
   const paper = !!w.signedOn && !w.electronic;
   const pending = info?.active;
@@ -50,43 +50,37 @@ export function DeliveryPanel({ writeup: w, sendOnOpen, opened, refresh }: Props
         Refresh writeup
       </button>
     );
-  if (paper && !info?.events.length) return null;
+  if (!operation && !info?.events.length && !w.electronic && !read.error) return null;
   return (
     <section className="conduct-delivery">
       <div className="conduct-delivery-actions">
         {w.electronic && <PdfActions id={w.id} />}
-        {!paper &&
-          (pending ? (
-            <>
-              <strong>
-                {w.electronic ? 'Copy requested' : pending.viewed ? 'Viewed' : 'Awaiting signature'}
-              </strong>
-              <span>
-                {pending.channel} {target?.label}
-              </span>
-              {target && (
-                <button type="button" onClick={() => setOperation('resend')}>
-                  Resend
-                </button>
-              )}
-              <button type="button" onClick={() => setOperation('replace')}>
-                Replace link and PIN
+        {!paper && pending && (
+          <>
+            <strong>
+              {w.electronic ? 'Copy requested' : pending.viewed ? 'Viewed' : 'Awaiting signature'}
+            </strong>
+            <span>
+              {pending.channel} {target?.label}
+            </span>
+            {target && (
+              <button type="button" onClick={() => setOperation('resend')}>
+                Resend
               </button>
-              {!w.electronic && (
-                <button type="button" onClick={() => setOperation('paper')}>
-                  Switch to paper
-                </button>
-              )}
-              <button type="button" className="danger" onClick={() => setOperation('revoke')}>
-                Revoke link
-              </button>
-            </>
-          ) : (
-            <button type="button" onClick={() => setOperation('send')}>
-              <Send size={16} />
-              {w.electronic ? 'Send copy' : 'Send'}
+            )}
+            <button type="button" onClick={() => setOperation('replace')}>
+              Replace link and PIN
             </button>
-          ))}
+            {!w.electronic && (
+              <button type="button" onClick={() => setOperation('paper')}>
+                Switch to paper
+              </button>
+            )}
+            <button type="button" className="danger" onClick={() => setOperation('revoke')}>
+              Revoke link
+            </button>
+          </>
+        )}
         {!!info?.events.length && (
           <button type="button" aria-label="Refresh activity" onClick={reload}>
             <RefreshCw size={15} />
@@ -133,9 +127,9 @@ export function DeliveryPanel({ writeup: w, sendOnOpen, opened, refresh }: Props
               data={data}
               w={w}
               action={data.active && operation === 'send' ? 'resend' : operation}
-              close={() => setOperation(undefined)}
+              close={dismiss}
               saved={() => {
-                setOperation(undefined);
+                dismiss();
                 reload();
               }}
             />
