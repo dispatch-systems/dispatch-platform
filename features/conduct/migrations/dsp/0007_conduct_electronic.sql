@@ -42,3 +42,15 @@ CREATE TABLE IF NOT EXISTS conduct_responses (
     saved_at INTEGER,
     FOREIGN KEY (writeup_id, revision) REFERENCES conduct_writeups(id, revision)
 );
+
+-- Paper-only releases do not know to retire a pending invitation when
+-- editing a notice or keeping a photo. Current writers close it first.
+CREATE TRIGGER IF NOT EXISTS conduct_close_old_revision
+AFTER UPDATE OF revision ON conduct_writeups
+WHEN NEW.revision <> OLD.revision
+BEGIN
+    INSERT INTO conduct_activity(writeup_id,revision,action,at,channel,destination)
+        SELECT writeup_id,revision,'Edited',strftime('%Y-%m-%dT%H:%M:%fZ','now'),channel,destination
+        FROM conduct_links WHERE writeup_id=OLD.id;
+    DELETE FROM conduct_links WHERE writeup_id=OLD.id;
+END;

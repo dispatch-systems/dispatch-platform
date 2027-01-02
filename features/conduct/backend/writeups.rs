@@ -116,6 +116,7 @@ pub(crate) fn change(
             "conduct_date_ahead",
             400,
         )?;
+        super::electronic::close(&db, c, id, "Edited")?;
         db.exec(
             "UPDATE conduct_writeups SET person=?,person_name=?,category_id=?,tier=?,final_kind=?,\
              suspension=?,written_on=?,statement=?,prior=?,plan=?,investigation_added=?,\
@@ -136,7 +137,6 @@ pub(crate) fn change(
                 id
             ],
         )?;
-        super::electronic::close(&db, c, id, "Edited")?;
         // A photo was of the paper as it read before.
         db.exec("DELETE FROM conduct_copies WHERE writeup_id=?", [id])?;
         Ok(())

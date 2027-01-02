@@ -16,3 +16,7 @@ WHEN OLD.automation='private_document' AND NEW.status='waiting'
 BEGIN
     SELECT RAISE(ABORT, 'private_document_retry');
 END;
+
+-- Phone polls should only visit messages that are ready for handoff.
+CREATE INDEX IF NOT EXISTS phones_dispatch_outbox ON phones_texts(device_id,status_at)
+    WHERE origin='dispatch' AND (status='waiting' OR status IS NULL);
