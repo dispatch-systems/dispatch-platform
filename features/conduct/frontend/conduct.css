@@ -1024,7 +1024,7 @@
   src:
     local('Arial Narrow'),
     local('ArialNarrow'),
-    url(./notice/fonts/LiberationSansNarrow-Regular.ttf) format('truetype');
+    url(../api/fonts/LiberationSansNarrow-Regular.ttf) format('truetype');
 }
 @font-face {
   font-family: 'Conduct Narrow';
@@ -1033,7 +1033,7 @@
   src:
     local('Arial Narrow Bold'),
     local('ArialNarrow-Bold'),
-    url(./notice/fonts/LiberationSansNarrow-Bold.ttf) format('truetype');
+    url(../api/fonts/LiberationSansNarrow-Bold.ttf) format('truetype');
 }
 @font-face {
   font-family: 'Conduct Narrow';
@@ -1042,21 +1042,21 @@
   src:
     local('Arial Narrow Italic'),
     local('ArialNarrow-Italic'),
-    url(./notice/fonts/LiberationSansNarrow-Italic.ttf) format('truetype');
+    url(../api/fonts/LiberationSansNarrow-Italic.ttf) format('truetype');
 }
 @font-face {
   font-family: 'Conduct Sans';
   src:
     local('Arial'),
     local('ArialMT'),
-    url(./notice/fonts/LiberationSans-Regular.ttf) format('truetype');
+    url(../api/fonts/LiberationSans-Regular.ttf) format('truetype');
 }
 @font-face {
   font-family: 'Conduct Script';
   src:
     local('Snell Roundhand'),
     local('SnellRoundhand'),
-    url(./notice/fonts/PinyonScript-Regular.ttf) format('truetype');
+    url(../api/fonts/PinyonScript-Regular.ttf) format('truetype');
   /* Either script sits on the same baseline. */
   ascent-override: 80%;
   descent-override: 20%;

@@ -20,6 +20,7 @@ const statuses = [
   ['', 'All'],
   ['waiting', 'Awaiting signature'],
   ['signed', 'Signed'],
+  ['refused', 'Refused to sign'],
 ] as const;
 
 /**
@@ -67,6 +68,7 @@ export function WriteupsTab({
           <option value="">All statuses</option>
           <option value="waiting">Awaiting signature</option>
           <option value="signed">Signed</option>
+          <option value="refused">Refused to sign</option>
         </select>
         <button
           type="button"

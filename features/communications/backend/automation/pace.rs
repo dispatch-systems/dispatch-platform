@@ -36,7 +36,7 @@ impl Pace {
     pub fn read(db: &Store, dsp: &str, device: &str, at: i64) -> Result<Self> {
         let db = db.dsp(dsp)?;
         let pending = db.one(
-            "SELECT 1 FROM phones_texts WHERE device_id=? AND status='waiting' AND origin='dispatch' LIMIT 1",
+            "SELECT 1 FROM phones_texts WHERE device_id=? AND (status='waiting' OR status IS NULL) AND origin='dispatch' LIMIT 1",
             [device],
         )?.is_some();
         let paused_until = db
@@ -47,14 +47,21 @@ impl Pace {
             .map_or(0, |(until,)| until);
         // Count dispatcher traffic too. Only automation waits on this budget.
         let recent = db
-            .query_as::<(i64, String)>(
-                "SELECT at,body FROM phones_texts INDEXED BY phones_texts_written \
-             WHERE at>? AND device_id=? AND origin='dispatch' ORDER BY at,rowid",
-                params![at - MINUTE, device],
+            .query_as::<(i64, String, Option<String>)>(
+                "SELECT t.at,t.body,a.body FROM phones_texts t INDEXED BY phones_texts_written \
+                 LEFT JOIN communications_automated_texts a ON t.automation=?3 AND a.automation=t.automation AND a.text_id=t.id \
+                 WHERE t.at>?1 AND t.device_id=?2 AND t.origin='dispatch' ORDER BY t.at,t.rowid",
+                params![at - MINUTE, device, dispatch_communications_contract::PRIVATE_DOCUMENT],
             )?
             .into_iter()
-            .map(|(start, body)| (start, parts(&body)))
-            .collect();
+            .map(|(start, body, sealed)| {
+                let cost = match sealed {
+                    Some(envelope) => super::private::parts(dispatch_communications_contract::PRIVATE_DOCUMENT,&envelope)?,
+                    None => parts(&body),
+                };
+                Ok((start,cost))
+            })
+            .collect::<Result<_>>()?;
         Ok(Self {
             pending,
             paused_until,

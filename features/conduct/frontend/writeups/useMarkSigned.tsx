@@ -9,7 +9,7 @@ export function useMarkSigned(overview: ConductOverview, signed: () => void) {
   const [signing, setSigning] = useState<ConductWriteupRow>();
   const begin = useAction(async (row: ConductWriteupRow) => {
     const fresh = await readWriteup(row.id);
-    if (!fresh.signedOn) setSigning(fresh);
+    if (!fresh.signedOn && !fresh.electronic) setSigning(fresh);
   });
   return {
     markSigned: (row: ConductWriteupRow) => {

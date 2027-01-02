@@ -3,6 +3,7 @@
 //! - `categories`: the kinds of writeup and the wording each starts with.
 //! - `writeups`: each writeup, from written to signed.
 //! - `copies`: photos of signed paper.
+//! - `pdf`: the printable notice and the employee's electronic response.
 //! - `backups`: backing those photos up where the DSP keeps its files.
 //! - `standing`: the rules a category's tiers climb and step down by.
 //! - `overview`: what the page reads, in one answer.
@@ -12,8 +13,10 @@ pub(crate) mod backups;
 pub(crate) mod categories;
 pub(crate) mod copies;
 pub(crate) mod demo;
+pub(crate) mod electronic;
 pub(crate) mod history;
 pub(crate) mod overview;
+pub(crate) mod pdf;
 mod requests;
 pub(crate) mod settings;
 pub(crate) mod standing;

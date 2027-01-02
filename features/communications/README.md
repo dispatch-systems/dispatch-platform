@@ -309,10 +309,11 @@ from people who may or may not work for the DSP.
   under a play button, played over the page once pressed, or downloaded where the browser can't
   play it, up to 25 MB; any other file a download. A video the phone keeps (below) is asked of
   the phone as it's pressed, and plays once the phone sent it: Play says so while the phone is
-  offline or has it no more. Under a text the DSP sent, the last of a run or
-  one that failed: Sending, Sent, Delivered, or Not sent with why, where it's known, and
-  **Retry**, but in a conversation it moved to: Phone offline (`phones_offline`, or the phone's
-  `expired`), Phone removed (`phones_removed`), or the phone's own words, as "No service".
+  offline or has it no more. The last outgoing text in a run shows Sending, Sent or Delivered.
+  Failed texts show Not sent and the reason when known, such as Phone offline
+  (`phones_offline` or `expired`), Phone removed (`phones_removed`) or the phone's own words.
+  A private document that expires without a result shows Unconfirmed. **Retry** is available
+  only in the original conversation and never for private documents.
 - **Writing:** text, with pictures (PNG, JPEG or GIF, by their stated type), as much as one text
   carries (`compose::TEXT`, as the phones hold one to: 10,000 characters and ten pictures of up
   to 20 MB each), Enter to send, the number's last four digits beside it while the
@@ -567,7 +568,8 @@ queues a text for a phone.
   their conversation, for those two hours, the one they had at the stop. Filed
   as it's queued, under the full name of whoever sent it (`sent_by`), taken as it's first filed,
   however it was sent, keeping the conversation it was written in as it was queued (`queued_in`),
-  wherever it's filed. Retry sends again one Dispatch sent that failed, from the phone a new text
+  wherever it's filed. Private documents can only be resent through the originating feature.
+  Retry sends other failed texts from the phone a new text
   to its number would go from, or an automation's from the phone it named and no other
   (`phones_none` while none is paired, or once that one is removed), only while it's filed in the
   conversation it was written in, refused once it's in another (`communications_text_moved`), as
@@ -579,11 +581,17 @@ queues a text for a phone.
   checks where it goes and the member's access (`phone::outbox`), so a handoff, the stop or a
   change of their access can't come between.
 - **Expiry:** a text queued, or tried again, goes only within ten minutes (`EXPIRY_MS`): the phone
-  never starts it after, and says it failed (`expired`). One still waiting as it expires on a
-  phone offline then, not checked in for two minutes, whose line is on, fails, by every minute's
-  upkeep, with
-  `phones_offline` as its error, filed as it fails, so its conversation waits again and Retry
-  sends it anew. Should the phone say that attempt was sent after all, it counts.
+  never starts it after, and says it failed (`expired`). For ordinary texts on an active line,
+  the minute's upkeep marks an expired attempt `phones_offline` if the phone hasn't checked
+  in for two minutes. The conversation waits again and the sender can retry. A late report
+  that the original attempt went through still counts.
+- **Private documents** carry an encrypted body in the automation queue. Earlier workers see
+  a delivery hold. For texts awaiting the phone, only the current outbox understands a Dispatch
+  text with no status yet. The conversation keeps a placeholder. Only the originating feature
+  may request a resend. The same protection applies to private Slack messages.
+  If a private text still has no result at its ten-minute deadline, upkeep marks it
+  unconfirmed even on an online phone. This releases the queue after a rollback
+  loses a report. A late result for that attempt still counts.
 - **Automated:** a text an automation sends is asked for through `automated_texts` (below), never
   written on the page: kept by the key its automation gives it (`communications_automated_texts`,
   keyed by automation and key, so no automation claims or reads another's),

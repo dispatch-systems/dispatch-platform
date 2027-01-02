@@ -30,7 +30,7 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 pub const UNFILED_MS: i64 = 10 * 60 * 1000;
 
 /// Every minute, in each DSP with any line on, the texts waiting to be filed, those waiting too
-/// long under their number, its answers still waiting on an offline phone failed once they expire,
+/// long under their number, expired attempts on offline phones and unconfirmed private sends,
 /// and the bytes of videos their phone sent an hour before let go of, each of a phone whose line
 /// is on; and, while Dispatch Phone is, the days whose filing again failed and today's filed again
 /// where they belong now, and the live day's end kept.

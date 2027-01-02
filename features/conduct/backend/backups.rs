@@ -120,11 +120,14 @@ impl FromRow for Replaced {
     }
 }
 
-/// The signed writeups with a photo that isn't saved yet, each with its category.
-const UNSAVED: &str = "FROM conduct_writeups w JOIN conduct_copies k ON k.writeup_id=w.id \
-     JOIN conduct_categories c ON c.id=w.category_id \
+/// Pending backups share retry bookkeeping. Keep each final PDF's remote ID
+/// with its response so a paper-only release cannot remove its backup.
+const UNSAVED: &str = "FROM conduct_writeups w JOIN conduct_categories c ON c.id=w.category_id \
+     LEFT JOIN conduct_responses r ON r.writeup_id=w.id \
      LEFT JOIN conduct_backups b ON b.writeup_id=w.id \
-     WHERE w.signed_on IS NOT NULL AND b.saved_id IS NULL";
+     WHERE (r.writeup_id IS NOT NULL OR (w.signed_on IS NOT NULL AND \
+         EXISTS(SELECT 1 FROM conduct_copies k WHERE k.writeup_id=w.id))) \
+     AND r.saved_id IS NULL AND b.saved_id IS NULL";
 
 /// Whether Conduct backs the DSP's signed copies up now: it serves the DSP, with Conduct on
 /// there and the backup chosen.
@@ -143,7 +146,7 @@ fn due(store: &Store, state: &State, dsp: &str, at: i64, most: usize) -> Result<
     let mut due: Vec<Photo> = store.dsp(dsp)?.query_as(
         &format!(
             "SELECT w.id,w.person,w.person_name,w.category_id,c.name category_name,w.tier,\
-             w.written_on,w.signed_by_name,COALESCE(b.attempts,0) attempts,w.revision {UNSAVED} \
+             w.written_on,COALESCE(w.signed_by_name,w.person_name) signed_by_name,COALESCE(b.attempts,0) attempts,w.revision {UNSAVED} \
              AND COALESCE(b.due_at,0)<=? ORDER BY COALESCE(b.due_at,0),w.signed_at,w.id LIMIT ?"
         ),
         params![at, most as i64],
@@ -465,6 +468,15 @@ fn finish(
             }
             return Ok(true);
         }
+        if let Ok(saved) = outcome
+            && db.exec(
+                "UPDATE conduct_responses SET saved_id=?,saved_at=? WHERE writeup_id=?",
+                params![saved, at, photo.writeup],
+            )? > 0
+        {
+            db.exec("DELETE FROM conduct_backups WHERE writeup_id=?", [&photo.writeup])?;
+            return Ok(true);
+        }
         match outcome {
             Ok(saved) => db.exec(
                 "INSERT INTO conduct_backups (writeup_id,saved_id,saved_at) VALUES (?,?,?) \
@@ -508,9 +520,10 @@ pub(crate) fn saved(
         return Ok(None);
     };
     let saved = db.query_as::<(String,)>(
-        "SELECT saved_id FROM conduct_backups WHERE writeup_id=? AND saved_id IS NOT NULL \
-         UNION SELECT saved_id FROM conduct_backup_replaced WHERE writeup_id=?",
-        [id, id],
+        "SELECT saved_id FROM conduct_backups WHERE writeup_id=?1 AND saved_id IS NOT NULL \
+         UNION SELECT saved_id FROM conduct_responses WHERE writeup_id=?1 AND saved_id IS NOT NULL \
+         UNION SELECT saved_id FROM conduct_backup_replaced WHERE writeup_id=?1",
+        [id],
     )?;
     Ok(Some((
         files,
@@ -607,6 +620,7 @@ fn tier(tier: ConductTier) -> &'static str {
 fn extension(mime: &str) -> &'static str {
     match mime {
         "image/png" => "png",
+        "application/pdf" => "pdf",
         "image/webp" => "webp",
         _ => "jpg",
     }

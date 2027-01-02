@@ -43,6 +43,9 @@ impl AutomatedTexts for Exposed {
     fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>> {
         sms::phones(db, dsp, dispatch_core::db::now())
     }
+    fn shown_phones(&self, db: &Store, c: &Context) -> Result<Vec<Phone>> {
+        sms::shown_phones(db, c)
+    }
     fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>> {
         sms::unready(db, dsp, from, dispatch_core::db::now())
     }

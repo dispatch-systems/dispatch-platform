@@ -216,6 +216,7 @@ function Meta({
   retry?: (message: Message) => void;
 }) {
   const gone = status ? message.status : null;
+  const isDocument = message.sender?.automationId === 'private_document';
   const why = whyNotSent(message.error);
   return (
     <MessageMeta identity={message.id} time={time && clock(message.at, timeZone)} room={room}>
@@ -223,10 +224,12 @@ function Meta({
         <>
           <span className="failed">
             <CircleAlert size={12} aria-hidden="true" />
-            {textStatus.failed}
+            {isDocument && message.error === 'phones_unconfirmed'
+              ? 'Unconfirmed'
+              : textStatus.failed}
           </span>
           {why && <span className="why">{` · ${why}`}</span>}
-          {retry && !message.moved && (
+          {retry && !message.moved && !isDocument && (
             <>
               {' · '}
               <button className="retry" onClick={() => retry(message)}>

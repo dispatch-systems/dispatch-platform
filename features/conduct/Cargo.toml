@@ -17,10 +17,13 @@ ts = ["dep:ts-rs", "dispatch-core/ts"]
 
 # Core, the collectors it uses and the features it declares: nothing else compiles.
 [dependencies]
+dispatch-communications-contract = { path = "../communications/contract" }
 dispatch-documents-contract = { path = "../documents/contract" }
 dispatch-core = { path = "../../core" }
 jiff = { workspace = true }
 futures-util = { workspace = true }
+krilla = { workspace = true }
+parley = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -28,5 +31,6 @@ ts-rs = { workspace = true, optional = true }
 
 [dev-dependencies]
 dispatch-core = { path = "../../core", features = ["testing"] }
+lopdf = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true }

@@ -58,13 +58,13 @@ test('a driver is written up from the page, then marked signed with a photo and 
   page,
 }) => {
   const name = await newUniform(page);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('Fill in the blanks marked in yellow.');
   await expect(
     page.getByRole('textbox', { name: /Statement of the problem: missing item/ }),
   ).toBeFocused();
   await complete(page);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const revised = 'DA arrived without a safety vest and was issued a replacement.';
@@ -75,7 +75,7 @@ test('a driver is written up from the page, then marked signed with a photo and 
       ? route.fulfill({ status: 503, json: { error: 'unavailable' } })
       : route.continue(),
   );
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await expect(page.locator('.conduct-paper .conduct-notice-answer').first()).toHaveText(revised);
   await page.evaluate(() => {
@@ -144,7 +144,7 @@ test('wording is edited around blanks that no edit removes', async ({ page }) =>
   await wording.press('Backspace');
   await wording.pressSequentially('DA arrived without ');
   await complete(page);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
   await expect(page.locator('.conduct-paper .conduct-notice-answer').first()).toHaveText(
     'DA arrived without a safety vest on 11/08/2026.',
@@ -158,12 +158,12 @@ test('returning an edited notice to its date restores untouched suggestions', as
   const prior = await page
     .getByRole('textbox', { name: '2. Prior discussion or warnings' })
     .inputValue();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await page.getByRole('button', { name: 'Conduct', exact: true }).click();
   await uniform(page);
   await expect(page.getByRole('radio', { name: /Written.*Suggested/i })).toBeChecked();
   await complete(page);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   await expect(page.getByRole('radio', { name: /Written.*Suggested/i })).toBeChecked();
   const correction = 'Check the uniform with dispatch before starting the route.';
@@ -246,7 +246,7 @@ test('a long writeup still prints on one letter page, its sections shrunk to fit
   const entries = Array.from({ length: 5 }, (_, n) => `Incident ${n + 1}: late arrival discussed.`);
   await text(page, '2. Prior discussion or warnings', entries.join('\n'));
   await text(page, '3. Corrective action', long);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByText('Awaiting signature', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     window.print = () => {};
@@ -282,7 +282,7 @@ test('unreadable multiline content remains saved whole and is refused for printi
     (_, n) => `Incident ${n + 1}: late arrival discussed.`,
   ).join('\n');
   await text(page, '2. Prior discussion or warnings', entries);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await expect(page.getByText('Awaiting signature', { exact: true })).toBeVisible();
   await page.evaluate(() => {
     window.print = () => {
@@ -298,7 +298,7 @@ test('unreadable multiline content remains saved whole and is refused for printi
 test('photo preparation cancels safely, then a rotated copy is signed', async ({ page }) => {
   await newUniform(page);
   await complete(page);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByRole('button', { name: 'Save Only', exact: true }).click();
   await page.getByRole('button', { name: 'Mark signed', exact: true }).click();
   const photoFile = await paper(page);
   await page.evaluate(() => {
@@ -455,7 +455,7 @@ test('a new writeup is back after a reload or signing in again, and gone once sa
   await text(page, '3. Corrective action', correction);
   const coached = page.getByRole('checkbox', { name: 'Last coached' });
   await coached.check();
-  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const save = page.getByRole('button', { name: 'Save Only', exact: true });
   // Reloaded, it's as it was, down to the date still to fill.
   const filled = page.waitForResponse(/\/api\/dsp\/conduct\/context\?/);
   await page.reload();
@@ -511,4 +511,49 @@ test('a new writeup is back after a reload or signing in again, and gone once sa
   expect(await kept()).toBe(1);
   await page.clock.fastForward('24:00:00');
   await expect.poll(kept).toBe(0);
+});
+
+function deliveries(page: Page) {
+  const sent: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/electronic'))
+      sent.push(request.url());
+  });
+  return sent;
+}
+
+test('Send saves first, cancellation sends nothing, and a saved writeup can be sent later', async ({
+  page,
+}) => {
+  const name = await newUniform(page);
+  await complete(page);
+  const sent = deliveries(page);
+  await expect(page.locator('.conduct-actions-main button')).toHaveText([
+    'Save Only',
+    'Send',
+    'Print',
+  ]);
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Send electronically' });
+  await expect(dialog).toContainText(name);
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(dialog).toContainText(name);
+  expect(sent).toEqual([]);
+});
+
+test('Print saves and prints without offering or requesting delivery', async ({ page }) => {
+  const sent = deliveries(page);
+  const name = await newUniform(page);
+  await complete(page);
+  await page.evaluate(() => {
+    window.print = () => {};
+  });
+  await page.getByRole('button', { name: 'Print', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
+  await expect(page.locator('.conduct-print .conduct-notice')).toBeAttached();
+  await expect(page.getByRole('dialog', { name: 'Send electronically' })).toHaveCount(0);
+  expect(sent).toEqual([]);
 });

@@ -71,6 +71,11 @@ png = "0.18"
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 fast_image_resize = "6"
 jpeg-encoder = "0.7"
+# Conduct notices: shape and wrap the bundled fonts, then embed just the glyphs used.
+parley = { version = "0.14", default-features = false, features = ["std"] }
+krilla = { version = "0.8", default-features = false }
+# Reopen the generated notices in tests.
+lopdf = { version = "0.48", default-features = false }
 # Writes the TypeScript the API types are exported to; never part of the binary.
 ts-rs = { version = "12", default-features = false, features = ["serde-compat"] }
 

@@ -142,6 +142,7 @@
       ["communications", 31, "communications_pending_audit", "code"],
       ["communications", 32, "phones_sms_pauses", "1c10594405e37e95"],
       ["communications", 33, "communications_live_start", "code"],
+      ["communications", 34, "communications_private_delivery", "41bd14479fa7be80"],
       ["automations", 1, "automations", "3c0191c6ef0448ed"],
       ["automations", 2, "delivery", "code"],
       ["automations", 3, "manual_runs", "code"],
@@ -164,6 +165,7 @@
       ["conduct", 4, "conduct_backup_replaced", "ece93656ada2b2d7"],
       ["conduct", 5, "conduct_signed_by", "code"],
       ["conduct", 6, "conduct_investigation_added", "code"],
+      ["conduct", 7, "conduct_electronic", "dd646220ca344618"],
       ["games", 1, "games", "e128bab4c867828c"],
       ["games", 2, "introduced", "10ffe8eb84455b41"],
       ["games", 3, "wordy_plays_moved", "9730545b514c7d42"]

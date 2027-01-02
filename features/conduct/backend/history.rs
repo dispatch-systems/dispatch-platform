@@ -108,7 +108,8 @@ fn read_from(
     }
     match query.status {
         "signed" => filter.push_str(" AND w.signed_on IS NOT NULL"),
-        "waiting" => filter.push_str(" AND w.signed_on IS NULL"),
+        "waiting" => filter.push_str(" AND w.signed_on IS NULL AND r.refused_on IS NULL"),
+        "refused" => filter.push_str(" AND r.refused_on IS NOT NULL"),
         _ => {}
     }
     if !query.after.is_empty() {

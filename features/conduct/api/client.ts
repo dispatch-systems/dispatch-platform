@@ -1,8 +1,9 @@
+import type { Operation, Receipt, Review, Ink, Delivery } from './electronic.js';
 import { useCallback } from 'react';
-import { ApiError, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
-import { useCachedData } from '../../../core/shell/frontend/runtime/data-reads.js';
+import { ApiError, reach, wordedApi } from '../../../core/shell/frontend/runtime/api.js';
+import { useCachedData, useData } from '../../../core/shell/frontend/runtime/data-reads.js';
 import { dataCache } from '../../../core/shell/frontend/runtime/data-cache.js';
-import { upload } from '../../../core/shell/frontend/runtime/transfer.js';
+import { picture, upload } from '../../../core/shell/frontend/runtime/transfer.js';
 import { backupUrl, conductUrl } from './urls.js';
 import type {
   CategoryInput,
@@ -21,6 +22,11 @@ import type {
 
 /** What its error codes say. Only its own screens make the calls that raise them. */
 const errors: Readonly<Record<string, string>> = {
+  conduct_unavailable: 'That delivery option is no longer available. Reopen the writeup.',
+  conduct_pin_wrong: 'Incorrect PIN.',
+  conduct_pin_locked: 'Too many attempts. Try again in one minute.',
+  conduct_link_closed: 'This link is closed.',
+  conduct_session_expired: 'This session has expired.',
   conduct_person_not_found: 'This person is no longer in Driver Match. Choose someone else.',
   conduct_category_not_found: 'This category was retired. Choose another.',
   conduct_category_changed: 'This category changed in another session. Close it and open it again.',
@@ -88,12 +94,16 @@ export async function signWriteup(
   }
 }
 /** An irreversible action starts from an explicitly revalidated notice. */
-export const readWriteup = (id: string) =>
-  dataCache.read(
+export async function readWriteup(id: string, revision?: number) {
+  const current = await dataCache.read(
     writeupUrl(id),
     (signal) => api<ConductWriteup>(writeupUrl(id), undefined, signal),
     true,
   );
+  if (revision !== undefined && current.revision !== revision)
+    throw new Error(errors.conduct_writeup_changed);
+  return current;
+}
 export const deleteWriteup = (id: string, revision: number) =>
   api<ConductOverview>(`${writeupUrl(id)}/delete`, { revision });
 /** Keeps `photo` as the signed paper of the writeup `id` as it reads at `revision`. */
@@ -150,3 +160,44 @@ export const useCategoryImpact = (
       ? `${categoryUrl(id)}/impact?${new URLSearchParams({ revision: String(revision), kind: step?.kind ?? 'never', ...(step ? { after: String(step.after), unit: step.unit } : {}) })}`
       : '',
   );
+
+export const useDelivery = (id: string) => useData<Delivery>(`${writeupUrl(id)}/electronic`, 0);
+export const send = (
+  id: string,
+  input: {
+    request: string;
+    action: Operation;
+    version: number;
+    revision: number;
+    destination: string;
+  },
+) => saveWriteup(() => api<ConductSaved>(`${writeupUrl(id)}/electronic`, input));
+
+export const unlock = (link: string, pin: string) =>
+  api<Review | Receipt>('/api/conduct/open', { link, pin });
+export const respond = (
+  session: string,
+  response: {
+    action: 'sign' | 'refuse';
+    typed: string;
+    strokes: Ink;
+    comments: string;
+    acknowledged: boolean;
+    confirmed: boolean;
+  },
+) => api<Receipt>('/api/conduct/respond', { session, ...response });
+
+export const completed = (id: string) => picture(copyUrl(id));
+export async function employeePdf(access: { session: string } | { receipt: string }) {
+  const result = await reach('receipt' in access ? '/api/conduct/copy' : '/api/conduct/original', {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(access),
+  });
+  if (!result.ok)
+    throw new Error(
+      result.status === 410 ? 'This session has expired.' : 'Could not open the document.',
+    );
+  return result.blob();
+}

@@ -1,0 +1,159 @@
+.notice-page {
+  min-height: 100dvh;
+  display: grid;
+  justify-items: center;
+  align-items: safe center;
+  padding: clamp(16px, 4vw, 54px) 14px;
+  color: var(--foreground);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.notice-page > * {
+  width: min(100%, 610px);
+  min-width: 0;
+}
+.notice-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: clamp(20px, 5vw, 40px);
+  box-shadow: 0 8px 36px rgb(21 36 68 / 6%);
+}
+.notice-fields > svg:not(.notice-ink) {
+  color: var(--primary);
+}
+.notice-fields h1 {
+  font-size: clamp(23px, 5vw, 29px);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin: 0;
+}
+.notice-fields h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 1.45;
+}
+.notice-fields p {
+  margin: 0;
+  font-size: 16px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.notice-fields dl {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 16px 0;
+  border-block: 1px solid var(--border);
+}
+.notice-fields dl div {
+  display: grid;
+  grid-template-columns: 98px 1fr;
+}
+.notice-fields dd {
+  margin: 0;
+  font-weight: 600;
+}
+.notice-fields dt,
+.notice-fields time,
+.notice-fields .notice-fine {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.notice-fields > button {
+  min-height: 46px;
+}
+.notice-fields .text-button {
+  justify-self: start;
+}
+.notice-fields label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.notice-fields input,
+.notice-fields textarea {
+  font-size: 16px;
+}
+.notice-fields .notice-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.notice-check input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.notice-pin {
+  max-width: 400px;
+  justify-items: center;
+  gap: 24px;
+}
+.notice-pin .primary {
+  width: 100%;
+}
+.notice-digits {
+  width: 100%;
+  max-width: 288px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.notice-digits input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+.notice-digits span {
+  height: 64px;
+  border-radius: 10px;
+  border: 1px solid var(--input);
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  font-weight: 600;
+}
+.notice-digits:focus-within span[data-current='true'] {
+  outline: 2px solid var(--ring);
+}
+.notice-toggle,
+.notice-fields .conduct-pdf,
+.notice-fields .conduct-pdf a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.notice-fields .conduct-pdf {
+  gap: 18px;
+}
+.notice-fields .conduct-pdf a {
+  font-weight: 600;
+  min-height: 44px;
+}
+.notice-toggle button[aria-pressed='true'] {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.notice-toggle .text-button {
+  margin-left: auto;
+}
+.notice-ink {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3;
+  touch-action: none;
+  cursor: crosshair;
+  background: var(--surface);
+  outline: 1px solid var(--input);
+  border-radius: 10px;
+}

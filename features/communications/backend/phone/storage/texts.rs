@@ -15,7 +15,8 @@ use crate::backend::phone::{
     },
     numbers::normal,
 };
-use crate::backend::{gifs, lines::On};
+use crate::backend::{automation::private, gifs, lines::On};
+use dispatch_communications_contract::{PRIVATE_DOCUMENT, PRIVATE_UNCONFIRMED};
 use dispatch_core::{
     Error, Result,
     db::{Db, Store, n, now, s},
@@ -82,7 +83,7 @@ pub trait TextStore {
     /// Notes how the attempt `report.attempt` at a text Dispatch sent from the phone went: a
     /// status only moves on, waiting to sent to delivered, waiting or sent to failed, and to
     /// delivered from any other, as a delivery report proves it got there; and to sent from
-    /// failed as `PHONE_OFFLINE`, as the phone sent it after all. Sent or failed counts only for
+    /// a server expiry. An unconfirmed private send may still report failure. Both count only for
     /// the latest attempt, so a late report of an earlier one never cancels the text tried again;
     /// delivered, for any attempt of the phone the text waits on, or an earlier attempt of the
     /// phone that had it. Answers whether it moved.
@@ -97,9 +98,9 @@ pub trait TextStore {
     /// refused as `phones_none` while none is paired, or once that one is removed.
     fn phones_retry(&self, dsp: &str, id: &str, at: i64) -> Result<Text>;
     /// The texts Dispatch queued that wait past their expiry at `at` on a phone of a line `on`,
-    /// offline then: not checked in within `ONLINE_MS`.
+    /// offline then or still missing a private handoff result even while online.
     fn phones_expired(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>>;
-    /// Fails each of `phones_expired` as `PHONE_OFFLINE`: those it failed.
+    /// Removes expired attempts from the outbox without retrying and returns their IDs.
     fn phones_expire(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>>;
     /// Has the demo's stand-in phone say the text it was given delivered, at once.
     fn phones_stand_in_delivered(&self, dsp: &str, id: &str, at: i64) -> Result<()>;
@@ -180,12 +181,23 @@ impl TextStore for Store {
     }
     fn phones_outbox(&self, dsp: &str, device: &str) -> Result<Vec<(Text, i64)>> {
         let db = self.dsp(dsp)?;
-        let rows = db.all(
-            "SELECT id,device_id,direction,origin,number,body,at,sent_by,status,status_at,error,\
-             change,automation,gif,attempt FROM phones_texts WHERE device_id=? AND origin='dispatch' \
-             AND status='waiting' ORDER BY automation IS NOT NULL,at,rowid LIMIT ?",
-            params![device, MOST_TEXTS as i64],
+        let mut rows = db.all(
+            "SELECT t.*,a.key AS request,a.body AS sealed FROM phones_texts t \
+             LEFT JOIN communications_automated_texts a ON t.automation=?3 AND a.automation=t.automation AND a.text_id=t.id \
+             WHERE t.device_id=?1 AND t.origin='dispatch' AND (t.status='waiting' OR t.status IS NULL) \
+             ORDER BY t.automation IS NOT NULL,t.at,t.rowid LIMIT ?2",
+            params![device, MOST_TEXTS as i64, PRIVATE_DOCUMENT],
         )?;
+        for row in &mut rows {
+            if s(row, "automation") == PRIVATE_DOCUMENT {
+                row["body"] = Value::String(private::open(
+                    self,
+                    dsp,
+                    s(row, "request"),
+                    s(row, "sealed"),
+                )?);
+            }
+        }
         drop(db);
         let attempts: Vec<i64> = rows.iter().map(|row| n(row, "attempt")).collect();
         Ok(texts(self, dsp, rows)?.into_iter().zip(attempts).collect())
@@ -194,7 +206,7 @@ impl TextStore for Store {
         let db = self.dsp(dsp)?;
         db.transaction(|| {
             let found = db.one(
-                "SELECT status,attempt,error,at,device_id=?2 AS current FROM phones_texts t \
+                "SELECT COALESCE(status,'waiting') status,attempt,error,automation,at,device_id=?2 AS current FROM phones_texts t \
                  WHERE id=?1 AND origin='dispatch' AND (device_id=?2 OR EXISTS (\
                  SELECT 1 FROM phones_attempts a WHERE a.text_id=t.id AND a.device_id=?2 \
                  AND a.attempt=?3))",
@@ -205,12 +217,15 @@ impl TextStore for Store {
             };
             let from = parse_status(s(&found, "status"));
             let latest = n(&found, "current") == 1 && n(&found, "attempt") == report.attempt;
-            // Failed as its phone was offline, the phone may yet have sent it before it heard.
+            // After a server expiry, a late result can still settle the same attempt.
             let offline = from == Some(Status::Failed) && s(&found, "error") == PHONE_OFFLINE;
+            let unconfirmed = from == Some(Status::Failed)
+                && s(&found, "automation") == PRIVATE_DOCUMENT
+                && s(&found, "error") == PRIVATE_UNCONFIRMED;
             let moves = match report.status {
                 Status::Waiting => false,
-                Status::Sent => latest && (from == Some(Status::Waiting) || offline),
-                Status::Failed => latest && matches!(from, Some(Status::Waiting | Status::Sent)),
+                Status::Sent => latest && (from == Some(Status::Waiting) || offline || unconfirmed),
+                Status::Failed => latest && (unconfirmed || matches!(from, Some(Status::Waiting | Status::Sent))),
                 // A delivery report proves it got there, whichever attempt it was.
                 Status::Delivered => from != Some(Status::Delivered),
             };
@@ -273,18 +288,22 @@ impl TextStore for Store {
                 None => sender(&db, line, &to, at)?,
             };
             let change = next_change(&db)?;
+            // A private handoff has no public transport status until the phone
+            // reports one. A paper-only release only sends status='waiting'.
+            let private = automation.is_some_and(|(id,_,_)| id == PRIVATE_DOCUMENT);
             db.exec(
                 "INSERT INTO phones_texts \
                  (id,device_id,direction,origin,number,body,at,sent_by,status,status_at,attempt,\
-                 change) VALUES (?1,?2,'out','dispatch',?3,?4,?5,?6,'waiting',?5,?7,?7)",
+                 change) VALUES (?1,?2,'out','dispatch',?3,?4,?5,?6,?8,?5,?7,?7)",
                 params![
                     id,
                     device,
                     to,
-                    outgoing.body,
+                    &outgoing.body,
                     at,
                     member,
-                    change
+                    change,
+                    (!private).then_some("waiting")
                 ],
             )?;
             // Its automation, under the name its texts are shown by, kept apart as their columns
@@ -326,6 +345,11 @@ impl TextStore for Store {
                     [id],
                 )?
                 .ok_or_else(|| Error::new("phones_text_not_found", 404))?;
+            ensure(
+                s(&found, "automation") != PRIVATE_DOCUMENT,
+                "phones_text_not_found",
+                404,
+            )?;
             // A new attempt, from the phone of its line a new text to its number would go from,
             // or, of an automation's, from the phone it named and no other; the one before kept
             // by the phone that had it, whose delivery report still counts.
@@ -355,16 +379,17 @@ impl TextStore for Store {
             .ok_or_else(|| Error::new("phones_text_not_found", 404))
     }
     fn phones_expired(&self, dsp: &str, on: &On, at: i64) -> Result<Vec<String>> {
-        // CROSS JOIN keeps phones first so SQLite can look up each phone's waiting texts
-        // by (device_id, status) instead of scanning the DSP's entire text history in order.
+        // A paper-only release can acknowledge a private result without recording it.
+        // Relay won't report it twice. Bound the hold even while the phone stays online.
+        // CROSS JOIN keeps the lookup on each phone's pending rows.
         let expired: Vec<(String,)> = self.dsp(dsp)?.query_as(
             &format!(
                 "SELECT t.id FROM phones_devices d CROSS JOIN phones_texts t ON t.device_id=d.id \
-                 WHERE t.status='waiting' AND t.origin='dispatch' AND t.status_at<=?1 \
-                 AND coalesce(d.last_seen_at,0)<?2 AND {} ORDER BY t.at,t.id",
+                 WHERE (t.status='waiting' OR t.status IS NULL) AND t.origin='dispatch' AND t.status_at<=?1 \
+                 AND (coalesce(d.last_seen_at,0)<?2 OR t.automation=?4) AND {} ORDER BY t.at,t.id",
                 On::includes("d.line", 3)
             ),
-            params![at - EXPIRY_MS, at - ONLINE_MS, on.json()],
+            params![at - EXPIRY_MS, at - ONLINE_MS, on.json(), PRIVATE_DOCUMENT],
         )?;
         Ok(expired.into_iter().map(|(id,)| id).collect())
     }
@@ -375,9 +400,16 @@ impl TextStore for Store {
             for id in &expired {
                 let change = next_change(&db)?;
                 db.exec(
-                    "UPDATE phones_texts SET status='failed', status_at=?, error=?, change=? \
-                     WHERE id=?",
-                    params![at, PHONE_OFFLINE, change, id],
+                    "UPDATE phones_texts SET status='failed', status_at=?, \
+                     error=CASE WHEN automation=? THEN ? ELSE ? END, change=? WHERE id=?",
+                    params![
+                        at,
+                        PRIVATE_DOCUMENT,
+                        PRIVATE_UNCONFIRMED,
+                        PHONE_OFFLINE,
+                        change,
+                        id
+                    ],
                 )?;
             }
             Ok(expired)
@@ -449,7 +481,7 @@ fn chosen(db: &Db, line: Option<&str>, id: &str) -> Result<String> {
 /// those it failed. Inside the write that removed it.
 pub(super) fn orphaned(db: &Db, device: &str, at: i64) -> Result<Vec<String>> {
     let waiting = db.all(
-        "SELECT id FROM phones_texts WHERE device_id=? AND origin='dispatch' AND status='waiting'",
+        "SELECT id FROM phones_texts WHERE device_id=? AND origin='dispatch' AND (status='waiting' OR status IS NULL)",
         [device],
     )?;
     let mut failed = Vec::with_capacity(waiting.len());
@@ -488,7 +520,11 @@ fn texts(db: &Store, dsp: &str, rows: Vec<Value>) -> Result<Vec<Text>> {
                 at: n(row, "at"),
                 sent_by: row["sent_by"].as_str().map(str::to_owned),
                 automation: row["automation"].as_str().map(str::to_owned),
-                status: parse_status(s(row, "status")),
+                status: if row["status"].is_null() && s(row, "automation") == PRIVATE_DOCUMENT {
+                    Some(Status::Waiting)
+                } else {
+                    parse_status(s(row, "status"))
+                },
                 status_at: row["status_at"].as_i64(),
                 error: row["error"].as_str().map(str::to_owned),
                 files: files.remove(s(row, "id")).unwrap_or_default(),

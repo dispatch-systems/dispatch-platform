@@ -30,7 +30,7 @@ supervisor: string | null,
 /**
  * The day the person signed it, YYYY-MM-DD: none until someone marks it signed.
  */
-signedOn: string | null,
+signedOn: string | null, refusedOn: string | null, electronic: boolean,
 /**
  * Who marked it signed.
  */

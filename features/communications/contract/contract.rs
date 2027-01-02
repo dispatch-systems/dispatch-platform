@@ -4,6 +4,13 @@
 //! as `automated_texts`.
 use dispatch_core::{Result, accounts::Context, db::Store};
 
+/// Automated delivery of private document links. The transport sends the full
+/// body, while conversations show a placeholder.
+pub const PRIVATE_DOCUMENT: &str = "private_document";
+/// A private SMS reached its deadline without a result from the phone.
+/// A late result can still settle that same attempt.
+pub const PRIVATE_UNCONFIRMED: &str = "phones_unconfirmed";
+
 /// The longest text an automation may send, in characters.
 pub const MOST_BODY: usize = 1000;
 /// The longest name an automation is shown by, in characters.
@@ -86,6 +93,11 @@ pub trait AutomatedTexts: Send + Sync {
     /// The phones a text may be sent from: every one the DSP has connected, of each line that
     /// is on, the earliest paired first.
     fn phones(&self, db: &Store, dsp: &str) -> Result<Vec<Phone>>;
+    /// Only connected phones whose lines are fully shown and the member may use.
+    /// Do not elevate hidden or beta lines for a platform owner or tester.
+    fn shown_phones(&self, _db: &Store, _c: &Context) -> Result<Vec<Phone>> {
+        Ok(Vec::new())
+    }
     /// Why a text asked for now from the phone `from` wouldn't be handed to it yet, or none
     /// when it would. One asked for all the same waits for that phone until its `until`.
     fn unready(&self, db: &Store, dsp: &str, from: &str) -> Result<Option<Unready>>;
@@ -165,7 +177,7 @@ pub enum Outcome {
     Sending,
     Sent,
     Delivered,
-    /// Never sent, and why: `phones_removed` for one whose phone was removed before it went,
+    /// Failed, or an unconfirmed private SMS (`PRIVATE_UNCONFIRMED`). Reasons include `phones_removed` for one whose phone was removed before it went,
     /// `phones_offline` for one its phone, offline, never took by its `until` or never started,
     /// `too_late` for one its phone, online, hadn't taken by then, or the phone's own words, as
     /// "No service".
@@ -175,4 +187,18 @@ pub enum Outcome {
 /// What sends the DSP's automated texts: only while Dispatch Phone is on there.
 pub fn for_dsp(db: &Store, dsp: &str) -> Result<Option<&'static dyn AutomatedTexts>> {
     dispatch_core::manifest::exposes::for_dsp::<dyn AutomatedTexts>(db, dsp)
+}
+
+/// For a member choosing where to send a document. An independently enabled
+/// line can offer its own phones even when Dispatch Phone itself is off.
+/// The caller must use shown_phones and workspaces for the actual destinations.
+pub fn for_documents(db: &Store, c: &Context) -> Result<Option<&'static dyn AutomatedTexts>> {
+    let Some((feature, sender)) =
+        dispatch_core::manifest::registry().exposed::<dyn AutomatedTexts>()
+    else {
+        return Ok(None);
+    };
+    let available = db.feature_enabled(&c.dsp.id, feature.switch.id)?
+        || !sender.shown_phones(db, c)?.is_empty();
+    Ok(available.then_some(sender))
 }

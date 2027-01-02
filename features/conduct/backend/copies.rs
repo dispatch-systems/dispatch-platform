@@ -45,6 +45,7 @@ pub(crate) fn keep(
             return Ok(());
         }
         let writeup = keepable(&db, c, id, revision)?;
+        super::electronic::close(&db, c, id, "Switched to paper")?;
         db.exec(
             "INSERT INTO conduct_copies (writeup_id,media_type,bytes,added_by_name,added_at) \
              VALUES (?,?,?,?,?) ON CONFLICT(writeup_id) DO UPDATE SET media_type=excluded.media_type,\
@@ -73,6 +74,7 @@ pub(crate) fn keep(
 /// of its paper: anyone who uses Conduct until it's signed, then only who manages it.
 fn keepable(db: &Db, c: &Context, id: &str, revision: i64) -> Result<ConductWriteup> {
     let writeup = writeups::one(db, id)?;
+    ensure(!writeup.row.electronic, "conduct_writeup_signed", 409)?;
     ensure(
         writeup.row.revision == revision,
         "conduct_writeup_changed",
@@ -86,12 +88,13 @@ fn keepable(db: &Db, c: &Context, id: &str, revision: i64) -> Result<ConductWrit
     Ok(writeup)
 }
 
-/// The photo of the writeup `id`'s signed paper: its media type and bytes.
+/// The completed PDF or signed paper photo, with its media type.
 pub(crate) fn read(store: &Store, dsp: &str, id: &str) -> Result<(String, Vec<u8>)> {
     store
         .dsp(dsp)?
         .one_as::<(String, Vec<u8>)>(
-            "SELECT media_type,bytes FROM conduct_copies WHERE writeup_id=?",
+            "SELECT 'application/pdf', pdf FROM conduct_responses WHERE writeup_id=?1 \
+             UNION ALL SELECT media_type,bytes FROM conduct_copies WHERE writeup_id=?1 LIMIT 1",
             [id],
         )?
         .ok_or_else(|| Error::new("conduct_copy_not_found", 404))

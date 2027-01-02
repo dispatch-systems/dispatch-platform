@@ -267,3 +267,38 @@ async fn a_deferred_open_retries_without_another_maintenance_pass() {
     .await
     .expect("the workspace should wake for the deferred DM before maintenance");
 }
+
+#[tokio::test]
+async fn a_private_document_is_posted_but_its_link_and_pin_stay_out_of_the_conversation() {
+    let (_root, state, bot) = support::connected(TEAM).await;
+    let dsp = &bot.dsp;
+    let at = dsp.clone();
+    const BODY: &str = "Private invitation with code";
+    state
+        .write(Changes::Everything, move |db| {
+            let text = ChatAsked {
+                automation: dispatch_communications_contract::PRIVATE_DOCUMENT,
+                key: "notice",
+                name: "Private document",
+                body: BODY,
+                ..request()
+            };
+            ask(db, &at, &text)?;
+            assert_eq!(db.dsp(&at)?.count("SELECT count(*) FROM communications_automated_chat WHERE instr(body,?)>0",[BODY])?,0);
+            // A pre-document Slack worker must not claim the request.
+            assert_eq!(db.dsp(&at)?.count("SELECT count(*) FROM communications_automated_chat WHERE delivered_id IS NULL AND failed IS NULL AND pending_audit IS NULL",[])?,0);
+            assert_eq!(outcomes(db,&at,text.automation,&[text.key.into()])?[0].1, Outcome::Waiting);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    delivery::drain(&state, dsp).await;
+    let posts = slack::posted(TEAM, "D0FIXCASEY");
+    assert!(posts.iter().any(|p| p.text == BODY));
+    let thread = support::conversation_with(&state, dsp, TEAM, USER)
+        .await
+        .unwrap();
+    let messages = support::messages(&state, dsp, &thread.id).await;
+    assert!(messages.iter().any(|m| m.text == "Private document"));
+    assert!(!messages.iter().any(|m| m.text == BODY));
+}

@@ -3,12 +3,17 @@
 //! its number's texts are, under its automation's name, answering nothing that waits there.
 use super::*;
 use crate::ConversationState;
-use crate::backend::phone::storage::Line;
+use crate::backend::automation::pace::parts;
+use crate::backend::phone::{
+    model::EXPIRY_MS,
+    storage::{Line, StatusReport, TextStore},
+};
 use crate::backend::{
     phone::model::Status,
     support::{self, filed, started},
     texts::reading,
 };
+use dispatch_communications_contract::PRIVATE_DOCUMENT;
 use dispatch_core::{Changes, accounts::Context, db::now};
 
 const DRIVER: &str = "+12535550177";
@@ -472,4 +477,159 @@ async fn a_failure_pause_survives_the_first_failure_aging_out() {
     assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Waiting]);
     handing(&state, &dsp, start + 240_000).await.unwrap();
     assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Sending]);
+}
+
+#[tokio::test]
+async fn document_phones_recheck_visibility_even_for_a_previously_authorized_member() {
+    use dispatch_core::tenancy::visibility::Visibility;
+    let (_root, state, dsp) = started();
+    let owner = support::member(&state, &dsp, "Test", "Owner", "owner@example.test").await;
+    state
+        .write(Changes::Everything, move |db| {
+            let phone = support::paired_phone(db, &dsp)?;
+            assert_eq!(shown_phones(db, &owner)?[0].id, phone);
+            for visibility in [Visibility::Hidden, Visibility::Beta] {
+                db.set_visibility(&dsp, "communications", visibility, &owner.acting.id)?;
+                assert!(shown_phones(db, &owner)?.is_empty());
+            }
+            db.set_visibility(&dsp, "communications", Visibility::Shown, &owner.acting.id)?;
+            let denied = Context {
+                owner: false,
+                permissions: Vec::new(),
+                ..owner
+            };
+            assert!(shown_phones(db, &denied)?.is_empty());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+async fn hand_private(state: &Arc<State>, dsp: &str) {
+    let at = now();
+    let of = dsp.to_owned();
+    state
+        .write(Changes::Everything, move |db| {
+            let phone = support::paired_phone(db, &of)?;
+            ask(
+                db,
+                &of,
+                &Asked {
+                    key: "notice",
+                    automation: PRIVATE_DOCUMENT,
+                    name: "Document",
+                    from: &phone,
+                    to: DRIVER,
+                    body: "Private invitation with code",
+                    until: at + 60_000,
+                },
+                at,
+            )?;
+            assert_eq!(db.dsp(&of)?.count("SELECT count(*) FROM communications_automated_texts WHERE instr(body,'Private invitation with code')>0",[])?,0);
+            // Only a worker that understands private deliveries may pick it up.
+            assert_eq!(db.dsp(&of)?.count("SELECT count(*) FROM communications_automated_texts WHERE text_id IS NULL AND failed IS NULL AND pending_audit IS NULL",[])?,0);
+            assert_eq!(outcomes(db,&of,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Waiting);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    handing(state, dsp, at + 1000).await.unwrap();
+    assert_eq!(
+        support::sent(state, dsp).await[0].1,
+        "Private invitation with code"
+    );
+}
+
+#[tokio::test]
+async fn private_delivery_reaches_the_device_but_not_the_conversation_or_manual_retry() {
+    let (_root, state, dsp) = started();
+    hand_private(&state, &dsp).await;
+    let notice = text(&state, &dsp, "notice").await;
+    let (shared, of) = (state.clone(), dsp.clone());
+    let message = state
+        .read(move |db| reading::message(db, &shared, &of, None, &notice))
+        .await
+        .unwrap();
+    assert_eq!(message.text, "Private document");
+    assert_eq!(
+        message.status,
+        Some(crate::backend::texts::model::TextStatus::Waiting)
+    );
+    state
+        .write(Changes::Everything, move |db| {
+            let (id, body) = db
+                .dsp(&dsp)?
+                .one_as::<(String, String)>(
+                    "SELECT id,body FROM phones_texts WHERE automation=?",
+                    [PRIVATE_DOCUMENT],
+                )?
+                .unwrap();
+            assert_eq!(body, "Private document");
+            // The previous phone outbox must never send the placeholder.
+            assert_eq!(db.dsp(&dsp)?.count("SELECT count(*) FROM phones_texts WHERE origin='dispatch' AND status='waiting'",[])?,0);
+            assert_eq!(outcomes(db,&dsp,PRIVATE_DOCUMENT,&["notice".into()])?[0].1, Outcome::Sending);
+            let phone = support::paired_phone(db,&dsp)?;
+            let (sent,attempt) = db.phones_outbox(&dsp,&phone)?.pop().unwrap();
+            assert_eq!(sent.status,Some(Status::Waiting));
+            assert!(db.phones_status(&dsp,&phone,&StatusReport {
+                id:id.clone(), attempt, status:Status::Failed, at:now(), error:Some("No service".into()),
+            })?);
+            assert!(db.phones_retry(&dsp, &id, now()).is_err());
+            assert!(db.dsp(&dsp)?.exec("UPDATE phones_texts SET status='waiting' WHERE id=?", [&id]).is_err());
+            Ok(())
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_online_phone_can_move_on_after_a_private_result_was_lost_during_rollback() {
+    let (_root, state, dsp) = started();
+    hand_private(&state, &dsp).await;
+    let of = dsp.clone();
+    let (phone, id, attempt, expires) = state
+        .write(Changes::Everything, move |db| {
+            let phone = support::paired_phone(db, &of)?;
+            let (text, attempt) = db.phones_outbox(&of, &phone)?.pop().unwrap();
+            // The paper-only release acknowledges a failure without advancing
+            // this attempt. Relay discards that report and stays connected.
+            let expires = text.at + EXPIRY_MS;
+            db.phones_seen(&of, &phone, expires - 1)?;
+            Ok((phone, text.id, attempt, expires))
+        })
+        .await
+        .unwrap();
+
+    asked(&state, &dsp, "next", "Your shift", expires - 1, 60_000).await;
+    filing::expire(&state, &dsp, expires - 1).await.unwrap();
+    handing(&state, &dsp, expires - 1).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Waiting]);
+    filing::expire(&state, &dsp, expires).await.unwrap();
+    handing(&state, &dsp, expires).await.unwrap();
+    assert_eq!(went(&state, &dsp, &["next"]).await, [Outcome::Sending]);
+    let pending = support::sent(&state, &dsp).await;
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1, "Your shift");
+
+    state
+        .write(Changes::Everything, move |db| {
+            let result = || outcomes(db, &dsp, PRIVATE_DOCUMENT, &["notice".into()]);
+            assert_eq!(result()?[0].1, Outcome::Failed("phones_unconfirmed".into()));
+            // A late success for the original attempt is still authoritative.
+            assert!(db.phones_status(
+                &dsp,
+                &phone,
+                &StatusReport {
+                    id,
+                    attempt,
+                    status: Status::Sent,
+                    at: expires + 1,
+                    error: None,
+                }
+            )?);
+            assert_eq!(result()?[0].1, Outcome::Sent);
+            Ok(())
+        })
+        .await
+        .unwrap();
 }

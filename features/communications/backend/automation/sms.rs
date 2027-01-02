@@ -5,7 +5,8 @@
 //! fails, as does one whose phone was removed; none goes from another phone.
 use super::{
     audited,
-    pace::{GAP, PARTS, Pace, parts},
+    pace::{GAP, PARTS, Pace},
+    private,
 };
 use crate::backend::{
     lines,
@@ -47,7 +48,7 @@ pub const MAINTENANCE: Maintenance = Maintenance {
 const TOO_LATE: &str = "too_late";
 /// What a text still to hand to a phone matches in `communications_automated_texts`: one held
 /// for its audit doesn't.
-pub(super) const WAITING: &str = "text_id IS NULL AND failed IS NULL AND pending_audit IS NULL";
+pub(super) const WAITING: &str = "text_id IS NULL AND (failed IS NULL OR failed='private_delivery_required') AND pending_audit IS NULL";
 
 /// Communications' migration 28: the automation a text was sent for, if any, by the ID its
 /// feature gave it (`phones_texts.automation`), and each text an automation asked for, by its
@@ -107,6 +108,23 @@ pub(crate) fn phones(db: &Store, dsp: &str, at: i64) -> Result<Vec<Phone>> {
         }
     }
     Ok(phones)
+}
+
+/// A private document can only go from a line that is generally available.
+pub(crate) fn shown_phones(db: &Store, c: &Context) -> Result<Vec<Phone>> {
+    let shown = db.stored(&c.dsp.id)?.shown(false);
+    let mut allowed = Vec::new();
+    for phone in phones(db, &c.dsp.id, dispatch_core::db::now())? {
+        if let Some(device) = db.phones_device(&c.dsp.id, &phone.id)?
+            && shown
+                .iter()
+                .any(|id| id == lines::switch(device.line.as_deref()))
+            && may_text(db, c, &phone.id)?
+        {
+            allowed.push(phone);
+        }
+    }
+    Ok(allowed)
 }
 
 /// Why the phone `from` wouldn't take a text at `at`.
@@ -171,6 +189,7 @@ pub(super) fn insert(
     let ids = [text.key, text.automation, text.from];
     let name = checked(&ids, text.name, text.body, text.until, at)?;
     let number = normal(text.to).ok_or_else(|| Error::new("invalid_input", 400))?;
+    let (body, hold) = private::queued(db, dsp, text.automation, text.key, text.body, pending)?;
     let inserted = db.dsp(dsp)?.exec(
         "INSERT INTO communications_automated_texts \
          (key,automation,name,device,number,body,asked_at,until,pending_audit,failed) VALUES (?,?,?,?,?,?,?,?,?,?) \
@@ -181,11 +200,11 @@ pub(super) fn insert(
             name,
             text.from,
             number,
-            text.body,
+            body,
             at,
             text.until,
             pending,
-            pending.map(|_| audited::UNCONFIRMED)
+            hold
         ],
     )?;
     Ok(inserted == 1)
@@ -200,7 +219,8 @@ pub(crate) fn outcomes(
 ) -> Result<Vec<(String, Outcome)>> {
     let db = db.dsp(dsp)?;
     let found = db.query_as::<(String, Option<String>, Option<String>, Option<String>)>(
-        "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN a.failed END,t.status,t.error FROM communications_automated_texts a \
+        "SELECT a.key,CASE WHEN a.pending_audit IS NULL THEN NULLIF(a.failed,'private_delivery_required') END,\
+           CASE WHEN t.id IS NOT NULL THEN COALESCE(t.status,'waiting') END,t.error FROM communications_automated_texts a \
          LEFT JOIN phones_texts t ON t.id=a.text_id \
          WHERE a.automation=?1 AND a.key IN (SELECT value FROM json_each(?2))",
         params![automation, serde_json::to_string(keys)?],
@@ -227,9 +247,9 @@ pub(crate) fn outcomes(
 
 /// Check capacity before taking a write turn. Recheck inside the filing transaction,
 /// since a reply, a phone report or a disconnect can race the read.
-fn available(db: &Store, dsp: &str, id: &str, body: &str, at: i64) -> Result<bool> {
+fn available(db: &Store, dsp: &str, id: &str, needs: usize, at: i64) -> Result<bool> {
     let mut pace = Pace::read(db, dsp, id, at)?;
-    Ok(!pace.pending && pace.slot(at, parts(body)) <= at)
+    Ok(!pace.pending && pace.slot(at, needs) <= at)
 }
 
 #[derive(Default)]
@@ -256,15 +276,16 @@ fn work(db: &Store, dsp: &str, at: i64) -> Result<Work> {
         if taking(db, dsp, &phone, at)? {
             work.online = true;
             if !work.write
-                && let Some((body,)) = lease.one_as::<(String,)>(
+                && let Some((automation, body)) = lease.one_as::<(String, String)>(
                     &format!(
-                        "SELECT body FROM communications_automated_texts WHERE device=? \
+                        "SELECT automation,body FROM communications_automated_texts WHERE device=? \
                          AND {WAITING} ORDER BY asked_at,key LIMIT 1"
                     ),
                     [&id],
                 )?
             {
-                work.write = parts(&body) > PARTS || available(db, dsp, &id, &body, at)?;
+                let needs = private::parts(&automation, &body)?;
+                work.write = needs > PARTS || available(db, dsp, &id, needs, at)?;
             }
         }
     }
@@ -272,7 +293,7 @@ fn work(db: &Store, dsp: &str, at: i64) -> Result<Work> {
 }
 
 /// Reject oversized texts without consuming the phone's next send slot.
-fn next_text(db: &Db, device: &str) -> Result<Option<Due>> {
+fn next_text(db: &Db, device: &str) -> Result<Option<(Due, usize)>> {
     while let Some(text) = db.one_as::<Due>(
         &format!(
             "SELECT key,automation,name,number,body FROM communications_automated_texts \
@@ -280,8 +301,9 @@ fn next_text(db: &Db, device: &str) -> Result<Option<Due>> {
         ),
         [device],
     )? {
-        if parts(&text.body) <= PARTS {
-            return Ok(Some(text));
+        let needs = private::parts(&text.automation, &text.body)?;
+        if needs <= PARTS {
+            return Ok(Some((text, needs)));
         }
         db.exec(
             "UPDATE communications_automated_texts SET failed='sms_too_long' \
@@ -326,14 +348,18 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
         if !taking {
             continue;
         }
-        let Some(text) = next_text(&lease, &id)? else {
+        let Some((text, needs)) = next_text(&lease, &id)? else {
             continue;
         };
-        if available(db, dsp, &id, &text.body, at)? {
+        if available(db, dsp, &id, needs, at)? {
             let automation = text.automation.clone();
             let outgoing = Outgoing {
                 to: text.number,
-                body: text.body,
+                body: if automation == dispatch_communications_contract::PRIVATE_DOCUMENT {
+                    private::PLACEHOLDER.to_owned()
+                } else {
+                    text.body
+                },
                 files: Vec::new(),
                 gif: None,
                 by: By::Automation {
@@ -345,7 +371,7 @@ fn hand(db: &Store, dsp: &str, at: i64) -> Result<(BTreeSet<String>, Vec<String>
             };
             let sent = outbox::send(db, dsp, &outgoing, at)?;
             lease.exec(
-                "UPDATE communications_automated_texts SET text_id=? \
+                "UPDATE communications_automated_texts SET text_id=?,failed=NULL \
                  WHERE automation=? AND key=?",
                 params![sent.id, automation, text.key],
             )?;

@@ -500,6 +500,33 @@ impl Store {
         self.queue(to, &mail.subject, content, &filed)
     }
 
+    /// The delivery state of this DSP's private document, without the recipient or body.
+    pub fn document_status(&self, dsp: &str, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .platform
+            .one_as::<(String,)>(
+                "SELECT status FROM outbox WHERE dsp_id=? AND id=? AND kind='document'",
+                params![dsp, id],
+            )?
+            .map(|(status,)| status))
+    }
+
+    /// A private document notice for a DSP's recipient without a Dispatch account.
+    /// Keep it on the DSP's outbox for suspension, deletion and delivery reporting.
+    pub fn email_document(&self, dsp: &str, to: &str, mail: &email::Message) -> Result<String> {
+        self.queue(
+            to,
+            &mail.subject,
+            json!({"text":mail.text,"html":mail.html}),
+            &Filed {
+                kind: "document",
+                invitation: None,
+                user: None,
+                dsp: Some(dsp),
+            },
+        )
+    }
+
     /// Emails a member what a feature wrote them, of its own `kind`, named
     /// `<feature>.<what>` such as `documents.google_account`. It is queued as every email
     /// is: retried, listed in the platform owner's mail log and caught in a preview. It goes

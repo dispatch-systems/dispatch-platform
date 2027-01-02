@@ -6,5 +6,6 @@ pub(crate) mod audited;
 pub(crate) mod chat;
 pub(crate) mod exposed;
 mod pace;
+pub(crate) mod private;
 mod progress;
 pub(crate) mod sms;

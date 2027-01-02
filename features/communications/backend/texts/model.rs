@@ -101,6 +101,10 @@ impl Text {
 /// A text from its row, its files read after (`files` empty).
 impl FromRow for Text {
     fn from_row(row: &Row<'_>) -> Result<Self> {
+        let automation: Option<String> = row.get("automation")?;
+        let status: Option<TextStatus> = row.get("status")?;
+        let private =
+            automation.as_deref() == Some(dispatch_communications_contract::PRIVATE_DOCUMENT);
         Ok(Self {
             id: row.get("id")?,
             conversation: row.get("conversation_id")?,
@@ -110,9 +114,9 @@ impl FromRow for Text {
             body: row.get("body")?,
             at: row.get("at")?,
             sent_by: row.get("sent_by")?,
-            automation: row.get("automation")?,
+            automation,
             sender_name: row.get("sender_name")?,
-            status: row.get("status")?,
+            status: status.or(private.then_some(TextStatus::Waiting)),
             error: row.get("error")?,
             files: Vec::new(),
             gif: gifs::of_column(row.get("gif")?)?,
