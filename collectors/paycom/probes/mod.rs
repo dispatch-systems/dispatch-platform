@@ -550,8 +550,8 @@ pub async fn compare_api_collection() -> Result<()> {
     .await?;
     let cards = data["timecards"].as_array().unwrap();
 
-    // How the two differ, counted: a card's hours, its status, its punches' times, or only
-    // their kinds; and by how much the hours differ, in the hundredths both are kept to.
+    // Count differences in hours, status, punch times or kinds, and pay rows.
+    // Compare hours in the hundredths both sources keep.
     let mut tally: BTreeMap<&str, usize> = BTreeMap::new();
     let mut by: BTreeMap<String, usize> = BTreeMap::new();
     let times = |card: &Value| {
@@ -596,7 +596,10 @@ pub async fn compare_api_collection() -> Result<()> {
         } else if !same_punches {
             *tally.entry("punchKindsDiffer").or_default() += 1;
         }
-        if same_hours && same_status && same_punches {
+        // Equal hours and punches can still lose the evidence for paid leave.
+        if card.get("payRows") != pages.get("payRows") {
+            *tally.entry("payRowsDiffer").or_default() += 1;
+        } else if same_hours && same_status && same_punches {
             *tally.entry("cardsEqual").or_default() += 1;
         }
     }

@@ -66,7 +66,9 @@ or throttled five times over.
 The `compare_api_collection` probe proves those hours against Paycom's own totals: it collects
 the period last published through the API, with an SID and Token given to it, and counts how its
 cards differ from the publication's, printing each function's answer by its shape and never a
-record. They held for the one client tried, but for the meal hour and punches corrected since.
+record. Hours agreed for the one client tried, apart from the meal hour and punches corrected
+since. A card missing the page's pay rows counts toward `payRowsDiffer`, even when its hours,
+status and punches agree. Only cards that also match on pay rows count toward `cardsEqual`.
 Before another DSP that signs in moves to the API, run it straight after one of its collections.
 For some of the employees it also counts how many cards each of the times the Punch Audit function
 gives a punch (`punchtime` and `effective`) makes with the hours published.
